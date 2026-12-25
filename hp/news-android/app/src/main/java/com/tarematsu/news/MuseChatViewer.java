@@ -35,7 +35,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Muse tab (2026-12-25 user request): reproduces the main
+ * フェリス tab (2026-12-25 user request, renamed from
+ * Muse the same day): reproduces the main
  * chat inside くらし. History is the merged cloud record
  * (Felis replies the bridge posts + user messages, both
  * phone-typed and main-chat-observed; last 50 kept per side
@@ -50,7 +51,7 @@ import java.util.regex.Pattern;
  * is shown so the chat stays out of recents/screenshots.
  */
 final class MuseChatViewer {
-    static final String SOURCE = "Muse";
+    static final String SOURCE = "フェリス";
 
     private static final int BG = Color.rgb(17, 20, 24);
     private static final int BG2 = Color.rgb(27, 31, 38);
@@ -101,6 +102,16 @@ final class MuseChatViewer {
     private TextView statusView;
     private EditText input;
     private boolean sending;
+    // Render diffing: rebuilding every bubble on each poll
+    // (partials land every ~300ms while generating) made
+    // the tab flicker, worst with the keyboard up resizing
+    // the viewport (2026-12-25 report). Unchanged history
+    // skips the rebuild; a streaming partial updates only
+    // the last bubble's text in place.
+    private String renderedSignature = null;
+    private int renderedCount = -1;
+    private TextView lastBodyView;
+    private TextView lastMetaView;
 
     MuseChatViewer(Activity activity,
             Supplier<LinearLayout> bottomNav,
@@ -167,7 +178,7 @@ final class MuseChatViewer {
         TextView titleMain = tv("フェリス", 19, INK, true);
         titleMain.setGravity(Gravity.CENTER);
         title.addView(titleMain);
-        TextView titleSub = tv("Muse メインチャット", 11,
+        TextView titleSub = tv("メインチャット", 11,
                 FAINT, false);
         titleSub.setGravity(Gravity.CENTER);
         title.addView(titleSub);
@@ -243,12 +254,23 @@ final class MuseChatViewer {
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         dp(62)));
-        if (activity instanceof MainActivity) {
-            ((MainActivity) activity)
-                    .setContentViewWithInsets(root);
-        } else {
-            activity.setContentView(root);
-        }
+        // Edge-to-edge (targetSdk 35): the window does not
+        // resize for the keyboard, so pad by the IME inset
+        // here; without it the keyboard overlays the input
+        // row and the layout jumps as it animates.
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars());
+            android.graphics.Insets ime = insets.getInsets(
+                    android.view.WindowInsets.Type.ime());
+            v.setPadding(bars.left, bars.top, bars.right,
+                    Math.max(bars.bottom, ime.bottom));
+            return insets;
+        });
+        activity.setContentView(root);
+        root.requestApplyInsets();
+        renderedSignature = null;
+        renderedCount = -1;
         render(true);
         startPolling();
     }
@@ -267,11 +289,62 @@ final class MuseChatViewer {
     }
 
     private void setStatus(String text) {
-        if (statusView != null) statusView.setText(text);
+        if (statusView != null
+                && !text.contentEquals(statusView.getText())) {
+            statusView.setText(text);
+        }
+    }
+
+    private String messagesSignature() {
+        StringBuilder out = new StringBuilder();
+        out.append(Pairing.isPaired(activity)).append('|')
+                .append(loaded);
+        for (Message m : messages) {
+            out.append('\n').append(m.role).append('|')
+                    .append(m.ts).append('|')
+                    .append(m.pending).append('|')
+                    .append(m.partial).append('|').append(m.text);
+        }
+        return out.toString();
     }
 
     private void render(boolean scrollToBottom) {
         if (bubbleColumn == null) return;
+        String signature = messagesSignature();
+        if (signature.equals(renderedSignature)) return;
+        // Streaming partial: only the last bubble's text
+        // changed. Update it in place instead of rebuilding
+        // the whole column (the flicker source).
+        if (renderedSignature != null && lastBodyView != null
+                && messages.size() == renderedCount
+                && !messages.isEmpty()
+                && signature.startsWith(
+                        renderedSignature.substring(0,
+                                Math.max(0,
+                                        renderedSignature
+                                                .lastIndexOf('|'))))) {
+            Message last = messages.get(messages.size() - 1);
+            if (!last.text.contentEquals(lastBodyView.getText())) {
+                lastBodyView.setText(last.text);
+                linkify(lastBodyView);
+            }
+            if (lastMetaView != null) {
+                lastMetaView.setText(timeLabel(last.ts)
+                        + (last.pending ? " 送信中…" : "")
+                        + (last.partial ? " 生成中…" : ""));
+            }
+            renderedSignature = signature;
+            renderedCount = messages.size();
+            if (scrollToBottom && scroll != null) {
+                scroll.post(() -> scroll.fullScroll(
+                        View.FOCUS_DOWN));
+            }
+            return;
+        }
+        renderedSignature = signature;
+        renderedCount = messages.size();
+        lastBodyView = null;
+        lastMetaView = null;
         bubbleColumn.removeAllViews();
         if (!Pairing.isPaired(activity)) {
             TextView note = tv(
@@ -352,6 +425,8 @@ final class MuseChatViewer {
                         ViewGroup.LayoutParams.WRAP_CONTENT);
         metaParams.gravity = user ? Gravity.END : Gravity.START;
         wrap.addView(meta, metaParams);
+        lastBodyView = body;
+        lastMetaView = meta;
         return wrap;
     }
 

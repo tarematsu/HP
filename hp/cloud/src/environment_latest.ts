@@ -78,9 +78,9 @@ export async function readEnvironmentLatest(
 
 /**
  * Multi-day environment history (CO2 / temperature / humidity
- * 15-minute buckets) for the くらし sleep tab, which estimates
- * sleep on-device from the composite signals. Paired-device
- * read only; the archive behind it is kept indefinitely.
+ * 15-minute buckets) for the panel's 72-hour indoor graph.
+ * Paired-device read only; the archive behind it is kept
+ * indefinitely.
  */
 export async function readEnvironmentHistory(
   env: Env,

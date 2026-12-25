@@ -19,8 +19,6 @@ final class Routes {
     private static final int[] ASSETS_PATH = {68,3,67,78,18,27,26,72,6,28};
     private static final int[] CARD_USAGE_PATH = {68,3,67,78,16,9,27,73,95,26,6,21,2,22};
     private static final int[] ENVIRONMENT_PATH = {68,3,67,78,22,6,31,68,0,0,27,25,0,29,89};
-    private static final int[] SLEEP_PATH = {68, 3, 67, 78, 0, 4, 12, 72, 2};
-    private static final int[] SLEEP_SCREEN_PATH = {68, 3, 67, 78, 0, 4, 12, 72, 2, 64, 6, 23, 23, 22, 72, 24};
     private static final int[] WEATHER_PATH = {68,3,67,78,4,13,8,89,26,10,7};
     private static final int[] FELIS_INBOX_PATH = {68,3,67,78,21,13,5,68,1,66,28,26,7,28,85};
     private static final int[] PAIRING_REGISTER_PATH = {68,3,67,78,3,9,0,95,27,1,18,91,23,22,74,31,66,31,16,0};
@@ -70,13 +68,6 @@ final class Routes {
         return cloudBase() + decode(ENVIRONMENT_PATH);
     }
 
-    static String sleepUrl() {
-        return cloudBase() + decode(SLEEP_PATH);
-    }
-
-    static String sleepScreenUrl() {
-        return cloudBase() + decode(SLEEP_SCREEN_PATH);
-    }
 
     static String weatherUrl() {
         return cloudBase() + decode(WEATHER_PATH);

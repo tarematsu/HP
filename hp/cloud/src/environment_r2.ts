@@ -10,8 +10,8 @@ const ENVIRONMENT_BUCKET_MS = 15 * 60_000;
 // payloads never grow. Long-term history lives in per-day archive
 // objects (environment/v2/archive/<deviceId>/<YYYY-MM-DD>.json, JST
 // dates) that are rewritten from the rolling window on every merge
-// and never expire, so sleep reports can read months of CO2 /
-// temperature history. One archive object is ~96 buckets (~7KB),
+// and never expire, so the panel graph can read months of
+// CO2 / temperature history. One archive object is ~96 buckets (~7KB),
 // roughly 2.5MB per device-year; D1 writes are unchanged.
 const ENVIRONMENT_HISTORY_MS = 24 * 60 * 60_000;
 const JST_OFFSET_MS = 9 * 60 * 60_000;
@@ -518,7 +518,7 @@ export interface EnvironmentHistoryPoint {
 }
 
 /**
- * Long-term environment history for the くらし sleep tab:
+ * Long-term environment history for the panel graph:
  * merges the per-day archive objects (kept indefinitely)
  * with the rolling 24h window, deduplicated by bucket.
  * Read-only R2 gets (one per day in range); no D1 access.

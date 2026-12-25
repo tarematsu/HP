@@ -72,7 +72,7 @@ final class NewsStore {
     static final String[] EXTERNAL_SOURCES = {
         "5chまとめ", "Gigazine", "Qiita", "Zenn", "Togetter",
         "匿名はてな", "デイリーポータルZ", "NHK特集",
-        "資産", "メール", "天気", "睡眠",
+        "資産", "メール", "天気",
     };
 
     /**
@@ -102,7 +102,6 @@ final class NewsStore {
          {"口座引き落とし", "payments"}, {"株価", "market"}},
         {{"受信トレイ", ""}},
         {{"天気", ""}},
-        {{"睡眠", ""}},
     };
 
     /**
@@ -622,7 +621,6 @@ final class NewsStore {
             String category) {
         String source = sourceOfKey(category);
         if ("資産".equals(source) || "天気".equals(source)
-                || "睡眠".equals(source)
                 || "メール".equals(source)) {
             return false;
         }
@@ -1906,8 +1904,7 @@ final class NewsStore {
      *  メール (subjects/senders/bodies). */
     static boolean isSensitiveCategory(String category) {
         String source = sourceOfKey(category);
-        return "資産".equals(source) || "メール".equals(source)
-                || "睡眠".equals(source);
+        return "資産".equals(source) || "メール".equals(source);
     }
 
     /**
@@ -2771,7 +2768,6 @@ final class NewsStore {
                             && !"資産".equals(source)
                             && !"メール".equals(source)
                             && !"天気".equals(source)
-                            && !"睡眠".equals(source)
                             && count > largestCount) {
                         largest = key;
                         largestCount = count;
@@ -3351,8 +3347,7 @@ final class NewsStore {
         // wholesale below so stale rows do not linger.
         boolean assetSnapshot = "資産".equals(sourceOfKey(category))
                 || "メール".equals(sourceOfKey(category))
-                || "天気".equals(sourceOfKey(category))
-                || "睡眠".equals(sourceOfKey(category));
+                || "天気".equals(sourceOfKey(category));
         if (!assetSnapshot && items.size() > EXTERNAL_FETCH_ARTICLES) {
             items = new ArrayList<>(
                     items.subList(0, EXTERNAL_FETCH_ARTICLES));
@@ -3380,7 +3375,6 @@ final class NewsStore {
                     && !"資産".equals(sourceOfKey(category))
                     && !"メール".equals(sourceOfKey(category))
                     && !"天気".equals(sourceOfKey(category))
-                    && !"睡眠".equals(sourceOfKey(category))
                     && cached != null
                     && cached.optString("body").length() > 0) {
                 // Keep the prefetched body/comments; refresh the
@@ -3438,8 +3432,7 @@ final class NewsStore {
             }
             if ("メール".equals(sourceOfKey(category))
                     || "資産".equals(sourceOfKey(category))
-                    || "天気".equals(sourceOfKey(category))
-                    || "睡眠".equals(sourceOfKey(category))) {
+                    || "天気".equals(sourceOfKey(category))) {
                 // Snapshot rows are complete at fetch time;
                 // enrichExternal is a no-op for them, and 100
                 // pool tasks per mail refresh was pure overhead.
@@ -3532,8 +3525,6 @@ final class NewsStore {
             items = fetchMailItems(context);
         } else if ("天気".equals(source)) {
             items = fetchWeatherItems(context);
-        } else if ("睡眠".equals(source)) {
-            items = fetchSleepItems(context);
         } else if ("Gigazine".equals(source)) {
             items = parseGigazineRss(fetchFeedText(context,
                     "https://gigazine.net/news/rss_2.0/"));
@@ -4198,12 +4189,6 @@ final class NewsStore {
      * cadence, so no extra wakeups are added.
      */
     static void refreshEnvironmentSummary(Context context) {
-        // Sleep judgment material rides this existing IDLE
-        // reconnect cadence (throttled + hash-skipped inside),
-        // so material reaches the cloud before the 21:48
-        // judgment even if the sleep tab is never opened.
-        // No new wakeup, polling or resident work is added.
-        uploadSleepMaterialIfDue(context, false);
         // Same cadence refreshes the outside-temperature
         // line from the native-dashboard weather state.
         refreshCloudWeatherSummary(context);
@@ -5045,313 +5030,10 @@ final class NewsStore {
         return item;
     }
 
-    // ---- 睡眠 (フェリスの複合判断を表示) ----
-    // Sleep time is judged compositely by フェリス (Muse)
-    // from the cloud environment history + phone screen
-    // on/off material, never estimated on device (user
-    // instruction 2026-12-20). This fetch uploads the
-    // recorded screen intervals as material (best effort),
-    // then reads the judged days back as a paired device.
-    // Past days are revised in the cloud as data grows.
-    // One snapshot panel row carries the last 14 days;
-    // cache-first display works unchanged.
-
-    private static List<JSONObject> fetchSleepItems(
-            Context context) throws Exception {
-        String token = Pairing.bearer(context);
-        if (token.isEmpty()) {
-            throw new java.io.IOException(
-                    "睡眠データを取得できません"
-                            + "（設定の端末ペアリングを確認）");
-        }
-        long now = System.currentTimeMillis();
-        uploadSleepMaterialIfDue(context, true);
-        HttpURLConnection conn = (HttpURLConnection) new URL(
-                Routes.sleepUrl()).openConnection();
-        conn.setInstanceFollowRedirects(false);
-        conn.setRequestProperty("User-Agent", UA);
-        conn.setRequestProperty("Authorization",
-                "Bearer " + token);
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(15000);
-        JSONObject payload;
-        try {
-            int status = conn.getResponseCode();
-            if (status == 401 || status == 403) {
-                throw new java.io.IOException(
-                        "睡眠データの認証に失敗しました"
-                                + "（設定の端末ペアリングを確認）");
-            }
-            if (status < 200 || status >= 300) {
-                throw new java.io.IOException("HTTP " + status);
-            }
-            try (InputStream in = conn.getInputStream()) {
-                payload = new JSONObject(new String(
-                        readAll(in, 2 * 1024 * 1024),
-                        StandardCharsets.UTF_8));
-            }
-        } finally {
-            conn.disconnect();
-        }
-        JSONObject panel = externalItem("睡眠", "睡眠", "",
-                "睡眠", now);
-        panel.put("sleepPanel", true);
-        panel.put("sleepDays", SleepMaterial.panelDays(
-                payload, now, 14,
-                SleepMaterial.corrections(context)));
-        panel.put("sleepJudgedAt",
-                payload.optString("updatedAt"));
-        panel.put("sleepUsageAccess",
-                SleepMaterial.hasUsageAccess(context));
-        panel.put("sleepAppIntervals", sleepAppIntervalCount(
-                context));
-        JSONObject errorStats =
-                payload.optJSONObject("errorStats");
-        if (errorStats != null) {
-            panel.put("sleepErrorStats", errorStats);
-        }
-        panel.put("sleepPendingCorrections",
-                SleepMaterial.pendingCorrections(context)
-                        .length());
-        List<JSONObject> items = new ArrayList<>();
-        items.add(panel);
-        return items;
-    }
-
-    // Sleep material upload state (plain prefs: timestamps
-    // and a content hash only, no material itself).
-    private static final String KEY_SLEEP_UPLOAD_AT =
-            "sleepUploadAt";
-    private static final String KEY_SLEEP_UPLOAD_ATTEMPT_AT =
-            "sleepUploadAttemptAt";
-    private static final String KEY_SLEEP_UPLOAD_HASH =
-            "sleepUploadHash";
-    private static final String KEY_SLEEP_FULL_AT =
-            "sleepFullUploadAt";
-    private static final String KEY_SLEEP_USAGE_GRANTED =
-            "sleepUsageGranted";
-    private static final String KEY_SLEEP_APP_COUNT =
-            "sleepAppIntervalCount";
-    /** At most one material upload per 20 min on the
-     *  piggyback cadences; a full 35-day set once a day,
-     *  incremental (with 6h overlap) otherwise. The cloud
-     *  merges every set, so overlap never duplicates. */
-    static final long SLEEP_UPLOAD_MIN_INTERVAL_MS =
-            20L * 60 * 1000;
-    private static final long SLEEP_FULL_INTERVAL_MS =
-            24L * 3600 * 1000;
-    private static final long SLEEP_INCREMENTAL_OVERLAP_MS =
-            6L * 3600 * 1000;
-
-    static int sleepAppIntervalCount(Context context) {
-        try {
-            return context.getSharedPreferences("news-ui",
-                    Context.MODE_PRIVATE)
-                    .getInt(KEY_SLEEP_APP_COUNT, 0);
-        } catch (Exception e) {
-            return 0;
-        }
-    }
-
-    /** Hash-skip decision, pinned by tests. */
-    static boolean sleepUploadUnchanged(String hash,
-            String storedHash, boolean full,
-            int pendingCorrections) {
-        return !full && pendingCorrections == 0
-                && hash != null && hash.equals(storedHash);
-    }
-
-    private static String sleepMaterialHash(String canonical) {
-        try {
-            byte[] digest = java.security.MessageDigest
-                    .getInstance("SHA-256").digest(canonical
-                            .getBytes(StandardCharsets.UTF_8));
-            StringBuilder out = new StringBuilder();
-            for (byte b : digest) {
-                out.append(String.format(
-                        Locale.JAPAN, "%02x", b));
-            }
-            return out.toString();
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    private static List<long[]> spansSince(
-            List<long[]> spans, long sinceMs) {
-        if (sinceMs <= 0) return spans;
-        List<long[]> kept = new ArrayList<>();
-        for (long[] span : spans) {
-            if (span[1] > sinceMs) kept.add(span);
-        }
-        return kept;
-    }
-
-    /**
-     * Best-effort upload of judgment material: screen
-     * on/off intervals, in-app touch spans, strong-operation
-     * spans, XXX playback spans, foreground-app category
-     * intervals (UsageStats, read once here -- never
-     * polled; empty until the user grants usage access),
-     * pending user corrections, and meta distinguishing
-     * "not granted" from "granted but no material".
-     *
-     * Rides existing wakeups only: the sleep-tab refresh
-     * (force), the mail IDLE reconnect cadence and the
-     * periodic sync job. Throttled to 20 min, hash-skipped
-     * when nothing changed, incremental between daily full
-     * sends. Failures keep corrections pending and retry on
-     * the next cadence; the cloud merges by date/interval
-     * and only newer corrections/meta win, so a stale
-     * payload never overwrites fresher data.
-     */
-    static synchronized boolean uploadSleepMaterialIfDue(
-            Context context, boolean force) {
-        try {
-            String token = Pairing.bearer(context);
-            if (token.isEmpty()) return false;
-            android.content.SharedPreferences prefs = context
-                    .getSharedPreferences("news-ui",
-                            Context.MODE_PRIVATE);
-            long now = System.currentTimeMillis();
-            org.json.JSONArray pending =
-                    SleepMaterial.pendingCorrections(context);
-            long lastUpload = saneTimestamp(
-                    prefs.getLong(KEY_SLEEP_UPLOAD_AT, 0), now);
-            long lastAttempt = saneTimestamp(prefs.getLong(
-                    KEY_SLEEP_UPLOAD_ATTEMPT_AT, 0), now);
-            if (!force && pending.length() == 0
-                    && now - lastUpload
-                            < SLEEP_UPLOAD_MIN_INTERVAL_MS) {
-                return false;
-            }
-            if (!force && now - lastAttempt < 5L * 60 * 1000) {
-                return false; // failure backoff between retries
-            }
-            boolean usageAccess =
-                    SleepMaterial.hasUsageAccess(context);
-            boolean grantedChanged = prefs.getBoolean(
-                    KEY_SLEEP_USAGE_GRANTED, false)
-                    != usageAccess;
-            long lastFull = saneTimestamp(
-                    prefs.getLong(KEY_SLEEP_FULL_AT, 0), now);
-            boolean full = lastUpload == 0 || grantedChanged
-                    || now - lastFull >= SLEEP_FULL_INTERVAL_MS;
-            long since = full ? 0 : Math.max(0,
-                    lastUpload - SLEEP_INCREMENTAL_OVERLAP_MS);
-            List<long[]> intervals = spansSince(
-                    SleepMaterial.screenOnIntervals(context, now),
-                    since);
-            List<long[]> touch = spansSince(
-                    SleepMaterial.touchSpans(context, now), since);
-            List<long[]> strong = spansSince(
-                    SleepMaterial.strongSpans(context, now),
-                    since);
-            List<long[]> xxx = spansSince(
-                    SleepMaterial.xxxSpans(context, now), since);
-            List<Object[]> apps = SleepMaterial
-                    .foregroundAppIntervals(context, now, since);
-            int appCount = full ? apps.size()
-                    : Math.max(apps.size(),
-                            prefs.getInt(KEY_SLEEP_APP_COUNT, 0));
-            JSONObject body = new JSONObject();
-            body.put("intervals", spanRows(intervals));
-            body.put("touch", spanRows(touch));
-            body.put("strong", spanRows(strong));
-            body.put("xxx", spanRows(xxx));
-            JSONArray appRows = new JSONArray();
-            for (Object[] app : apps) {
-                appRows.put(new JSONArray()
-                        .put(app[0]).put(app[1]).put(app[2]));
-            }
-            body.put("apps", appRows);
-            if (pending.length() > 0) {
-                body.put("corrections", pending);
-            }
-            JSONObject meta = new JSONObject();
-            meta.put("usageAccess", usageAccess);
-            meta.put("appIntervals", appCount);
-            meta.put("generatedAt", now);
-            body.put("meta", meta);
-            // Hash over material only (not generatedAt): an
-            // unchanged incremental set is not resent.
-            String hash = sleepMaterialHash(
-                    body.optJSONArray("intervals") + "|"
-                    + body.optJSONArray("touch") + "|"
-                    + body.optJSONArray("strong") + "|"
-                    + body.optJSONArray("xxx") + "|"
-                    + appRows + "|" + usageAccess + "|"
-                    + pending.length());
-            if (sleepUploadUnchanged(hash,
-                    prefs.getString(KEY_SLEEP_UPLOAD_HASH, ""),
-                    full, pending.length())) {
-                return false;
-            }
-            prefs.edit().putLong(KEY_SLEEP_UPLOAD_ATTEMPT_AT,
-                    now).apply();
-            HttpURLConnection conn = (HttpURLConnection) new URL(
-                    Routes.sleepScreenUrl()).openConnection();
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setRequestProperty("User-Agent", UA);
-            conn.setRequestProperty("Authorization",
-                    "Bearer " + token);
-            conn.setRequestProperty("Content-Type",
-                    "application/json");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(15000);
-            int status;
-            try {
-                try (java.io.OutputStream out =
-                        conn.getOutputStream()) {
-                    out.write(body.toString().getBytes(
-                            StandardCharsets.UTF_8));
-                }
-                status = conn.getResponseCode();
-            } finally {
-                conn.disconnect();
-            }
-            if (status < 200 || status >= 300) return false;
-            android.content.SharedPreferences.Editor editor =
-                    prefs.edit()
-                            .putLong(KEY_SLEEP_UPLOAD_AT, now)
-                            .putString(KEY_SLEEP_UPLOAD_HASH, hash)
-                            .putBoolean(KEY_SLEEP_USAGE_GRANTED,
-                                    usageAccess)
-                            .putInt(KEY_SLEEP_APP_COUNT, appCount);
-            if (full) {
-                editor.putLong(KEY_SLEEP_FULL_AT, now);
-            }
-            editor.apply();
-            SleepMaterial.markCorrectionsUploaded(
-                    context, pending);
-            return true;
-        } catch (Exception ignored) {
-            // Material upload must never block the display or
-            // the mail loop; the next cadence retries, and
-            // pending corrections stay pending until then.
-            return false;
-        }
-    }
-
-    private static JSONArray spanRows(List<long[]> spans)
-            throws Exception {
-        JSONArray rows = new JSONArray();
-        for (long[] span : spans) {
-            rows.put(new JSONArray().put(span[0]).put(span[1]));
-        }
-        return rows;
-    }
-
     // ---- 資産 (Money Forward ME via homepanel-cloud) ----
     // The daily Muse job reads Money Forward balances/holdings and
     // POSTs a snapshot to the cloud (R2); this app only reads it
     // back as a paired device (see Pairing).
-    // Rows reuse the 株価 market-row shape:
-    // 総資産 (with history series for the graph) and 内訳 /
-    // 口座別一覧 in the dashboard header. Offline display / pull refresh /
-    // Wi-Fi auto-refresh work unchanged.
     static final String ASSETS_URL = Routes.assetsUrl();
     static final String CARD_USAGE_URL = Routes.cardUsageUrl();
     /** Monthly card budget scale, same as the native panel. */
@@ -9581,7 +9263,7 @@ final class NewsStore {
         // 天気 items are complete at fetch time (hourly panel +
         // composited radar image); nothing to enrich.
         String source = sourceOfKey(category);
-        if ("天気".equals(source) || "睡眠".equals(source)) return;
+        if ("天気".equals(source)) return;
         if ("Qiita".equals(source)) {
             enrichQiita(item);
         } else if ("Gigazine".equals(source)

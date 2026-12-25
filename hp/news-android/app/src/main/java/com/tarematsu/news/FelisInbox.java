@@ -43,12 +43,17 @@ final class FelisInbox {
     private static final String KEY_LAST_SEQ = "lastSeq";
     static final String KEY_ENABLED = "enabled";
     static final String KEY_VOICE = "voice";
+    // Notification-reply outbox: persisted before posting
+    // so a failed/killed attempt retries with the same id
+    // (cloud dedupes) from the resident poll loop.
+    private static final String KEY_OUTBOX_ID = "outboxId";
+    private static final String KEY_OUTBOX_TEXT = "outboxText";
     static final String CHANNEL_ID = "felis-inbox";
     // Distinct channel + group from mail so the shade shows
     // Felis and mail in separate sections (2026-12-25 user
     // request); channels alone still auto-group by app.
     static final String GROUP_KEY = "felis";
-    // Notification tap opens the Muse tab (2026-12-25).
+    // Notification tap opens the フェリス tab (2026-12-25).
     static final String EXTRA_OPEN_MUSE = "openMuse";
     static final int NOTIFICATION_ID = 4400;
     static final int SUMMARY_ID = 4399;
@@ -97,6 +102,7 @@ final class FelisInbox {
             try {
                 if (enabled(context)
                         && Pairing.isPaired(context)) {
+                    drainOutbox(context);
                     pollOnce(context);
                 }
             } catch (Throwable e) {
@@ -335,19 +341,25 @@ final class FelisInbox {
      *  into the notification, the text goes to the cloud
      *  reply queue and the tablet bridge posts it into the
      *  main chat. The PendingIntent must be mutable for
-     *  RemoteInput results to be filled in. */
+     *  RemoteInput results to be filled in. It targets an
+     *  activity, not a broadcast receiver: the receiver
+     *  path silently failed to send on the real device
+     *  (2026-12-25 report). */
     private static Notification.Action replyAction(
             Context context) {
         Intent reply = new Intent(
-                context, FelisReplyReceiver.class);
-        reply.setAction(FelisReplyReceiver.ACTION_REPLY);
-        PendingIntent pending = PendingIntent.getBroadcast(
+                context, FelisReplyActivity.class);
+        reply.setAction(FelisReplyActivity.ACTION_REPLY);
+        reply.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pending = PendingIntent.getActivity(
                 context, 4402, reply,
                 PendingIntent.FLAG_UPDATE_CURRENT
                         | PendingIntent.FLAG_MUTABLE);
         RemoteInput input = new RemoteInput.Builder(
-                FelisReplyReceiver.KEY_REPLY_TEXT)
+                FelisReplyActivity.KEY_REPLY_TEXT)
                 .setLabel("フェリスに返信")
+                .setAllowFreeFormInput(true)
                 .build();
         return new Notification.Action.Builder(
                 R.drawable.ic_stat_home, "返信", pending)
@@ -403,16 +415,51 @@ final class FelisInbox {
                         .build());
     }
 
+    /** Persist a notification reply before posting it. */
+    static void enqueueReply(Context context, String text) {
+        String id = "reply-" + System.currentTimeMillis()
+                + "-" + (int) (Math.random() * 1_000_000);
+        prefs(context).edit()
+                .putString(KEY_OUTBOX_ID, id)
+                .putString(KEY_OUTBOX_TEXT, text)
+                .commit();
+    }
+
+    /** Post the persisted outbox reply, if any; clears it
+     *  on success. Returns "" when sent or nothing queued,
+     *  else the failure detail (kept for the next retry). */
+    static synchronized String drainOutbox(Context context) {
+        String id = prefs(context).getString(KEY_OUTBOX_ID, "");
+        String text = prefs(context).getString(
+                KEY_OUTBOX_TEXT, "");
+        if (id.isEmpty() || text.isEmpty()) return "";
+        String detail = postReplyStatus(context, id, text);
+        if (detail.isEmpty()) {
+            prefs(context).edit()
+                    .remove(KEY_OUTBOX_ID)
+                    .remove(KEY_OUTBOX_TEXT)
+                    .commit();
+        }
+        return detail;
+    }
+
     /** Post one typed reply; returns "" on success or a
      *  short failure detail (HTTP code / exception) so the
      *  UI can show why (2026-12-25 reply failure report:
      *  queue stayed empty with no visible reason). */
     static String postReplyStatus(Context context, String text) {
+        return postReplyStatus(context,
+                "reply-" + System.currentTimeMillis()
+                        + "-" + (int) (Math.random() * 1_000_000),
+                text);
+    }
+
+    static String postReplyStatus(
+            Context context, String id, String text) {
         if (!Pairing.isPaired(context)) return "未ペアリング";
         try {
             JSONObject body = new JSONObject();
-            body.put("id", "reply-" + System.currentTimeMillis()
-                    + "-" + (int) (Math.random() * 1_000_000));
+            body.put("id", id);
             body.put("text", text);
             HttpURLConnection conn = (HttpURLConnection)
                     new URL(Routes.felisInboxUrl() + "/reply")

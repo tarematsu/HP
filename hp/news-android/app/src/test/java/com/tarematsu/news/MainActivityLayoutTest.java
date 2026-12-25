@@ -486,8 +486,8 @@ public class MainActivityLayoutTest {
         assertNotNull("bottom nav XXX missing", findText(activity, "XXX"));
         // Every bottom tab except XXX uses a monochrome image
         // icon (content description = tab label), not a glyph.
-        for (String label : new String[]{"家計簿", "睡眠", "天気",
-                "ニュース", "Muse", "メール", "カクヨム"}) {
+        for (String label : new String[]{"家計簿", "天気",
+                "ニュース", "フェリス", "メール", "カクヨム"}) {
             assertTrue("bottom tab icon missing: " + label,
                     countByDescription(activity, label) >= 1);
         }
@@ -840,9 +840,9 @@ public class MainActivityLayoutTest {
         MainActivity activity =
                 Robolectric.buildActivity(MainActivity.class).create().get();
         // Qiita/Zenn/Togetter/Gigazine are services inside
-        // ニュース; the bottom nav has eight tabs.
-        assertEquals("ニュース", MainActivity.SOURCES[3]);
-        assertEquals(8, MainActivity.SOURCES.length);
+        // ニュース; the bottom nav has seven tabs.
+        assertEquals("ニュース", MainActivity.SOURCES[2]);
+        assertEquals(7, MainActivity.SOURCES.length);
         assertEquals("[Yahoo!, 5chまとめ, 匿名はてな, Qiita, Zenn,"
                 + " Togetter, Gigazine, デイリーポータルZ, NHK特集]",
                 java.util.Arrays.toString(
@@ -2130,11 +2130,11 @@ public class MainActivityLayoutTest {
         }
         assertEquals(8, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(1)));
-        assertEquals(6, NewsStore.backgroundBatchSize(
+        assertEquals(5, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(3)));
-        assertEquals(6, NewsStore.backgroundBatchSize(
+        assertEquals(5, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(6)));
-        assertEquals(6, NewsStore.backgroundBatchSize(
+        assertEquals(5, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(12)));
         assertEquals(0, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(0)));
@@ -2344,7 +2344,8 @@ public class MainActivityLayoutTest {
                 dash.optJSONArray("cardItems").optJSONObject(1)));
         assertTrue(dash.optString("body")
                 .contains("AMAZON (イヤホン)"));
-        // Bottom order: 家計簿/睡眠/天気/ニュース/Muse/メール/カクヨム/XXX;
+        // Bottom order: 家計簿/天気/ニュース/フェリス/メール/カクヨム/XXX
+        // (睡眠 tab removed, Muse renamed フェリス, 2026-12-25);
         // startup default is ニュース > Yahoo! > 主要.
         assertEquals("資産", MainActivity.SOURCES[0]);
         // Tab shows as 家計簿; internal key and the 資産
@@ -2353,14 +2354,18 @@ public class MainActivityLayoutTest {
                 MainActivity.bottomTabLabel("資産"));
         assertEquals("メール",
                 MainActivity.bottomTabLabel("メール"));
-        assertEquals("睡眠", MainActivity.SOURCES[1]);
-        assertEquals("天気", MainActivity.SOURCES[2]);
-        assertEquals("ニュース", MainActivity.SOURCES[3]);
-        assertEquals("Muse", MainActivity.SOURCES[4]);
-        assertEquals("メール", MainActivity.SOURCES[5]);
-        assertEquals("カクヨム", MainActivity.SOURCES[6]);
-        assertEquals("XXX", MainActivity.SOURCES[7]);
-        assertEquals(8, MainActivity.SOURCES.length);
+        assertEquals("天気", MainActivity.SOURCES[1]);
+        assertEquals("ニュース", MainActivity.SOURCES[2]);
+        assertEquals("フェリス", MainActivity.SOURCES[3]);
+        assertEquals("メール", MainActivity.SOURCES[4]);
+        assertEquals("カクヨム", MainActivity.SOURCES[5]);
+        assertEquals("XXX", MainActivity.SOURCES[6]);
+        assertEquals(7, MainActivity.SOURCES.length);
+        // 睡眠 system removed: no tab, no auto-refresh key.
+        assertFalse(NewsStore.allAutoRefreshKeys()
+                .contains("睡眠"));
+        assertEquals(0,
+                NewsStore.sourceCategoryLabels("睡眠").length);
         assertEquals("Yahoo!", MainActivity.DEFAULT_SOURCE);
         assertTrue(MainActivity.isNewsService("Togetter"));
         assertTrue(MainActivity.isNewsService("Gigazine"));
@@ -3443,10 +3448,10 @@ public class MainActivityLayoutTest {
         // 5chまとめ / Gigazine / Qiita / Zenn / Togetter / 匿名 /
         // デイリーポータルZ / NHK特集 (8)
         // + 資産 4 (株価含む) + メール 1 (未読は表示フィルタ)
-        // + 天気 1 + 睡眠 1, no duplicates.
+        // + 天気 1, no duplicates.
         // Removed genres/subcategories leave auto-refresh.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 16);
+                keys.size() == 15);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
@@ -3941,31 +3946,31 @@ public class MainActivityLayoutTest {
     }
 
     @Test
-    public void museTabShowsChatInputAndPairingNote()
+    public void felisTabShowsChatInputAndPairingNote()
             throws Exception {
         MainActivity activity = Robolectric
                 .buildActivity(MainActivity.class).create().get();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        TextView tab = findLastText(activity, "Muse");
-        assertNotNull("bottom nav Muse missing", tab);
+        TextView tab = findLastText(activity, "フェリス");
+        assertNotNull("bottom nav フェリス missing", tab);
         // The tab item (icon+label column) owns the click.
         View item = (View) tab.getParent();
         assertTrue(item.performClick());
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        assertNotNull("Muse chat title missing",
+        assertNotNull("フェリス chat title missing",
                 findText(activity, "フェリス"));
-        assertNotNull("Muse chat input missing",
+        assertNotNull("フェリス chat input missing",
                 findByDescription(activity,
                         "フェリスにメッセージ"));
-        assertNotNull("Muse send button missing",
+        assertNotNull("フェリス send button missing",
                 findByDescription(activity, "送信"));
         // Unpaired in the test environment: guidance, no
         // history fetch, and the bottom nav stays visible.
         assertNotNull("pairing note missing",
                 findContaining(activity, "未ペアリング"));
-        assertNotNull("bottom nav lost in Muse tab",
+        assertNotNull("bottom nav lost in フェリス tab",
                 findLastText(activity, "ニュース"));
     }
 
@@ -4531,7 +4536,7 @@ public class MainActivityLayoutTest {
         // メール tab: one inbox store (未読 is a display
         // filter), IMAP snapshot parsing, local search,
         // verification-code extraction.
-        assertEquals("メール", MainActivity.SOURCES[5]);
+        assertEquals("メール", MainActivity.SOURCES[4]);
         assertEquals(1,
                 NewsStore.sourceCategoryLabels("メール").length);
         assertEquals("受信トレイ",
@@ -7135,269 +7140,6 @@ public class MainActivityLayoutTest {
         activity.setContentViewWithInsets(still);
         assertEquals(1f, still.getAlpha(), 0.001f);
         assertEquals(0f, still.getTranslationY(), 0.001f);
-    }
-
-    /**
-     * Sleep is judged by フェリス, not on device: the panel
-     * is built from judged days read back from the cloud,
-     * with unjudged days keeping their graph slots.
-     */
-    @Test
-    public void sleepPanelUsesJudgedDays() throws Exception {
-        long day = SleepMaterial.jstMidnight(epoch(2026, 12, 19));
-        org.json.JSONObject payload = new org.json.JSONObject();
-        org.json.JSONArray judged = new org.json.JSONArray();
-        org.json.JSONObject judgedDay = new org.json.JSONObject();
-        judgedDay.put("date", "2026-12-19");
-        judgedDay.put("found", true);
-        judgedDay.put("inBedStart", day + (12 * 60 + 30) * 60_000L);
-        judgedDay.put("inBedEnd", day + (20 * 60 + 15) * 60_000L);
-        judgedDay.put("sleepStart", day + 14 * 3600_000L);
-        judgedDay.put("sleepEnd", day + (19 * 60 + 20) * 60_000L);
-        judgedDay.put("ventMinutes", 30);
-        judgedDay.put("confidence", "中");
-        judgedDay.put("note", "画面記録なし・布団時間から縮小推定");
-        judged.put(judgedDay);
-        payload.put("days", judged);
-        long now = day + 23 * 3600_000L;
-        org.json.JSONArray days =
-                SleepMaterial.panelDays(payload, now, 14);
-        assertEquals(14, days.length());
-        org.json.JSONObject latest = days.getJSONObject(13);
-        assertTrue(latest.optBoolean("found"));
-        assertEquals(day + 14 * 3600_000L,
-                latest.optLong("sleepStart"));
-        assertEquals("中", latest.optString("confidence"));
-        assertFalse(days.getJSONObject(12).optBoolean("found"));
-    }
-
-    @Test
-    public void sleepTabIsSensitiveAndAutoRefreshed() {
-        assertTrue(NewsStore.isSensitiveCategory("睡眠"));
-        assertTrue(NewsStore.allAutoRefreshKeys()
-                .contains("睡眠"));
-        assertEquals("睡眠",
-                NewsStore.sourceCategoryLabels("睡眠")[0]);
-    }
-
-    /**
-     * Sleep material: in-app touch spans and XXX playback
-     * spans are recorded encrypted on device; foreground
-     * app intervals stay empty until usage access is
-     * granted (settings special access).
-     */
-    @Test
-    public void sleepMaterialRecordsTouchAndXxxSpans() {
-        android.content.Context context =
-                org.robolectric.RuntimeEnvironment
-                        .getApplication();
-        long now = System.currentTimeMillis();
-        SleepMaterial.noteInteraction(context);
-        assertFalse(SleepMaterial.touchSpans(context, now + 1000)
-                .isEmpty());
-        SleepMaterial.noteXxxActive(context, true);
-        assertFalse(SleepMaterial.xxxSpans(context, now + 1000)
-                .isEmpty());
-        SleepMaterial.noteXxxActive(context, false);
-        // Usage access is a settings special access; under
-        // Robolectric the app-op reads as allowed, so only
-        // assert the read path never throws.
-        SleepMaterial.hasUsageAccess(context);
-        assertNotNull(SleepMaterial
-                .foregroundAppIntervals(context, now));
-    }
-
-    /**
-     * Correction labels: overlay wins over judgment (even
-     * for an unjudged day), storage is encrypted with a
-     * pending-upload queue, and a stale fix never replaces
-     * a newer one.
-     */
-    @Test
-    public void sleepCorrectionOverlayAndPendingQueue()
-            throws Exception {
-        android.content.Context context =
-                RuntimeEnvironment.getApplication();
-        SleepMaterial.cryptoOverride =
-                new KeystoreCrypto.Encryptor() {
-                    @Override public String encrypt(String plain) {
-                        return "enc:" + plain;
-                    }
-                    @Override public String decrypt(
-                            String encoded) {
-                        return encoded.substring(4);
-                    }
-                };
-        try {
-        long day = SleepMaterial.jstMidnight(epoch(2026, 12, 19));
-        org.json.JSONObject correction =
-                new org.json.JSONObject();
-        correction.put("date", "2026-12-19");
-        correction.put("confirmed", false);
-        correction.put("inBedStart", day + (12 * 60 + 30) * 60_000L);
-        correction.put("inBedEnd", day + (20 * 60 + 15) * 60_000L);
-        correction.put("sleepStart", day + 14 * 3600_000L);
-        correction.put("sleepEnd", day + (19 * 60 + 20) * 60_000L);
-        correction.put("judgedSleepStart", day + 13 * 3600_000L);
-        correction.put("judgedSleepEnd", day + 20 * 3600_000L);
-        correction.put("updatedAt", day + 23 * 3600_000L);
-        correction.put("uploadedAt", 0);
-        assertTrue(SleepMaterial.validCorrection(correction));
-        assertTrue(SleepMaterial.saveCorrection(
-                context, correction));
-        assertEquals(1, SleepMaterial
-                .pendingCorrections(context).length());
-        // A stale re-save must not undo the newer fix.
-        org.json.JSONObject stale =
-                new org.json.JSONObject(correction.toString());
-        stale.put("sleepStart", day + 13 * 3600_000L);
-        stale.put("updatedAt", day + 22 * 3600_000L);
-        assertFalse(SleepMaterial.saveCorrection(context, stale));
-        // Overlay on an empty judgment payload: the day
-        // appears from the correction alone.
-        org.json.JSONArray days = SleepMaterial.panelDays(
-                new org.json.JSONObject(), day + 23 * 3600_000L,
-                14, SleepMaterial.corrections(context));
-        org.json.JSONObject latest = days.getJSONObject(13);
-        assertTrue(latest.optBoolean("found"));
-        assertTrue(latest.optBoolean("corrected"));
-        assertEquals(day + 14 * 3600_000L,
-                latest.optLong("sleepStart"));
-        // Upload marking clears pending; editing again
-        // re-queues it.
-        SleepMaterial.markCorrectionsUploaded(context,
-                SleepMaterial.pendingCorrections(context));
-        assertEquals(0, SleepMaterial
-                .pendingCorrections(context).length());
-        // Impossible order is rejected.
-        org.json.JSONObject bad =
-                new org.json.JSONObject(correction.toString());
-        bad.put("sleepEnd", bad.optLong("sleepStart"));
-        assertFalse(SleepMaterial.validCorrection(bad));
-        } finally {
-            SleepMaterial.cryptoOverride = null;
-        }
-    }
-
-    /**
-     * Operation strength + category conversion: package
-     * names become categories on device, dense interaction
-     * is strong, a lone tap is weak, and unchanged material
-     * is hash-skipped.
-     */
-    @Test
-    public void sleepOperationStrengthAndCategories() {
-        android.content.Context context =
-                RuntimeEnvironment.getApplication();
-        assertEquals("video", SleepMaterial.appCategory(
-                context, "com.google.android.youtube"));
-        assertEquals("reading", SleepMaterial.appCategory(
-                context, "com.amazon.kindle"));
-        assertEquals("sns", SleepMaterial.appCategory(
-                context, "com.twitter.android"));
-        assertEquals("kurashi", SleepMaterial.appCategory(
-                context, context.getPackageName()));
-        assertEquals("other", SleepMaterial.appCategory(
-                context, "com.example.unknown"));
-        long t = epoch(2026, 12, 19);
-        assertFalse(SleepMaterial.isStrongSpan(t, t + 60_000, 1));
-        assertTrue(SleepMaterial.isStrongSpan(
-                t, t + 10 * 60_000, 12));
-        assertTrue(SleepMaterial.isStrongSpan(
-                t, t + 3 * 60_000, 3));
-        assertFalse(SleepMaterial.isStrongSpan(
-                t, t + 60_000, 3));
-        assertTrue(NewsStore.sleepUploadUnchanged(
-                "abc", "abc", false, 0));
-        assertFalse(NewsStore.sleepUploadUnchanged(
-                "abc", "abc", true, 0));
-        assertFalse(NewsStore.sleepUploadUnchanged(
-                "abc", "abc", false, 1));
-        assertFalse(NewsStore.sleepUploadUnchanged(
-                "abc", "def", false, 0));
-    }
-
-    private java.util.List<String> sleepPanelTexts(
-            MainActivity activity, org.json.JSONObject article)
-            throws Exception {
-        java.lang.reflect.Method m = MainActivity.class
-                .getDeclaredMethod("sleepPanelRow",
-                        org.json.JSONObject.class);
-        m.setAccessible(true);
-        View panel = (View) m.invoke(activity, article);
-        java.util.List<String> texts = new ArrayList<>();
-        java.util.ArrayDeque<View> stack =
-                new java.util.ArrayDeque<>();
-        stack.push(panel);
-        while (!stack.isEmpty()) {
-            View view = stack.pop();
-            if (view instanceof TextView) {
-                texts.add(((TextView) view).getText()
-                        .toString());
-            }
-            if (view instanceof ViewGroup) {
-                ViewGroup group = (ViewGroup) view;
-                for (int i = 0; i < group.getChildCount(); i++) {
-                    stack.push(group.getChildAt(i));
-                }
-            }
-        }
-        return texts;
-    }
-
-    /**
-     * Sleep tab states: ungranted (with grant button),
-     * granted-but-empty, low-confidence prompt, corrected
-     * mark, and error stats -- all from the cached panel.
-     */
-    @Test
-    public void sleepPanelStates() throws Exception {
-        MainActivity activity = Robolectric
-                .buildActivity(MainActivity.class).create().get();
-        long day = SleepMaterial.jstMidnight(epoch(2026, 12, 19));
-        org.json.JSONObject judgedDay = new org.json.JSONObject();
-        judgedDay.put("date", "2026-12-19");
-        judgedDay.put("found", true);
-        judgedDay.put("inBedStart", day + (12 * 60 + 30) * 60_000L);
-        judgedDay.put("inBedEnd", day + (20 * 60 + 15) * 60_000L);
-        judgedDay.put("sleepStart", day + 14 * 3600_000L);
-        judgedDay.put("sleepEnd", day + (19 * 60 + 20) * 60_000L);
-        judgedDay.put("confidence", "低");
-        org.json.JSONObject payload = new org.json.JSONObject();
-        payload.put("days", new org.json.JSONArray()
-                .put(judgedDay));
-        org.json.JSONObject article = new org.json.JSONObject();
-        article.put("sleepPanel", true);
-        article.put("sleepDays", SleepMaterial.panelDays(
-                payload, day + 23 * 3600_000L, 14));
-        article.put("sleepUsageAccess", false);
-        java.util.List<String> texts =
-                sleepPanelTexts(activity, article);
-        assertTrue(texts.toString(),
-                texts.contains("アプリ使用状況：未許可"));
-        assertTrue(texts.contains("許可する"));
-        assertTrue(texts.toString().contains(
-                "この日はどうだった？"));
-        // Granted but no material yet, with error stats.
-        article.put("sleepUsageAccess", true);
-        article.put("sleepAppIntervals", 0);
-        org.json.JSONObject stats = new org.json.JSONObject();
-        stats.put("count", 2);
-        stats.put("startMaeMinutes", 45);
-        stats.put("endMaeMinutes", 30);
-        article.put("sleepErrorStats", stats);
-        texts = sleepPanelTexts(activity, article);
-        assertTrue(texts.contains(
-                "アプリ使用状況：許可済み（材料なし）"));
-        assertTrue(texts.toString().contains(
-                "修正2件　開始誤差 平均45分　終了誤差 平均30分"));
-        // Corrected day shows the mark and stops asking.
-        org.json.JSONObject correctedDay = article
-                .getJSONArray("sleepDays").getJSONObject(13);
-        correctedDay.put("corrected", true);
-        correctedDay.put("confidence", "高");
-        texts = sleepPanelTexts(activity, article);
-        assertTrue(texts.toString().contains("修正済み"));
     }
 
     private static void setField(Object target, String name,

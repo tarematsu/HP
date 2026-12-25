@@ -1,7 +1,4 @@
-import { archiveMotionEvent, parseMotionEvent } from "./motion_archive";
-import { json } from "./http";
-import { configuredIds, loadSwitchBotSnapshot, numberValue, switchBotApi } from "./switchbot_api";
-import type { ApiDevice } from "./switchbot_api";
+import { configuredIds, loadSwitchBotSnapshot, numberValue } from "./switchbot_api";
 import { applyAwayControls, deriveSwitchBotState } from "./switchbot_state";
 import { updateState, type StateRow } from "./snapshot";
 import type { Env } from "./sources";
@@ -152,20 +149,6 @@ export async function handleSwitchBotWebhook(request: Request, baseEnv: Env): Pr
   const deviceId = text(context.deviceMac).trim();
   if (!deviceId) return new Response("missing device", { status: 400 });
 
-  // Motion Sensor events also archive to R2 as sleep-judgment
-  // material (minute buckets, JST-day objects). Other device
-  // types never enter the archive. An archive failure must not
-  // break the presence-state handling below.
-  const motionEvent = parseMotionEvent(context);
-  if (motionEvent) {
-    try {
-      await archiveMotionEvent(env, motionEvent);
-    } catch (error) {
-      console.error("motion archive failed",
-        error instanceof Error ? error.message : String(error));
-    }
-  }
-
   const now = sampleTime(context.timeOfSample);
   const snapshot = await loadSwitchBotSnapshot(env);
   const previous = snapshot.state;
@@ -209,115 +192,4 @@ export async function handleSwitchBotWebhook(request: Request, baseEnv: Env): Pr
   await applyAwayControls(env, previous, next);
   await updateState(env, { source: "switchbot", payload: next, observedAt: now }, undefined, snapshot.row);
   return new Response(null, { status: 204 });
-}
-
-interface WebhookDetail {
-  url?: string;
-  deviceList?: string;
-  enable?: boolean;
-}
-
-/**
- * POST /v1/switchbot/motion-webhook/register (job token only).
- * The SwitchBot credentials live in Worker secrets, so the
- * registration runs here; the local script only calls this.
- * Idempotent: finds the Motion Sensor, checks the existing
- * webhook config, and only sets up / enables when needed.
- * setupWebhook deviceList officially only supports "ALL", and
- * the existing registration already feeds plug/contact state,
- * so an existing enabled registration is left exactly as is;
- * the archive above filters to motion events only.
- * Body { checkOnly: true } reports without changing anything.
- */
-export async function registerMotionWebhook(
-  request: Request,
-  baseEnv: Env,
-): Promise<Response> {
-  const env = baseEnv as SwitchBotEnv;
-  let checkOnly = false;
-  try {
-    const body = asRecord(await request.json());
-    checkOnly = body?.checkOnly === true;
-  } catch {
-    // Empty body means register.
-  }
-  const url = await switchBotWebhookUrl(env);
-  if (!url) {
-    return json({ ok: false, error: "webhook url unavailable" },
-      { status: 503 });
-  }
-  let devices: ApiDevice[];
-  try {
-    const response = await switchBotApi<{ deviceList?: ApiDevice[] }>(
-      env, "/devices");
-    devices = response.deviceList ?? [];
-  } catch (error) {
-    return json({
-      ok: false,
-      error: error instanceof Error
-        ? error.message.slice(0, 200) : "device list failed",
-    }, { status: 502 });
-  }
-  const sensor = devices.find(
-    (device) => device.deviceType === "Motion Sensor");
-  if (!sensor) {
-    return json({
-      ok: true,
-      sensorFound: false,
-      webhook: "not_registered",
-      note: "Motion Sensor is not in the SwitchBot account yet",
-    });
-  }
-  const sensorInfo = {
-    sensorFound: true,
-    deviceName: sensor.deviceName ?? "",
-    cloudEnabled: sensor.enableCloudService ?? null,
-    hubLinked: Boolean(sensor.hubDeviceId),
-  };
-  let details: WebhookDetail[] = [];
-  try {
-    const result = await switchBotApi<WebhookDetail[]>(
-      env, "/webhook/queryWebhook", {
-        method: "POST",
-        body: JSON.stringify({ action: "queryDetails", urls: [url] }),
-      });
-    details = Array.isArray(result) ? result : [];
-  } catch {
-    details = [];
-  }
-  const current = details.find((detail) => detail.url === url);
-  if (current?.enable) {
-    return json({ ok: true, ...sensorInfo, webhook: "already" });
-  }
-  if (checkOnly) {
-    return json({
-      ok: true, ...sensorInfo,
-      webhook: current ? "disabled" : "not_registered",
-    });
-  }
-  try {
-    if (current) {
-      await switchBotApi(env, "/webhook/updateWebhook", {
-        method: "POST",
-        body: JSON.stringify({
-          action: "updateWebhook",
-          config: { url, enable: true },
-        }),
-      });
-      return json({ ok: true, ...sensorInfo, webhook: "enabled" });
-    }
-    await switchBotApi(env, "/webhook/setupWebhook", {
-      method: "POST",
-      body: JSON.stringify({
-        action: "setupWebhook", url, deviceList: "ALL",
-      }),
-    });
-    return json({ ok: true, ...sensorInfo, webhook: "registered" });
-  } catch (error) {
-    return json({
-      ok: false, ...sensorInfo,
-      error: error instanceof Error
-        ? error.message.slice(0, 200) : "webhook setup failed",
-    }, { status: 502 });
-  }
 }

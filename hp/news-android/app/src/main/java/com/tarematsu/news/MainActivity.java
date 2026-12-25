@@ -4,7 +4,6 @@ import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.TimePickerDialog;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.ComponentName;
@@ -336,10 +335,11 @@ public class MainActivity extends Activity {
     static final String YAHOO_SOURCE = "Yahoo!";
     static final String NEWS_SOURCE = "ニュース";
     static final String XXX_SOURCE = "XXX";
-    // Bottom-tab order: 家計簿 / 睡眠 / 天気 / ニュース / Muse /
-    // メール / カクヨム / XXX (Muse added 2026-12-25).
+    // Bottom-tab order: 家計簿 / 天気 / ニュース / フェリス /
+    // メール / カクヨム / XXX (フェリス tab, formerly Muse,
+    // renamed 2026-12-25; 睡眠 tab removed the same day).
     static final String[] SOURCES = {
-        "資産", "睡眠", "天気", NEWS_SOURCE, MuseChatViewer.SOURCE,
+        "資産", "天気", NEWS_SOURCE, MuseChatViewer.SOURCE,
         "メール",
         KakuyomuViewer.SOURCE, XXX_SOURCE,
     };
@@ -511,8 +511,7 @@ public class MainActivity extends Activity {
     private static final int ROW_MAIL = 5;
     private static final int ROW_HERO = 6;
     private static final int ROW_ARTICLE = 7;
-    private static final int ROW_SLEEP_PANEL = 8;
-    private static final int ROW_TYPE_COUNT = 9;
+    private static final int ROW_TYPE_COUNT = 8;
     private int listPosition;
     // Process-restart restore pendings: applied once the
     // cached category lands, discarded on any user
@@ -540,15 +539,6 @@ public class MainActivity extends Activity {
             };
 
     @Override
-    public void onUserInteraction() {
-        super.onUserInteraction();
-        // Sleep judgment material: an in-app operation span
-        // (touch / scroll / key), so フェリス can tell real
-        // in-bed use from a video left playing untouched.
-        SleepMaterial.noteInteraction(this);
-    }
-
-    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(BG);
@@ -566,7 +556,10 @@ public class MainActivity extends Activity {
         schedulePeriodicRefresh();
         MailNotifier.ensureChannel(this);
         MailIdleService.start(this);
-        SleepMaterial.ensureScreenTracking(this);
+        // 睡眠 system removed 2026-12-25: erase its on-device
+        // material prefs; the cached 睡眠 category is pruned
+        // by NewsStore.pruneRemovedCategories.
+        deleteSharedPreferences("sleep");
         AppUpdater.checkOnLaunch(this);
         // Only a fresh record from the non-exported
         // MailNotificationActivity trampoline counts as a
@@ -843,7 +836,7 @@ public class MainActivity extends Activity {
         setIntent(intent);
         if (intent != null && intent.getBooleanExtra(
                 FelisInbox.EXTRA_OPEN_MUSE, false)) {
-            // Felis notification tap opens the Muse tab.
+            // Felis notification tap opens the フェリス tab.
             if (screen == Screen.MUSE) {
                 museViewer().show();
             } else {
@@ -1446,8 +1439,7 @@ public class MainActivity extends Activity {
             JSONObject article = articles.optJSONObject(position);
             if (article != null
                     && !article.optBoolean("weatherPanel")
-                    && !article.optBoolean("weatherRadar")
-                    && !article.optBoolean("sleepPanel")) {
+                    && !article.optBoolean("weatherRadar")) {
                 showDetail(article, 0);
             }
         });
@@ -1487,9 +1479,6 @@ public class MainActivity extends Activity {
                         : "天気".equals(selectedSource)
                                 ? "天気データがありません。\n"
                                         + "下に引っ張って取得してください。"
-                                : "睡眠".equals(selectedSource)
-                                        ? "睡眠データがありません。\n"
-                                                + "下に引っ張って取得してください。"
                                         : "資産".equals(selectedSource)
                                         ? "データがありません。\n"
                                                 + "下に引っ張って取得してください。"
@@ -2282,11 +2271,6 @@ public class MainActivity extends Activity {
         body.addView(felisTitle);
         body.addView(felisInboxPanel());
 
-        TextView sleepTitle = tv("睡眠", 15, INK, true);
-        sleepTitle.setPadding(0, dp(14), 0, 0);
-        body.addView(sleepTitle);
-        body.addView(sleepUsagePanel());
-
         TextView mailTitle = tv("メール", 15, INK, true);
         mailTitle.setPadding(0, dp(14), 0, 0);
         body.addView(mailTitle);
@@ -2482,45 +2466,6 @@ public class MainActivity extends Activity {
                 line.addView(remove, wrap());
                 panel.addView(line);
             }
-        }
-        return panel;
-    }
-
-    /**
-     * 睡眠: usage access lets フェリス see which app was in
-     * the foreground when, so a video left playing in bed
-     * is not counted as phone use trimming the sleep span.
-     * Read once at sleep refresh, never polled. The grant
-     * itself is a system special-access screen.
-     */
-    private LinearLayout sleepUsagePanel() {
-        LinearLayout panel = col();
-        panel.setPadding(0, dp(6), 0, 0);
-        boolean granted = SleepMaterial.hasUsageAccess(this);
-        TextView state = tv(!granted
-                        ? "アプリ使用状況：未許可（睡眠判定に使用）"
-                        : NewsStore.sleepAppIntervalCount(this) == 0
-                                ? "アプリ使用状況：許可済み（材料なし）"
-                                : "アプリ使用状況：許可済み",
-                13, GRAY, false);
-        panel.addView(state);
-        if (!granted) {
-            TextView button = tv("使用状況へのアクセスを許可",
-                    14, BLUE, true);
-            button.setGravity(Gravity.CENTER);
-            button.setPadding(dp(16), dp(8), dp(16), dp(8));
-            button.setBackground(outline(BLUE, 24));
-            button.setOnClickListener(v -> {
-                try {
-                    startActivity(new Intent(
-                            android.provider.Settings
-                                    .ACTION_USAGE_ACCESS_SETTINGS));
-                } catch (Exception ignored) {
-                }
-            });
-            LinearLayout.LayoutParams params = wrap();
-            params.topMargin = dp(8);
-            panel.addView(button, params);
         }
         return panel;
     }
@@ -2908,8 +2853,8 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    /** Bottom tabs, left to right: 家計簿 / 睡眠 / 天気 /
-     * ニュース / Muse / メール / カクヨム / XXX. Every tab except XXX
+    /** Bottom tabs, left to right: 家計簿 / 天気 /
+     * ニュース / フェリス / メール / カクヨム / XXX. Every tab except XXX
      * uses a bundled monochrome (white) vector icon, tinted
      * white when selected and gray otherwise; XXX keeps its
      * plain "X" glyph. News services live inside ニュース. */
@@ -2918,7 +2863,7 @@ public class MainActivity extends Activity {
         nav.setBackgroundColor(BG2);
         nav.setPadding(0, dp(6), 0, dp(8));
         int[] icons = {
-            R.drawable.ic_tab_ledger, R.drawable.ic_tab_sleep,
+            R.drawable.ic_tab_ledger,
             R.drawable.ic_tab_weather, R.drawable.ic_tab_news,
             R.drawable.ic_tab_muse, R.drawable.ic_tab_mail,
             R.drawable.ic_tab_book, 0,
@@ -3078,9 +3023,6 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
         setStatusBarHidden(true);
-        // Sleep material: XXX playback span (the span itself
-        // carries no content; it only marks video time).
-        SleepMaterial.noteXxxActive(this, true);
         NewsStore.notePrivateTrafficStart(this);
         xxxPlayer.attach(container);
         xxxPlayer.authenticate();
@@ -3117,7 +3059,6 @@ public class MainActivity extends Activity {
     /** XXX exit: lock the player and drop the secure flag. */
     private void exitXxx() {
         NewsStore.notePrivateTrafficEnd(this);
-        SleepMaterial.noteXxxActive(this, false);
         setStatusBarHidden(false);
         if (xxxPlayer != null) xxxPlayer.lock();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -3672,8 +3613,7 @@ public class MainActivity extends Activity {
                                         ? "" : "（" + lastError + "）")
                         : "";
         if ("メール".equals(selectedSource)
-                || "天気".equals(selectedSource)
-                || "睡眠".equals(selectedSource)) {
+                || "天気".equals(selectedSource)) {
             setStatusText("更新 " + when + tail);
             return;
         }
@@ -3734,9 +3674,6 @@ public class MainActivity extends Activity {
             }
             if (article.optBoolean("weatherPanel")) {
                 return ROW_WEATHER_PANEL;
-            }
-            if (article.optBoolean("sleepPanel")) {
-                return ROW_SLEEP_PANEL;
             }
             if (article.optBoolean("weatherRadar")) {
                 return ROW_WEATHER_RADAR;
@@ -3850,9 +3787,6 @@ public class MainActivity extends Activity {
                         case ROW_WEATHER_RADAR:
                             return bigRow(convert, article,
                                     () -> weatherRadarRow(article));
-                        case ROW_SLEEP_PANEL:
-                            return bigRow(convert, article,
-                                    () -> sleepPanelRow(article));
                         case ROW_MARKET:
                             return bigRow(convert, article,
                                     () -> marketRow(article));
@@ -3978,8 +3912,7 @@ public class MainActivity extends Activity {
         if (rows == null) return 0;
         String source = NewsStore.sourceOfKey(category);
         boolean snapshot = "資産".equals(source)
-                || "天気".equals(source)
-                || "睡眠".equals(source);
+                || "天気".equals(source);
         long hash = rows.length() * 31L
                 + (category == null ? 0 : category.hashCode());
         for (int i = 0; i < rows.length(); i++) {
@@ -4514,7 +4447,6 @@ public class MainActivity extends Activity {
                     if (success && GmailImap.accountGeneration()
                             == generation + 1) {
                         MailIdleService.start(this);
-        SleepMaterial.ensureScreenTracking(this);
                         // Never steal the screen (above all
                         // XXX, which must lock on exit) when
                         // the user moved on during the check.
@@ -6747,512 +6679,6 @@ public class MainActivity extends Activity {
      * pictogram, big temperature, high/low, stat chips), then a
      * horizontally sliding 1-hour strip, then the 週間天気 rows.
      */
-    private static String sleepTimeText(long at) {
-        SimpleDateFormat format = new SimpleDateFormat(
-                "HH:mm", Locale.JAPAN);
-        format.setTimeZone(SleepMaterial.JST);
-        return format.format(new Date(at));
-    }
-
-    private static String sleepDurationText(long minutes) {
-        return (minutes / 60) + "時間"
-                + String.format(Locale.JAPAN, "%02d分",
-                        minutes % 60);
-    }
-
-    /**
-     * 睡眠 tab panel: latest judgment (布団時間 vs 睡眠時間),
-     * a 14-day bar graph (light = in bed, blue = sleep) and
-     * the per-day list. Sleep is judged compositely by
-     * フェリス from environment history + screen on/off
-     * material; the app only displays it (see SleepMaterial).
-     */
-    private View sleepPanelRow(JSONObject article) {
-        LinearLayout card = col();
-        card.setPadding(dp(12), dp(12), dp(12), dp(12));
-        JSONArray days = article.optJSONArray("sleepDays");
-        JSONObject latest = null;
-        int foundCount = 0;
-        long sleepTotal = 0;
-        if (days != null) {
-            for (int i = 0; i < days.length(); i++) {
-                JSONObject day = days.optJSONObject(i);
-                if (day == null || !day.optBoolean("found")) {
-                    continue;
-                }
-                latest = day;
-                foundCount++;
-                sleepTotal += (day.optLong("sleepEnd")
-                        - day.optLong("sleepStart")) / 60_000;
-            }
-        }
-
-        LinearLayout header = col();
-        header.setPadding(dp(16), dp(14), dp(16), dp(14));
-        header.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.rgb(24, 30, 72),
-                        Color.rgb(44, 52, 110)}) {{
-            setCornerRadius(dp(16));
-        }});
-        header.addView(tv("睡眠", 16, Color.WHITE, true));
-        if (latest == null) {
-            TextView none = tv(
-                    "まだ判断できる日がありません。\n"
-                            + "環境データが溜まると、フェリスの"
-                            + "判断がここに出ます。",
-                    14, Color.argb(220, 255, 255, 255), false);
-            none.setPadding(0, dp(8), 0, 0);
-            header.addView(none);
-        } else {
-            long sleepMinutes = (latest.optLong("sleepEnd")
-                    - latest.optLong("sleepStart")) / 60_000;
-            TextView big = tv(
-                    sleepDurationText(sleepMinutes), 44,
-                    Color.WHITE, true);
-            big.setIncludeFontPadding(false);
-            big.setPadding(0, dp(6), 0, 0);
-            header.addView(big);
-            SimpleDateFormat dateFormat = new SimpleDateFormat(
-                    "M月d日", Locale.JAPAN);
-            dateFormat.setTimeZone(SleepMaterial.JST);
-            String detail = dateFormat.format(new Date(
-                    latest.optLong("dateStart")))
-                    + (latest.optBoolean("provisional")
-                            ? "（推定中）" : "")
-                    + "　睡眠 "
-                    + sleepTimeText(latest.optLong("sleepStart"))
-                    + "〜"
-                    + sleepTimeText(latest.optLong("sleepEnd"))
-                    + "\n布団 "
-                    + sleepTimeText(latest.optLong("inBedStart"))
-                    + "〜"
-                    + sleepTimeText(latest.optLong("inBedEnd"))
-                    + "　確度 " + latest.optString("confidence");
-            if (latest.optInt("ventMinutes") > 0) {
-                detail += "　換気 約"
-                        + latest.optInt("ventMinutes") + "分";
-            }
-            if (!latest.optString("note").isEmpty()) {
-                detail += "\n" + latest.optString("note");
-            }
-            TextView detailView = tv(detail, 13,
-                    Color.argb(225, 255, 255, 255), false);
-            detailView.setPadding(0, dp(4), 0, 0);
-            header.addView(detailView);
-            if (foundCount > 1) {
-                TextView average = tv("直近" + foundCount
-                        + "日平均 "
-                        + sleepDurationText(
-                                sleepTotal / foundCount),
-                        13, Color.argb(200, 255, 255, 255),
-                        false);
-                average.setPadding(0, dp(4), 0, 0);
-                header.addView(average);
-            }
-        }
-        card.addView(header);
-        card.addView(sleepMaterialStatusRow(article));
-
-        if (days != null && foundCount > 0) {
-            // 14-day graph: light bar = 布団時間, blue bar =
-            // 睡眠時間, drawn in one custom view.
-            final JSONArray graphDays = days;
-            View graph = new View(this) {
-                @Override protected void onDraw(Canvas canvas) {
-                    super.onDraw(canvas);
-                    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                    float width = getWidth();
-                    float height = getHeight();
-                    float slot = width / graphDays.length();
-                    float barWidth = slot * 0.55f;
-                    float maxMinutes = 12f * 60;
-                    paint.setColor(BORDER);
-                    canvas.drawLine(0, height - dp(18), width,
-                            height - dp(18), paint);
-                    paint.setTextSize(dp(9));
-                    paint.setTextAlign(Paint.Align.CENTER);
-                    SimpleDateFormat dayFormat =
-                            new SimpleDateFormat("d",
-                                    Locale.JAPAN);
-                    dayFormat.setTimeZone(SleepMaterial.JST);
-                    for (int i = 0; i < graphDays.length(); i++) {
-                        JSONObject day =
-                                graphDays.optJSONObject(i);
-                        if (day == null) continue;
-                        float center = slot * i + slot / 2;
-                        if (day.optBoolean("found")) {
-                            float inBed = (day.optLong("inBedEnd")
-                                    - day.optLong("inBedStart"))
-                                    / 60_000f;
-                            float sleep = (day.optLong("sleepEnd")
-                                    - day.optLong("sleepStart"))
-                                    / 60_000f;
-                            float base = height - dp(18);
-                            paint.setColor(Color.argb(
-                                    110, 140, 160, 220));
-                            canvas.drawRoundRect(
-                                    center - barWidth / 2,
-                                    base - (height - dp(30))
-                                            * Math.min(1f,
-                                                    inBed
-                                                            / maxMinutes),
-                                    center + barWidth / 2, base,
-                                    dp(3), dp(3), paint);
-                            paint.setColor(BLUE);
-                            canvas.drawRoundRect(
-                                    center - barWidth / 2,
-                                    base - (height - dp(30))
-                                            * Math.min(1f,
-                                                    sleep
-                                                            / maxMinutes),
-                                    center + barWidth / 2, base,
-                                    dp(3), dp(3), paint);
-                        }
-                        if (i % 2 == 1
-                                || i == graphDays.length() - 1) {
-                            paint.setColor(FAINT);
-                            canvas.drawText(dayFormat.format(
-                                    new Date(day.optLong(
-                                            "dateStart"))),
-                                    center, height - dp(4),
-                                    paint);
-                        }
-                    }
-                }
-            };
-            LinearLayout.LayoutParams graphParams =
-                    new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            dp(150));
-            graphParams.topMargin = dp(12);
-            graph.setLayoutParams(graphParams);
-            card.addView(graph);
-            TextView legend = tv(
-                    "薄い棒：布団時間　青い棒：睡眠時間（日付は"
-                            + "寝た日）",
-                    11, FAINT, false);
-            legend.setPadding(0, dp(2), 0, 0);
-            card.addView(legend);
-
-            // Per-day list, newest first.
-            SimpleDateFormat rowDate = new SimpleDateFormat(
-                    "M/d（E）", Locale.JAPAN);
-            rowDate.setTimeZone(SleepMaterial.JST);
-            for (int i = days.length() - 1; i >= 0; i--) {
-                JSONObject day = days.optJSONObject(i);
-                if (day == null) continue;
-                LinearLayout line = row();
-                line.setPadding(dp(2), dp(9), dp(2), dp(9));
-                line.setGravity(Gravity.CENTER_VERTICAL);
-                line.addView(tv(rowDate.format(new Date(
-                        day.optLong("dateStart"))),
-                        13, GRAY, false),
-                        new LinearLayout.LayoutParams(
-                                dp(76),
-                                ViewGroup.LayoutParams
-                                        .WRAP_CONTENT));
-                // Every day row opens the correction dialog:
-                // the user's fix is the ground-truth label
-                // the judgment calibrates against.
-                final JSONObject rowDay = day;
-                line.setOnClickListener(v ->
-                        showSleepCorrectionDialog(article,
-                                rowDay));
-                line.setContentDescription("睡眠修正 "
-                        + day.optString("date"));
-                if (day.optBoolean("found")) {
-                    long minutes = (day.optLong("sleepEnd")
-                            - day.optLong("sleepStart")) / 60_000;
-                    TextView main = tv(
-                            sleepDurationText(minutes) + "　"
-                                    + sleepTimeText(day.optLong(
-                                            "sleepStart"))
-                                    + "〜"
-                                    + sleepTimeText(day.optLong(
-                                            "sleepEnd")),
-                            14, INK, true);
-                    line.addView(main, weight(1f));
-                    String subText = "布団 "
-                            + sleepTimeText(day.optLong(
-                                    "inBedStart"))
-                            + "〜"
-                            + sleepTimeText(day.optLong(
-                                    "inBedEnd"));
-                    if (day.optBoolean("corrected")) {
-                        subText += day.optBoolean("confirmed")
-                                ? "　確認済み" : "　修正済み";
-                    } else if ("低".equals(
-                            day.optString("confidence"))) {
-                        // Only low-confidence days ask.
-                        subText += "　この日はどうだった？";
-                    }
-                    TextView sub = tv(subText, 12, FAINT, false);
-                    sub.setGravity(Gravity.END);
-                    line.addView(sub);
-                } else {
-                    line.addView(tv(
-                            "データ不足　この日はどうだった？",
-                            13, FAINT, false), weight(1f));
-                }
-                card.addView(line);
-                if (i > 0) card.addView(divider());
-            }
-        }
-        TextView note = tv(
-                "CO2の上がり方・換気・室温・湿度・スマホの"
-                        + "画面オン/オフを材料にフェリスが判断。"
-                        + "誤差は±30分程度。過去の日も、データが"
-                        + "増えれば修正されます。",
-                11, FAINT, false);
-        note.setPadding(0, dp(10), 0, 0);
-        card.addView(note);
-        return card;
-    }
-
-    /**
-     * Material state under the sleep header: usage-access
-     * grant (not granted / granted but no material /
-     * granted), the correction error stats once labels
-     * exist, and corrections still waiting to upload.
-     * Cache-first: values ride the panel JSON, so a cached
-     * panel renders them without flicker.
-     */
-    private View sleepMaterialStatusRow(JSONObject article) {
-        LinearLayout col = col();
-        col.setPadding(dp(2), dp(10), dp(2), 0);
-        boolean granted = article.has("sleepUsageAccess")
-                ? article.optBoolean("sleepUsageAccess")
-                : SleepMaterial.hasUsageAccess(this);
-        int appIntervals = article.optInt(
-                "sleepAppIntervals", -1);
-        LinearLayout line = row();
-        line.setGravity(Gravity.CENTER_VERTICAL);
-        TextView state = tv(!granted
-                        ? "アプリ使用状況：未許可"
-                        : appIntervals == 0
-                                ? "アプリ使用状況：許可済み（材料なし）"
-                                : "アプリ使用状況：許可済み",
-                12, FAINT, false);
-        state.setContentDescription("睡眠材料の状態");
-        line.addView(state, weight(1f));
-        if (!granted) {
-            TextView button = tv("許可する", 13, BLUE, true);
-            button.setGravity(Gravity.CENTER);
-            button.setPadding(dp(14), dp(6), dp(14), dp(6));
-            button.setBackground(outline(BLUE, 18));
-            button.setContentDescription(
-                    "使用状況へのアクセスを許可");
-            button.setOnClickListener(v -> {
-                try {
-                    startActivity(new Intent(
-                            android.provider.Settings
-                                    .ACTION_USAGE_ACCESS_SETTINGS));
-                } catch (Exception ignored) {
-                }
-            });
-            line.addView(button, wrap());
-        }
-        col.addView(line);
-        JSONObject stats = article.optJSONObject(
-                "sleepErrorStats");
-        if (stats != null && stats.optInt("count") > 0) {
-            TextView error = tv("修正" + stats.optInt("count")
-                    + "件　開始誤差 平均"
-                    + stats.optInt("startMaeMinutes")
-                    + "分　終了誤差 平均"
-                    + stats.optInt("endMaeMinutes") + "分",
-                    12, FAINT, false);
-            error.setPadding(0, dp(4), 0, 0);
-            error.setContentDescription("睡眠修正の誤差");
-            col.addView(error);
-        }
-        int pending = article.optInt(
-                "sleepPendingCorrections", 0);
-        if (pending > 0) {
-            TextView waiting = tv("修正" + pending
-                    + "件 送信待ち", 12, FAINT, false);
-            waiting.setPadding(0, dp(4), 0, 0);
-            col.addView(waiting);
-        }
-        return col;
-    }
-
-    /**
-     * Correction dialog for one day: 布団に入った / 寝た /
-     * 起きた / 布団を出た, each a time picker, plus
-     * 「合ってる」 as a confirming label. Saving stores the
-     * correction encrypted on device (pending upload when
-     * offline), reflects it immediately, and silently
-     * refreshes so the upload rides the normal sync.
-     */
-    private void showSleepCorrectionDialog(
-            JSONObject article, JSONObject day) {
-        long dateStart = day.optLong("dateStart");
-        boolean found = day.optBoolean("found");
-        long[] times = found
-                ? new long[]{day.optLong("inBedStart"),
-                        day.optLong("sleepStart"),
-                        day.optLong("sleepEnd"),
-                        day.optLong("inBedEnd")}
-                : new long[]{dateStart + (12 * 60 + 30) * 60_000L,
-                        dateStart + (13 * 60 + 30) * 60_000L,
-                        dateStart + (19 * 60 + 30) * 60_000L,
-                        dateStart + 20 * 3600_000L};
-        String[] labels = {"布団に入った", "寝た", "起きた",
-                "布団を出た"};
-        LinearLayout body = col();
-        body.setPadding(dp(20), dp(8), dp(20), dp(4));
-        TextView[] valueViews = new TextView[4];
-        for (int i = 0; i < 4; i++) {
-            final int index = i;
-            LinearLayout line = row();
-            line.setGravity(Gravity.CENTER_VERTICAL);
-            line.setPadding(0, dp(6), 0, dp(6));
-            line.addView(tv(labels[i], 14, INK, false),
-                    weight(1f));
-            TextView value = tv(sleepTimeText(times[i]),
-                    16, BLUE, true);
-            value.setGravity(Gravity.CENTER);
-            value.setPadding(dp(16), dp(6), dp(16), dp(6));
-            value.setBackground(outline(BORDER, 18));
-            value.setContentDescription(labels[i] + "の時刻");
-            value.setOnClickListener(v -> {
-                java.util.Calendar calendar =
-                        java.util.Calendar.getInstance(
-                                SleepMaterial.JST);
-                calendar.setTimeInMillis(times[index]);
-                new TimePickerDialog(this,
-                        (picker, hour, minute) -> {
-                            long candidate = dateStart
-                                    + (hour * 60L + minute)
-                                            * 60_000L;
-                            // Early-morning times belong to
-                            // the next day for this sleep.
-                            if (candidate < dateStart
-                                    + 6 * 3600_000L) {
-                                candidate += 24 * 3600_000L;
-                            }
-                            times[index] = candidate;
-                            value.setText(
-                                    sleepTimeText(candidate));
-                        },
-                        calendar.get(java.util.Calendar
-                                .HOUR_OF_DAY),
-                        calendar.get(java.util.Calendar.MINUTE),
-                        true).show();
-            });
-            valueViews[i] = value;
-            line.addView(value, wrap());
-            body.addView(line);
-        }
-        SimpleDateFormat titleFormat = new SimpleDateFormat(
-                "M/d（E）", Locale.JAPAN);
-        titleFormat.setTimeZone(SleepMaterial.JST);
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(titleFormat.format(new Date(dateStart))
-                        + " 睡眠の修正")
-                .setView(body)
-                .create();
-        LinearLayout buttons = row();
-        buttons.setGravity(Gravity.END);
-        buttons.setPadding(dp(12), dp(10), dp(12), dp(14));
-        if (found) {
-            TextView confirm = tv("合ってる", 14, BLUE, true);
-            confirm.setPadding(dp(14), dp(8), dp(14), dp(8));
-            confirm.setContentDescription("合ってる");
-            confirm.setOnClickListener(v -> {
-                if (saveSleepCorrection(article, day, times,
-                        true)) {
-                    dialog.dismiss();
-                }
-            });
-            buttons.addView(confirm, wrap());
-        }
-        TextView cancel = tv("キャンセル", 14, GRAY, false);
-        cancel.setPadding(dp(14), dp(8), dp(14), dp(8));
-        cancel.setOnClickListener(v -> dialog.dismiss());
-        buttons.addView(cancel, wrap());
-        TextView save = tv("保存", 14, BLUE, true);
-        save.setPadding(dp(14), dp(8), dp(14), dp(8));
-        save.setContentDescription("睡眠修正を保存");
-        save.setOnClickListener(v -> {
-            if (saveSleepCorrection(article, day, times,
-                    false)) {
-                dialog.dismiss();
-            }
-        });
-        buttons.addView(save, wrap());
-        body.addView(buttons);
-        dialog.show();
-    }
-
-    /** Validate + persist one correction; false keeps the
-     *  dialog open (bad order / storage failure). */
-    private boolean saveSleepCorrection(JSONObject article,
-            JSONObject day, long[] times, boolean confirmed) {
-        try {
-            JSONObject correction = new JSONObject();
-            correction.put("date", day.optString("date",
-                    SleepMaterial.jstDate(
-                            day.optLong("dateStart"))));
-            correction.put("confirmed", confirmed);
-            correction.put("inBedStart", times[0]);
-            correction.put("sleepStart", times[1]);
-            correction.put("sleepEnd", times[2]);
-            correction.put("inBedEnd", times[3]);
-            correction.put("judgedSleepStart",
-                    day.optLong("judgedSleepStart"));
-            correction.put("judgedSleepEnd",
-                    day.optLong("judgedSleepEnd"));
-            correction.put("updatedAt",
-                    System.currentTimeMillis());
-            correction.put("uploadedAt", 0);
-            if (!SleepMaterial.validCorrection(correction)) {
-                Toast.makeText(this, "時刻の順序を確認して",
-                        Toast.LENGTH_SHORT).show();
-                return false;
-            }
-            if (!SleepMaterial.saveCorrection(this,
-                    correction)) {
-                Toast.makeText(this, "保存できなかった",
-                        Toast.LENGTH_SHORT).show();
-                return false;
-            }
-            // Reflect immediately (offline included): mutate
-            // the day, swap the article object so the big-row
-            // view cache rebuilds, then upload behind it.
-            day.put("found", true);
-            day.put("inBedStart", times[0]);
-            day.put("sleepStart", times[1]);
-            day.put("sleepEnd", times[2]);
-            day.put("inBedEnd", times[3]);
-            day.put("corrected", true);
-            day.put("confirmed", confirmed);
-            day.put("confidence", "高");
-            day.put("provisional", false);
-            day.put("note", confirmed
-                    ? "本人確認済み" : "本人修正");
-            article.put("sleepPendingCorrections",
-                    article.optInt("sleepPendingCorrections", 0)
-                            + 1);
-            for (int i = 0; i < articles.length(); i++) {
-                if (articles.optJSONObject(i) == article) {
-                    articles.put(i, new JSONObject(
-                            article.toString()));
-                    break;
-                }
-            }
-            refreshList(true);
-            refresh(true);
-            return true;
-        } catch (Exception e) {
-            Toast.makeText(this, "保存できなかった",
-                    Toast.LENGTH_SHORT).show();
-            return false;
-        }
-    }
-
     private View weatherPanelRow(JSONObject article) {
         LinearLayout card = col();
         card.setPadding(dp(12), dp(12), dp(12), dp(4));

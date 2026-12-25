@@ -18,8 +18,7 @@ import { queueSchedulerWake } from "./scheduler_coordinator";
 import { readState, sha256Hex, updateState, WORKER_VERSION } from "./snapshot";
 import { constantTimeEqual } from "./crypto_cache";
 import { updateFileResponse, updateManifestResponse } from "./update_proxy";
-import { handleSwitchBotWebhook, registerMotionWebhook, webhookToken } from "./switchbot";
-import { readMotionHistory } from "./motion_archive";
+import { handleSwitchBotWebhook, webhookToken } from "./switchbot";
 import {
   acknowledgeDeviceCommand,
   createDeviceCommand,
@@ -44,9 +43,6 @@ import {
   readFelisReplies,
   receiveFelisInbox, receiveFelisReply,
 } from "./felis_inbox";
-import {
-  readSleep, readSleepScreen, receiveSleep, receiveSleepScreen,
-} from "./sleep";
 import { proxyRadarTile } from "./radar_tile";
 import type { Env } from "./sources";
 import { fetchStationhead } from "./spotify_source";
@@ -373,8 +369,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
 
   if (path === "/v1/environment/history") {
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
-    // Multi-day CO2/temperature history for the くらし sleep
-    // tab's on-device sleep estimation, as a paired device.
+    // Multi-day CO2/temperature history for the panel's
+    // 72-hour indoor graph, as a paired device.
     if (!await authorizedAssetsRead(request, env)) return unauthorized();
     const days = Number(url.searchParams.get("days") ?? "14");
     return readEnvironmentHistory(env,
@@ -395,56 +391,6 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // dashboard shows, as a paired device. Read-only.
     if (!await authorizedAssetsRead(request, env)) return unauthorized();
     return readWeatherLatest(env);
-  }
-
-  if (path === "/v1/sleep") {
-    if (!["GET", "POST"].includes(request.method)) {
-      return methodNotAllowed(["GET", "POST"]);
-    }
-    // Sleep judgments are Muse's composite call (2026-12-20):
-    // writes need the job-only token, reads a paired device.
-    if (request.method === "POST"
-        ? !authorizedAssetsWrite(request, env)
-        : !await authorizedAssetsRead(request, env)) {
-      return unauthorized();
-    }
-    return request.method === "POST"
-      ? receiveSleep(request, env)
-      : readSleep(env);
-  }
-
-  if (path === "/v1/sleep/screen") {
-    if (!["GET", "POST"].includes(request.method)) {
-      return methodNotAllowed(["GET", "POST"]);
-    }
-    // Phone screen on/off intervals: the paired device
-    // uploads them as judgment material; only the job reads.
-    if (request.method === "POST"
-        ? !await authorizedAssetsRead(request, env)
-        : !authorizedAssetsWrite(request, env)) {
-      return unauthorized();
-    }
-    return request.method === "POST"
-      ? receiveSleepScreen(request, env)
-      : readSleepScreen(env);
-  }
-
-  if (path === "/v1/sleep/motion") {
-    if (request.method !== "GET") return methodNotAllowed(["GET"]);
-    // Motion-sensor detected spans for the sleep judgment;
-    // only the aggregation job reads them.
-    if (!authorizedAssetsWrite(request, env)) return unauthorized();
-    const days = Number(url.searchParams.get("days") ?? "62");
-    return readMotionHistory(env,
-      Number.isFinite(days) ? days : 62);
-  }
-
-  if (path === "/v1/switchbot/motion-webhook/register") {
-    if (request.method !== "POST") return methodNotAllowed(["POST"]);
-    // Idempotent Motion Sensor webhook registration using the
-    // Worker-held SwitchBot credentials; job token only.
-    if (!authorizedAssetsWrite(request, env)) return unauthorized();
-    return registerMotionWebhook(request, env);
   }
 
   if (path === "/v1/mail") {
