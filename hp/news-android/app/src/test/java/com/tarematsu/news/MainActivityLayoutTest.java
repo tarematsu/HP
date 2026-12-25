@@ -6516,9 +6516,11 @@ public class MainActivityLayoutTest {
                         NewsStore.BACKGROUND_MIN_AGE_MS)));
 
         // Mail poll skips while IDLE proved alive within
-        // 35 min; dead/absent IDLE polls as before.
+        // 20 min (9-min rounds); dead/absent IDLE polls.
+        assertEquals(9L * 60 * 1000,
+                GmailImap.IDLE_ROUND_MS);
         assertTrue(GmailImap.idleHealthy(
-                nowMs, nowMs - 34L * 60 * 1000));
+                nowMs, nowMs - 19L * 60 * 1000));
         assertTrue(!GmailImap.idleHealthy(
                 nowMs, nowMs - GmailImap.IDLE_HEALTHY_MS));
         assertTrue(!GmailImap.idleHealthy(nowMs, 0));

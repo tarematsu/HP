@@ -272,6 +272,16 @@ check "first line indent" "indentFirstLine(" MuseChatViewer.java present
 check "name mini bubble" "speakerName(sakura)" MuseChatViewer.java present
 # Old name label above bubble removed (2026-12-26 report: duplicated name); mini bubble only.
 check "no old name label" 'tv(sakura ? "サクラ" : "フェリス"' MuseChatViewer.java absent
+# Used choice group disabled whole + persisted
+# (2026-12-26 user request).
+check "options group used" "groupUsed" MuseChatViewer.java present
+check "options persisted" "rememberAnsweredOption" MuseChatViewer.java present
+check "options history answered" "historyAnswered" MuseChatViewer.java present
+# Mail realtime: 9-min IDLE round bounds silent
+# socket death; FGS promotion before SSID tracking.
+check "idle round 9min" "IDLE_ROUND_MS = 9L" GmailImap.java present
+check "no 25min idle round" "25L \* 60 \* 1000" GmailImap.java absent
+check "fgs throwable fallback" "catch (Throwable e)" MailIdleService.java present
 check "felis face asset" "felis_face" MuseChatViewer.java present
 check "sakura face asset" "sakura_face" MuseChatViewer.java present
 check "time right row" "bubbleRow.addView(meta" MuseChatViewer.java present

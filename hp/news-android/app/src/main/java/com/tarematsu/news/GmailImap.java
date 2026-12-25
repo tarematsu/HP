@@ -1189,14 +1189,23 @@ final class GmailImap {
     private static final ThreadLocal<IdleFetch> IDLE_FETCH =
             new ThreadLocal<>();
     // Last moment the IDLE loop proved itself alive (entry
-    // and every 25-min re-IDLE cycle). The 15-min poll job
-    // skips its TLS+LOGIN+SEARCH while this is recent: IDLE
+    // and every re-IDLE cycle). The 15-min poll job skips
+    // its TLS+LOGIN+SEARCH while this is recent: IDLE
     // already pushes new mail within seconds, so polling
     // alongside a healthy IDLE was 96 redundant wakeups a
     // day. Same-process only by design -- if the process
     // died, this is 0 and the poll runs as before.
+    // Round is 9 min, not 25 (2026-12-26 report: mail
+    // realtime may be impaired): a silently dead socket
+    // (NAT drop, no RST) is only noticed when the round
+    // ends and DONE goes unanswered, and the poll stayed
+    // suppressed as "healthy" the whole time -- up to
+    // ~25 min of missed realtime. 9 min bounds that and
+    // stays under common NAT idle timeouts; healthy
+    // window is two rounds plus slack.
     private static volatile long idleAliveAtMs;
-    static final long IDLE_HEALTHY_MS = 35L * 60 * 1000;
+    static final long IDLE_ROUND_MS = 9L * 60 * 1000;
+    static final long IDLE_HEALTHY_MS = 20L * 60 * 1000;
 
     static boolean idleHealthy(long now, long aliveAtMs) {
         return aliveAtMs > 0 && now >= aliveAtMs
@@ -1233,7 +1242,8 @@ final class GmailImap {
      * TLS socket, not a fresh TLS+LOGIN. This is the
      * realtime path: no polling, the socket sits idle and
      * only wakes on push, so battery cost is one re-IDLE
-     * every 25 minutes (Gmail drops IDLE at ~29 min) plus a
+     * every 9 minutes (also bounds silent-socket-death
+     * detection; Gmail drops IDLE at ~29 min) plus a
      * packet per new mail. Returns when {@code keepRunning}
      * goes false; throws on connection failure so the caller
      * can back off/reconnect.
@@ -1260,7 +1270,7 @@ final class GmailImap {
                 }
                 while (keepRunning.getAsBoolean()) {
                     boolean changed = client.idleOnce(
-                            25L * 60 * 1000);
+                            IDLE_ROUND_MS);
                     idleAliveAtMs =
                             System.currentTimeMillis();
                     if (!keepRunning.getAsBoolean()) break;
@@ -1272,7 +1282,7 @@ final class GmailImap {
                                             + "失敗しました");
                         }
                     }
-                    // Every re-IDLE cycle (25 min) even without
+                    // Every re-IDLE cycle even without
                     // mail, so the persistent notification's
                     // room/CO2 line does not go stale for hours.
                     if (onCycle != null) onCycle.run();

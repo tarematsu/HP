@@ -460,11 +460,77 @@ final class MuseChatViewer {
                 }
             };
     private MediaPlayer audioPlayer;
-    // Choice buttons already tapped this session, keyed
-    // message-id + label, so a re-render does not offer
-    // the same choice twice (2026-12-25).
-    private final java.util.Set<String> answeredOptions =
+    // Choice buttons already used, keyed message-id +
+    // label. Persisted (2026-12-26 user request: a used
+    // choice must not be tappable again -- before, only
+    // the tapped label disabled, siblings stayed live,
+    // and a restart re-enabled the whole group).
+    private static final String KEY_ANSWERED_OPTIONS =
+            "answeredOptions";
+    private java.util.Set<String> answeredOptions;
+    // Groups answered in the visible history (a later
+    // user message carrying one of the labels, e.g.
+    // answered in the main chat), recomputed per render.
+    private final java.util.Set<String> historyAnswered =
             new java.util.HashSet<>();
+
+    private java.util.Set<String> answeredOptions() {
+        if (answeredOptions == null) {
+            answeredOptions = new java.util.HashSet<>(
+                    activity.getSharedPreferences(
+                            "news-ui",
+                            android.content.Context
+                                    .MODE_PRIVATE)
+                            .getStringSet(
+                                    KEY_ANSWERED_OPTIONS,
+                                    java.util.Collections
+                                            .emptySet()));
+        }
+        return answeredOptions;
+    }
+
+    private void rememberAnsweredOption(String key) {
+        java.util.Set<String> answered = answeredOptions();
+        answered.add(key);
+        // Cap growth: history inference covers old groups,
+        // persistence only bridges restart-before-sync.
+        while (answered.size() > 200) {
+            java.util.Iterator<String> it =
+                    answered.iterator();
+            it.next();
+            it.remove();
+        }
+        activity.getSharedPreferences("news-ui",
+                android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet(KEY_ANSWERED_OPTIONS,
+                        new java.util.HashSet<>(answered))
+                .apply();
+    }
+
+    /** Pure decision, unit-tested: a choice group is
+     *  used when any label was tapped (persisted key
+     *  message-id + label) or a later user message in
+     *  history carries one of the labels. Returns the
+     *  chosen label, or null when still answerable. */
+    static String chosenOption(String messageId,
+            java.util.List<String> options,
+            java.util.Set<String> answered,
+            java.util.Set<String> laterUserTexts) {
+        for (String option : options) {
+            if (answered != null && answered.contains(
+                    messageId + "\n" + option)) {
+                return option;
+            }
+        }
+        for (String option : options) {
+            if (laterUserTexts != null
+                    && laterUserTexts.contains(option)) {
+                return option;
+            }
+        }
+        return null;
+    }
 
     MuseChatViewer(Activity activity,
             Supplier<LinearLayout> bottomNav,
@@ -1200,6 +1266,27 @@ final class MuseChatViewer {
             });
             bubbleColumn.addView(expand);
         }
+        // Choice groups answered later in history (tap
+        // here, or the same text sent from the main
+        // chat) render disabled as a whole.
+        historyAnswered.clear();
+        java.util.Set<String> laterUserTexts =
+                new java.util.HashSet<>();
+        for (int i = shown.size() - 1; i >= 0; i--) {
+            Message m = shown.get(i);
+            if ("user".equals(m.role)) {
+                laterUserTexts.add(m.text.trim());
+            } else if (!m.id.isEmpty()) {
+                java.util.List<String> options =
+                        ChatAttachments.parse(m.text).options;
+                if (!options.isEmpty()
+                        && chosenOption(m.id, options,
+                                null, laterUserTexts)
+                                != null) {
+                    historyAnswered.add(m.id);
+                }
+            }
+        }
         String lastDay = "";
         for (Message message : shown) {
             String day = dayLabel(message.ts);
@@ -1371,28 +1458,54 @@ final class MuseChatViewer {
         // dotted buttons under the bubble; tapping sends
         // the label as the user's reply, same as tapping
         // the button in the main chat.
+        String chosen = chosenOption(message.id,
+                parsed.options, answeredOptions(), null);
+        boolean groupUsed = chosen != null
+                || historyAnswered.contains(message.id);
+        java.util.List<TextView> optionButtons =
+                new java.util.ArrayList<>();
         for (String option : parsed.options) {
             String key = message.id + "\n" + option;
-            boolean answered = answeredOptions.contains(key);
-            TextView button = tv(option, 14,
-                    answered ? FAINT : INK, false);
+            boolean picked = option.equals(chosen);
+            TextView button = tv(
+                    picked ? "✓ " + option : option, 14,
+                    groupUsed && !picked ? FAINT : INK,
+                    picked);
             button.setPadding(dp(14), dp(10), dp(14), dp(10));
             GradientDrawable outline = new GradientDrawable();
             outline.setCornerRadius(dp(14));
             outline.setColor(BG2);
-            outline.setStroke(dp(1), answered ? BORDER : BLUE,
+            outline.setStroke(dp(1),
+                    groupUsed && !picked ? BORDER : BLUE,
                     dp(4), dp(3));
             button.setBackground(outline);
             button.setMaxWidth(dp(bubbleMaxWidthDp(
                     screenWidthDp(), user)));
-            button.setContentDescription("選択肢: " + option);
-            button.setEnabled(!answered && !message.partial);
-            if (!answered && !message.partial) {
+            button.setContentDescription("選択肢: " + option
+                    + (groupUsed ? "（使用済み）" : ""));
+            button.setEnabled(!groupUsed
+                    && !message.partial);
+            if (!groupUsed && !message.partial) {
                 button.setOnClickListener(v -> {
-                    answeredOptions.add(key);
+                    // Whole group off at once, persisted,
+                    // so no sibling can be tapped after.
+                    rememberAnsweredOption(key);
+                    for (TextView sibling
+                            : optionButtons) {
+                        sibling.setEnabled(false);
+                        sibling.setOnClickListener(null);
+                        if (sibling != button) {
+                            sibling.setTextColor(FAINT);
+                        }
+                    }
+                    button.setText("✓ " + option);
+                    button.setTypeface(
+                            android.graphics.Typeface
+                                    .DEFAULT_BOLD);
                     sendText(option);
                 });
             }
+            optionButtons.add(button);
             LinearLayout.LayoutParams params =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,

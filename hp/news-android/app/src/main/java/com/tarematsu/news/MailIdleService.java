@@ -38,7 +38,7 @@ import android.os.IBinder;
  *
  * Battery: IDLE is not polling -- the socket sits idle,
  * the CPU sleeps, and the only periodic traffic is
- * re-issuing IDLE every 25 minutes. Failures reconnect
+ * re-issuing IDLE every 9 minutes. Failures reconnect
  * with exponential backoff (30s doubling to a 15-minute
  * cap). No wake lock is held.
  *
@@ -185,10 +185,6 @@ public class MailIdleService extends Service {
         // startForegroundService, even if onStartCommand
         // then decides nothing is wanted and stops.
         ensureChannel(this);
-        // Keep the trusted-Wi-Fi SSID tracked while
-        // resident, so background read-aloud can verify it
-        // (2026-12-26 report: speech only with app open).
-        TrustedWifi.ensureSsidTracking(this);
         String title = notificationTitle();
         Notification notification = buildNotification(title);
         lastPostedTitle = title;
@@ -213,7 +209,11 @@ public class MailIdleService extends Service {
             try {
                 startForeground(NOTIFICATION_ID,
                         notification, type);
-            } catch (Exception e) {
+            } catch (Throwable e) {
+                // Location type refused (background start /
+                // while-in-use grant): mail realtime must
+                // not die with the speech gate, fall back
+                // to remote-messaging only.
                 startForeground(NOTIFICATION_ID,
                         notification,
                         ServiceInfo
@@ -222,6 +222,12 @@ public class MailIdleService extends Service {
         } else {
             startForeground(NOTIFICATION_ID, notification);
         }
+        // Keep the trusted-Wi-Fi SSID tracked while
+        // resident, so background read-aloud can verify it
+        // (2026-12-26 report: speech only with app open).
+        // After startForeground: nothing may delay FGS
+        // promotion (5s limit) on the mail realtime path.
+        TrustedWifi.ensureSsidTracking(this);
     }
 
     @Override

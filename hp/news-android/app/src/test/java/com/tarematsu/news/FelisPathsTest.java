@@ -567,6 +567,36 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void usedChoiceGroupIsChosenOnce() {
+        // 2026-12-26 request: used choices unpressable.
+        java.util.List<String> options =
+                java.util.Arrays.asList("Aする", "Bする");
+        assertNull(MuseChatViewer.chosenOption(
+                "m1", options, null, null));
+        // Tapped here (persisted key) picks that label.
+        assertEquals("Bする", MuseChatViewer.chosenOption(
+                "m1", options,
+                new java.util.HashSet<>(
+                        java.util.Collections.singleton(
+                                "m1\nBする")),
+                null));
+        // Answered in the main chat: later user text
+        // carrying a label counts as used too.
+        assertEquals("Aする", MuseChatViewer.chosenOption(
+                "m1", options, null,
+                new java.util.HashSet<>(
+                        java.util.Collections.singleton(
+                                "Aする"))));
+        // Another message's tap does not use this group.
+        assertNull(MuseChatViewer.chosenOption(
+                "m1", options,
+                new java.util.HashSet<>(
+                        java.util.Collections.singleton(
+                                "m2\nAする")),
+                null));
+    }
+
+    @Test
     public void notificationTextStripsBracketsAndEmphasis() {
         // 2026-12-26 request: notifications drop bracketed
         // instruction segments and emphasis symbols; the
