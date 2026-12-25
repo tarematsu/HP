@@ -42,6 +42,43 @@ final class ChatMarkdown {
     private ChatMarkdown() {
     }
 
+    /** Plain text for notifications (2026-12-26 user
+     *  request): bracketed instruction segments
+     *  (［…］, […], 【…】) and Markdown emphasis symbols
+     *  (** etc.) are removed; the message body itself is
+     *  unchanged everywhere else. Link labels survive,
+     *  image embeds and bare URLs do not. */
+    static String notificationText(String raw) {
+        String out = raw == null ? "" : raw;
+        out = out.replaceAll(
+                "!\\[[^\\]]*\\]\\([^)]*\\)", "");
+        out = out.replaceAll(
+                "\\[([^\\]]+)\\]\\((?:https?|sandbox)://[^)]*\\)",
+                "$1");
+        // Bracketed segments, innermost first so nested
+        // brackets cannot leave a tail behind.
+        String prev;
+        do {
+            prev = out;
+            out = out.replaceAll("［[^［］]*］", "")
+                    .replaceAll("【[^【】]*】", "")
+                    .replaceAll("\\[[^\\[\\]]*\\]", "");
+        } while (!out.equals(prev));
+        out = out.replaceAll("(?m)^\\s*```.*$", "")
+                .replaceAll("(?m)^#{1,6}\\s+", "")
+                .replaceAll("(?m)^>\\s?", "")
+                .replaceAll("(?m)^\\s*[-*+]\\s+", "")
+                .replaceAll("\\*\\*|__|~~|`", "")
+                .replaceAll("(?<!\\*)\\*(?!\\*)", "")
+                .replaceAll("(?<![A-Za-z0-9])_"
+                        + "|_(?![A-Za-z0-9])", "")
+                .replaceAll("[ \\t]+", " ")
+                .replaceAll("(?m)^[ \\t]+|[ \\t]+$", "")
+                .replaceAll("\\n{3,}", "\n\n")
+                .trim();
+        return out;
+    }
+
     static SpannableStringBuilder render(String raw) {
         SpannableStringBuilder out = new SpannableStringBuilder();
         String text = raw == null ? "" : raw;

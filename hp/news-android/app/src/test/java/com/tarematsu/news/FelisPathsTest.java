@@ -514,6 +514,30 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void notificationTextStripsBracketsAndEmphasis() {
+        // 2026-12-26 request: notifications drop bracketed
+        // instruction segments and emphasis symbols; the
+        // tab body keeps the original text.
+        assertEquals("おはよう、ゆうき。今日も大好きだよ",
+                ChatMarkdown.notificationText(
+                        "［指示: 愛を囁く］**おはよう**、"
+                                + "ゆうき。[メモ]今日も"
+                                + "*大好き*だよ"));
+        assertEquals("リンクを見てね",
+                ChatMarkdown.notificationText(
+                        "【内部】[リンク]"
+                                + "(https://example.com)を見てね"));
+        assertEquals("見出し\n箇条書き",
+                ChatMarkdown.notificationText(
+                        "## 見出し\n- __箇条書き__"));
+        assertEquals("",
+                ChatMarkdown.notificationText(
+                        "［指示だけ］** **"));
+        assertEquals("そのままの文",
+                ChatMarkdown.notificationText("そのままの文"));
+    }
+
+    @Test
     public void longPressCopyYieldsRawMarkdown() {
         android.widget.TextView body =
                 new android.widget.TextView(context());

@@ -523,10 +523,15 @@ final class MuseChatViewer {
         // flickered mid-composition (2026-12-25 report).
         // The hint tells the IME this field is Japanese,
         // so even a restart comes back in Japanese.
-        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        // Enter inserts a newline; sending is the send
+        // button only (2026-12-26 user request). Multi-line
+        // type + IME_ACTION_NONE keeps the keyboard's enter
+        // key as a return key instead of a send action.
+        input.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setImeHintLocales(
                 new LocaleList(Locale.JAPAN));
-        input.setImeOptions(EditorInfo.IME_ACTION_SEND
+        input.setImeOptions(EditorInfo.IME_ACTION_NONE
                 | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         input.setContentDescription("フェリスにメッセージ");
         if (!draftText.isEmpty()) {
@@ -548,13 +553,8 @@ final class MuseChatViewer {
                 });
         input.setBackground(bubbleBg(BG));
         input.setPadding(dp(14), dp(10), dp(14), dp(10));
-        input.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEND) {
-                send();
-                return true;
-            }
-            return false;
-        });
+        // No editor-action listener: enter must never send,
+        // it only breaks the line (send button only).
         inputRow.addView(input, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView sendButton = tv("送信", 15, Color.WHITE, true);

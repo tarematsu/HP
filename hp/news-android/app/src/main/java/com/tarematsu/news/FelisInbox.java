@@ -764,7 +764,13 @@ final class FelisInbox {
     }
 
     private static void notifyMessage(
-            Context context, String text) {
+            Context context, String rawText) {
+        // Notification shows plain text only: bracketed
+        // instructions and Markdown emphasis symbols are
+        // stripped here, the body stays as-is in the tab
+        // (2026-12-26 user request).
+        String text = ChatMarkdown.notificationText(rawText);
+        if (text.isEmpty()) text = "新しいメッセージ";
         ensureChannel(context);
         Intent open = new Intent(context,
                 FelisNotificationActivity.class);

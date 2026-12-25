@@ -191,6 +191,11 @@ check "copy raw source" "copySelection" MuseChatViewer.java present
 check "audio-only detect" "isAudioOnly" ChatAttachments.java present
 check "audio-only no notify" "isAudioOnly(rawText)" FelisInbox.java present
 check "no audio placeholder" 'return "音声が届いたよ"' ChatAttachments.java absent
+# Enter = newline, send button only; notifications strip
+# bracketed instructions + emphasis (2026-12-26 request).
+check "enter newline multiline" "TYPE_TEXT_FLAG_MULTI_LINE" MuseChatViewer.java present
+check "enter not send action" "IME_ACTION_SEND" MuseChatViewer.java absent
+check "notification plain text" "ChatMarkdown.notificationText" FelisInbox.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"
