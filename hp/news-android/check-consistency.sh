@@ -213,6 +213,13 @@ check "sakura bubble colour" "SAKURA_BG" MuseChatViewer.java present
 check "sakura name plate" '"サクラ"' MuseChatViewer.java present
 check "sakura speaker parse" 'optString("speaker")' FelisInbox.java present
 check "sakura append playback" "playAudioAppend" FelisInbox.java present
+# Mail code title (2026-12-26 report): a bank debit notice
+# was titled 認証番号のメールが届きました because its body
+# mentions 認証 boilerplate. Only a subject announcing a
+# code earns that title; bare 認証 body match stays out.
+check "mail code title subject-only" "isCodeMailSubject(subject)" MailNotifier.java present
+check "mail no bare auth body" 'contains("認証")' MailNotifier.java absent
+check "mail code digits first" 'code + " 認証番号"' MailNotifier.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

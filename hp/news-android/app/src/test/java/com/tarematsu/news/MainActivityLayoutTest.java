@@ -5298,6 +5298,28 @@ public class MainActivityLayoutTest {
         assertTrue("no code in plain mail",
                 MailNotifier.extractCode("請求書", "金額は 123456 円")
                         == null);
+        // 2026-12-26 report: a bank debit notice whose body
+        // mentions authentication boilerplate was titled
+        // 認証番号のメールが届きました over the debit subject.
+        // Title/body/sender must stay the same mail: only a
+        // subject announcing a code earns the code title,
+        // and bare 認証 in the body is not a code mail.
+        String debitSubject =
+                "【三井住友銀行】口座引き落としの事前お知らせ";
+        String debitBody = "口座引き落としの事前お知らせです。"
+                + "本人認証やワンタイムパスワードのご案内は"
+                + "公式サイトをご確認ください。";
+        assertFalse(MailNotifier.isCodeMailSubject(debitSubject));
+        assertFalse(MailNotifier.looksLikeCodeMail(
+                debitSubject, debitBody));
+        assertEquals(null, MailNotifier.extractCode(
+                debitSubject, debitBody));
+        assertTrue(MailNotifier.isCodeMailSubject(
+                "【チケプラ】ログイン認証コードのお知らせ"));
+        assertTrue(MailNotifier.looksLikeCodeMail(
+                "お知らせ", "認証コード：AB12CD"));
+        assertEquals("AB12CD", MailNotifier.extractCode(
+                "お知らせ", "認証コード：AB12CD"));
         // Latest mail only (2026-12-25 user request): every
         // mail posts into one fixed notification slot, so a
         // newer mail replaces the shown one instead of

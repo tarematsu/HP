@@ -208,22 +208,41 @@ final class MailNotifier {
         return false;
     }
 
+    // Strong code phrases only. A bare 認証 / ワンタイム in
+    // the body is boilerplate in ordinary bank mail (e.g.
+    // 【三井住友銀行】口座引き落としの事前お知らせ, whose
+    // body mentions authentication) and must not turn the
+    // notification into a code-mail one (2026-12-26 report:
+    // title said 認証番号のメールが届きました over a debit
+    // notice). The subject, or a body phrase that actually
+    // presents a code (keyword + colon/は, or 入力 prompt),
+    // is required.
+    private static final String CODE_PHRASE =
+            "(?:認証番号|認証コード|確認番号|確認コード|暗証番号"
+            + "|ワンタイムパスワード|ワンタイムコード"
+            + "|パスコード|セキュリティコード|ログインコード"
+            + "|verification\\s*code|security\\s*code"
+            + "|passcode|otp"
+            + "|one[- ]?time\\s*(?:password|passcode|code)?)";
+
+    /** Subject itself announces a verification code. */
+    static boolean isCodeMailSubject(String subject) {
+        if (subject == null) return false;
+        return Pattern.compile(CODE_PHRASE,
+                Pattern.CASE_INSENSITIVE)
+                .matcher(subject).find();
+    }
+
     static boolean looksLikeCodeMail(String subject, String body) {
+        if (isCodeMailSubject(subject)) return true;
         String head = body == null ? ""
                 : body.substring(0, Math.min(2000, body.length()));
-        String text = ((subject == null ? "" : subject) + " "
-                + head).toLowerCase(java.util.Locale.ROOT);
-        return text.contains("認証") || text.contains("ワンタイム")
-                || text.contains("暗証") || text.contains("パスコード")
-                || text.contains("確認コード")
-                || text.contains("確認番号")
-                || text.contains("verification")
-                || text.contains("one-time")
-                || text.contains("one time")
-                || text.contains("passcode")
-                || text.contains("security code")
-                || text.contains("otp")
-                || text.contains("セキュリティコード");
+        return Pattern.compile(CODE_PHRASE
+                        + "(?:\\s*[（(][^）)]{0,40}[）)])?"
+                        + "\\s*[:：は]"
+                        + "|" + CODE_PHRASE
+                        + "[^。\\n]{0,30}入力",
+                Pattern.CASE_INSENSITIVE).matcher(head).find();
     }
 
     /** Full-width alphanumerics to ASCII, drop zero-widths. */
@@ -433,7 +452,13 @@ final class MailNotifier {
             if (!sender.isEmpty() && !subject.isEmpty()) {
                 text += "\n" + sender;
             }
-        } else if (looksLikeCodeMail(subject, mail.body)) {
+        } else if (isCodeMailSubject(subject)) {
+            // Title, body text and sender all come from this
+            // same mail; only a subject that itself announces
+            // a code earns the code-mail title. A code found
+            // in the body already took the digits-first branch
+            // above, so body boilerplate cannot relabel an
+            // ordinary mail here.
             title = "認証番号のメールが届きました";
             text = subject.isEmpty() ? sender : subject;
             if (!sender.isEmpty() && !subject.isEmpty()) {
