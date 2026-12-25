@@ -1,9 +1,15 @@
 package com.tarematsu.news;
 
 import android.app.Activity;
+import android.app.Dialog;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaPlayer;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.method.LinkMovementMethod;
@@ -13,16 +19,27 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.MediaController;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
+import android.widget.VideoView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -122,6 +139,18 @@ final class MuseChatViewer {
     private int renderedCount = -1;
     private TextView lastBodyView;
     private TextView lastMetaView;
+    // Attachment images: memory-only cache (privacy: chat
+    // media never lands on disk except a file the user
+    // explicitly taps to open).
+    private final Map<String, Bitmap> imageCache =
+            new LinkedHashMap<String, Bitmap>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(
+                        Map.Entry<String, Bitmap> eldest) {
+                    return size() > 12;
+                }
+            };
+    private MediaPlayer audioPlayer;
 
     MuseChatViewer(Activity activity,
             Supplier<LinearLayout> bottomNav,
@@ -289,6 +318,10 @@ final class MuseChatViewer {
     void hide() {
         visible = false;
         generation++;
+        if (audioPlayer != null) {
+            audioPlayer.release();
+            audioPlayer = null;
+        }
         activity.getWindow().clearFlags(
                 WindowManager.LayoutParams.FLAG_SECURE);
     }
@@ -338,8 +371,9 @@ final class MuseChatViewer {
                                         renderedSignature
                                                 .lastIndexOf('|'))))) {
             Message last = shown.get(shown.size() - 1);
-            if (!last.text.contentEquals(lastBodyView.getText())) {
-                lastBodyView.setText(last.text);
+            String display = ChatAttachments.parse(last.text).text;
+            if (!display.contentEquals(lastBodyView.getText())) {
+                lastBodyView.setText(display);
                 linkify(lastBodyView);
             }
             if (lastMetaView != null) {
@@ -413,7 +447,9 @@ final class MuseChatViewer {
             name.setPadding(dp(6), dp(8), 0, dp(2));
             wrap.addView(name);
         }
-        TextView body = tv(message.text, 15, INK, false);
+        ChatAttachments.Parsed parsed =
+                ChatAttachments.parse(message.text);
+        TextView body = tv(parsed.text, 15, INK, false);
         body.setTextIsSelectable(true);
         linkify(body);
         body.setPadding(dp(14), dp(10), dp(14), dp(10));
@@ -427,7 +463,23 @@ final class MuseChatViewer {
         bodyParams.topMargin = dp(user ? 8 : 0);
         bodyParams.leftMargin = dp(user ? 56 : 0);
         bodyParams.rightMargin = dp(user ? 0 : 56);
-        wrap.addView(body, bodyParams);
+        if (!parsed.text.isEmpty()
+                || parsed.attachments.isEmpty()) {
+            wrap.addView(body, bodyParams);
+        }
+        for (ChatAttachments.Attachment attachment
+                : parsed.attachments) {
+            View view = attachmentView(attachment, user);
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.gravity = user ? Gravity.END : Gravity.START;
+            params.topMargin = dp(6);
+            params.leftMargin = dp(user ? 56 : 0);
+            params.rightMargin = dp(user ? 0 : 56);
+            wrap.addView(view, params);
+        }
         String state = message.failed
                 ? " 送信できなかった"
                     + (message.error.isEmpty()
@@ -464,6 +516,336 @@ final class MuseChatViewer {
             body.setOnClickListener(v -> retry(message));
         }
         return wrap;
+    }
+
+    // --- Attachments (2026-12-25 user request) ---
+    // Images render inline (tap = full screen in-app, so
+    // FLAG_SECURE keeps applying), video/audio play in the
+    // bubble, other files download on tap and open with a
+    // viewer app, web links open in the browser. Workspace
+    // refs come from the paired cloud attachment store;
+    // the VM uploader may lag a few seconds behind a new
+    // message, so image loads retry a few times.
+
+    private String attachmentUrl(
+            ChatAttachments.Attachment attachment) {
+        if (attachment.isRemote()) return attachment.ref;
+        try {
+            return Routes.felisInboxUrl() + "/attachment?path="
+                    + URLEncoder.encode(attachment.ref, "UTF-8");
+        } catch (Exception e) {
+            return Routes.felisInboxUrl() + "/attachment";
+        }
+    }
+
+    private Map<String, String> authHeaders(
+            ChatAttachments.Attachment attachment) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("User-Agent", NewsStore.UA);
+        if (!attachment.isRemote()) {
+            headers.put("Authorization",
+                    "Bearer " + Pairing.bearer(activity));
+        }
+        return headers;
+    }
+
+    private View attachmentView(
+            ChatAttachments.Attachment attachment, boolean user) {
+        switch (attachment.kind) {
+            case "image": return imageView(attachment);
+            case "video": return videoView(attachment);
+            case "audio": return mediaButton(attachment,
+                    "▶ 音声 " + attachment.name(),
+                    () -> playAudio(attachment));
+            default: return mediaButton(attachment,
+                    "📄 " + attachment.name(),
+                    () -> openFile(attachment));
+        }
+    }
+
+    private TextView mediaButton(
+            ChatAttachments.Attachment attachment, String label,
+            Runnable action) {
+        TextView button = tv(label, 14, INK, false);
+        button.setPadding(dp(14), dp(10), dp(14), dp(10));
+        button.setBackground(bubbleBg(BG2));
+        button.setMaxWidth(dp(300));
+        button.setContentDescription(label);
+        if (action != null) {
+            button.setOnClickListener(v -> action.run());
+        }
+        return button;
+    }
+
+    private View imageView(
+            ChatAttachments.Attachment attachment) {
+        LinearLayout box = col();
+        box.setBackground(bubbleBg(BG2));
+        box.setPadding(dp(6), dp(6), dp(6), dp(6));
+        ImageView image = new ImageView(activity);
+        image.setAdjustViewBounds(true);
+        image.setMaxWidth(dp(260));
+        image.setMaxHeight(dp(320));
+        image.setContentDescription("画像 " + attachment.name());
+        TextView status = tv("画像を読み込み中…", 12, GRAY, false);
+        status.setPadding(dp(8), dp(24), dp(8), dp(24));
+        box.addView(status);
+        box.addView(image);
+        image.setVisibility(View.GONE);
+        Bitmap cached = imageCache.get(attachment.ref);
+        if (cached != null) {
+            status.setVisibility(View.GONE);
+            image.setVisibility(View.VISIBLE);
+            image.setImageBitmap(cached);
+        } else {
+            loadImage(attachment, image, status, 0);
+        }
+        box.setOnClickListener(v -> {
+            Bitmap bitmap = imageCache.get(attachment.ref);
+            if (bitmap != null) {
+                showFullImage(bitmap);
+            } else {
+                status.setText("画像を読み込み中…");
+                status.setVisibility(View.VISIBLE);
+                loadImage(attachment, image, status, 0);
+            }
+        });
+        return box;
+    }
+
+    private void loadImage(ChatAttachments.Attachment attachment,
+            ImageView image, TextView status, int attempt) {
+        new Thread(() -> {
+            Bitmap bitmap = null;
+            try {
+                byte[] bytes = fetchBytes(attachment,
+                        16 * 1024 * 1024);
+                BitmapFactory.Options bounds =
+                        new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(bytes, 0,
+                        bytes.length, bounds);
+                int sample = 1;
+                while (bounds.outWidth / sample > 1080
+                        || bounds.outHeight / sample > 1080) {
+                    sample *= 2;
+                }
+                BitmapFactory.Options options =
+                        new BitmapFactory.Options();
+                options.inSampleSize = sample;
+                bitmap = BitmapFactory.decodeByteArray(bytes, 0,
+                        bytes.length, options);
+            } catch (Exception ignored) {
+            }
+            Bitmap result = bitmap;
+            handler.post(() -> {
+                if (result != null) {
+                    imageCache.put(attachment.ref, result);
+                    status.setVisibility(View.GONE);
+                    image.setVisibility(View.VISIBLE);
+                    image.setImageBitmap(result);
+                } else if (attempt < 4 && visible) {
+                    // Uploader may not have filled the store
+                    // yet; retry behind the placeholder.
+                    handler.postDelayed(() -> {
+                        if (visible) {
+                            loadImage(attachment, image, status,
+                                    attempt + 1);
+                        }
+                    }, 5_000);
+                } else {
+                    status.setText("画像を開けなかった"
+                            + "（タップで再試行）");
+                }
+            });
+        }, "chat-image-load").start();
+    }
+
+    private void showFullImage(Bitmap bitmap) {
+        Dialog dialog = new Dialog(activity,
+                android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        ImageView image = new ImageView(activity);
+        image.setImageBitmap(bitmap);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setBackgroundColor(Color.BLACK);
+        image.setContentDescription("画像を閉じる");
+        image.setOnClickListener(v -> dialog.dismiss());
+        dialog.setContentView(image);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().addFlags(
+                    WindowManager.LayoutParams.FLAG_SECURE);
+        }
+        dialog.show();
+    }
+
+    private View videoView(
+            ChatAttachments.Attachment attachment) {
+        LinearLayout box = col();
+        TextView play = mediaButton(attachment,
+                "▶ 動画 " + attachment.name(), null);
+        box.addView(play);
+        play.setOnClickListener(v -> {
+            play.setVisibility(View.GONE);
+            VideoView video = new VideoView(activity);
+            video.setLayoutParams(new LinearLayout.LayoutParams(
+                    dp(280), dp(200)));
+            MediaController controller =
+                    new MediaController(activity);
+            controller.setAnchorView(video);
+            video.setMediaController(controller);
+            video.setVideoURI(Uri.parse(
+                    attachmentUrl(attachment)),
+                    authHeaders(attachment));
+            video.setOnPreparedListener(mp -> video.start());
+            video.setOnErrorListener((mp, what, extra) -> {
+                Toast.makeText(activity,
+                        "動画を再生できなかった",
+                        Toast.LENGTH_SHORT).show();
+                return true;
+            });
+            box.addView(video);
+        });
+        return box;
+    }
+
+    private void playAudio(
+            ChatAttachments.Attachment attachment) {
+        try {
+            if (audioPlayer != null) audioPlayer.release();
+            audioPlayer = new MediaPlayer();
+            audioPlayer.setDataSource(activity,
+                    Uri.parse(attachmentUrl(attachment)),
+                    authHeaders(attachment));
+            audioPlayer.setOnPreparedListener(
+                    MediaPlayer::start);
+            audioPlayer.setOnErrorListener((mp, what, extra) -> {
+                Toast.makeText(activity,
+                        "音声を再生できなかった",
+                        Toast.LENGTH_SHORT).show();
+                return true;
+            });
+            audioPlayer.prepareAsync();
+            setStatus("音声を再生中…");
+        } catch (Exception e) {
+            Toast.makeText(activity, "音声を再生できなかった",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openFile(ChatAttachments.Attachment attachment) {
+        if (attachment.isRemote()) {
+            try {
+                activity.startActivity(new Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse(attachment.ref)));
+            } catch (Exception e) {
+                Toast.makeText(activity, "リンクを開けなかった",
+                        Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        setStatus("ファイルを読み込み中…");
+        new Thread(() -> {
+            try {
+                byte[] bytes = fetchBytes(attachment,
+                        32 * 1024 * 1024);
+                File dir = new File(activity.getCacheDir(),
+                        "chat-attachments");
+                if (!dir.exists()) dir.mkdirs();
+                String safe = attachment.name()
+                        .replaceAll("[^A-Za-z0-9._-]", "_");
+                File file = new File(dir, safe);
+                try (FileOutputStream out =
+                        new FileOutputStream(file)) {
+                    out.write(bytes);
+                }
+                Uri uri = new Uri.Builder()
+                        .scheme("content")
+                        .authority(
+                                "com.tarematsu.news.apkprovider")
+                        .appendPath("chat-attachments")
+                        .appendPath(safe).build();
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(uri,
+                        mimeOf(attachment, safe));
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                handler.post(() -> {
+                    setStatus("");
+                    try {
+                        activity.startActivity(intent);
+                    } catch (Exception e) {
+                        Toast.makeText(activity,
+                                "開けるアプリがなかった",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } catch (Exception e) {
+                handler.post(() -> {
+                    setStatus("");
+                    Toast.makeText(activity,
+                            "ファイルを開けなかった",
+                            Toast.LENGTH_SHORT).show();
+                });
+            }
+        }, "chat-file-open").start();
+    }
+
+    private String mimeOf(ChatAttachments.Attachment attachment,
+            String name) {
+        if (attachment.mime != null
+                && !attachment.mime.isEmpty()) {
+            return attachment.mime;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".pdf")) return "application/pdf";
+        if (lower.endsWith(".txt")) return "text/plain";
+        if (lower.endsWith(".md")) return "text/markdown";
+        if (lower.endsWith(".json")) return "application/json";
+        if (lower.endsWith(".csv")) return "text/csv";
+        if (lower.endsWith(".zip")) return "application/zip";
+        if (lower.endsWith(".apk")) {
+            return "application/vnd.android.package-archive";
+        }
+        return "application/octet-stream";
+    }
+
+    private byte[] fetchBytes(
+            ChatAttachments.Attachment attachment, int maxBytes)
+            throws Exception {
+        HttpURLConnection conn = (HttpURLConnection)
+                new URL(attachmentUrl(attachment))
+                        .openConnection();
+        try {
+            conn.setInstanceFollowRedirects(true);
+            for (Map.Entry<String, String> header
+                    : authHeaders(attachment).entrySet()) {
+                conn.setRequestProperty(header.getKey(),
+                        header.getValue());
+            }
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(30000);
+            if (conn.getResponseCode() != 200) {
+                throw new IllegalStateException(
+                        "attachment HTTP "
+                                + conn.getResponseCode());
+            }
+            try (InputStream in = conn.getInputStream();
+                    ByteArrayOutputStream out =
+                            new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = in.read(buffer)) >= 0) {
+                    out.write(buffer, 0, read);
+                    if (out.size() > maxBytes) {
+                        throw new IllegalStateException(
+                                "attachment too large");
+                    }
+                }
+                return out.toByteArray();
+            }
+        } finally {
+            conn.disconnect();
+        }
     }
 
     private static final Pattern LINK = Pattern.compile(

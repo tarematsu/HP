@@ -39,9 +39,9 @@ import {
 import { readWeatherLatest } from "./weather_latest";
 import { readMail, receiveMail } from "./mail";
 import {
-  readFelisHistory, readFelisInbox, readFelisInboxAudio,
-  readFelisReplies,
-  receiveFelisInbox, receiveFelisReply,
+  readFelisAttachment, readFelisHistory, readFelisInbox,
+  readFelisInboxAudio, readFelisReplies,
+  receiveFelisAttachment, receiveFelisInbox, receiveFelisReply,
 } from "./felis_inbox";
 import { proxyRadarTile } from "./radar_tile";
 import type { Env } from "./sources";
@@ -414,6 +414,22 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
       return unauthorized();
     }
     return readFelisInboxAudio(request, env);
+  }
+
+  if (path === "/v1/felis-inbox/attachment") {
+    if (!["GET", "POST"].includes(request.method)) {
+      return methodNotAllowed(["GET", "POST"]);
+    }
+    // Chat attachment bytes: VM uploader writes with the
+    // job token, paired phone reads. R2 only.
+    if (request.method === "POST"
+        ? !authorizedAssetsWrite(request, env)
+        : !await authorizedAssetsRead(request, env)) {
+      return unauthorized();
+    }
+    return request.method === "POST"
+      ? receiveFelisAttachment(request, env)
+      : readFelisAttachment(request, env);
   }
 
   if (path === "/v1/felis-inbox/history") {

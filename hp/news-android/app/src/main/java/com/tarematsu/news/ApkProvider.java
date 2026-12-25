@@ -11,8 +11,9 @@ import java.io.FileNotFoundException;
 
 /**
  * Minimal FileProvider substitute (no AndroidX dependency in the manual
- * build): serves only downloaded update APKs from cacheDir/updates/ to the
- * system package installer via a granted content URI.
+ * build): serves downloaded update APKs from cacheDir/updates/ to the
+ * system package installer, and chat attachment files the user tapped
+ * to open from cacheDir/chat-attachments/, via granted content URIs.
  */
 public class ApkProvider extends ContentProvider {
     @Override
@@ -24,6 +25,17 @@ public class ApkProvider extends ContentProvider {
     public ParcelFileDescriptor openFile(Uri uri, String mode)
             throws FileNotFoundException {
         String name = uri.getLastPathSegment();
+        java.util.List<String> segments = uri.getPathSegments();
+        if (name != null && segments.size() == 2
+                && "chat-attachments".equals(segments.get(0))
+                && name.matches("[A-Za-z0-9._-]+")
+                && !name.contains("..")) {
+            File file = new File(new File(
+                    getContext().getCacheDir(), "chat-attachments"),
+                    name);
+            return ParcelFileDescriptor.open(file,
+                    ParcelFileDescriptor.MODE_READ_ONLY);
+        }
         if (name == null || !name.matches("News-[0-9]+\\.apk")) {
             throw new FileNotFoundException(String.valueOf(uri));
         }
@@ -35,6 +47,17 @@ public class ApkProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
+        String name = uri.getLastPathSegment();
+        if (name != null && !name.endsWith(".apk")) {
+            String ext = name.contains(".")
+                    ? name.substring(name.lastIndexOf('.') + 1)
+                            .toLowerCase(java.util.Locale.ROOT)
+                    : "";
+            String mime = android.webkit.MimeTypeMap
+                    .getSingleton().getMimeTypeFromExtension(ext);
+            return mime != null ? mime
+                    : "application/octet-stream";
+        }
         return "application/vnd.android.package-archive";
     }
 

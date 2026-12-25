@@ -37,14 +37,30 @@ import type { Env } from "./sources";
 //    paired device; { felisSeq, userSeq, messages:
 //    [{ role: "felis"|"user", seq, id, text, ts }] }
 //    sorted by ts, last 50 kept per side in R2.
+//
+// Attachments (2026-12-25 user request): main-chat messages
+// carry refs like [image:image/jpeg workspace/user/files/x.png]
+// or markdown sandbox://workspace/... links; the bytes live
+// in the VM workspace, so a VM-side uploader polls both
+// queues with the job token and uploads referenced files.
+//  POST /v1/felis-inbox/attachment  job-only;
+//    body { path, name?, mime?, data_b64 } (path is the
+//    workspace-relative ref exactly as it appears in text).
+//  GET  /v1/felis-inbox/attachment?path=<ref>  paired only;
+//    raw bytes, no-store. Index pruned to the newest
+//    MAX_ATTACHMENTS entries / MAX_ATTACHMENT_TOTAL_BYTES.
 
 const KEY = "felis-inbox/state.json";
 const PARTIAL_KEY = "felis-inbox/partial.json";
 const REPLY_KEY = "felis-inbox/replies.json";
+const ATTACH_INDEX_KEY = "felis-inbox/attachments.json";
 const MAX_MESSAGES = 50;
 const MAX_TEXT_CHARS = 4000;
 const MAX_ID_CHARS = 128;
 const MAX_AUDIO_B64_CHARS = 6_000_000;
+const MAX_ATTACHMENT_B64_CHARS = 36_000_000; // ~27MB raw
+const MAX_ATTACHMENTS = 100;
+const MAX_ATTACHMENT_TOTAL_BYTES = 200_000_000;
 
 export interface FelisInboxMessage {
   seq: number;
@@ -341,4 +357,140 @@ export async function readFelisHistory(
     await new Promise(r => setTimeout(r,
       Math.min(300, deadline - Date.now())));
   }
+}
+
+interface AttachmentEntry {
+  path: string;
+  name: string;
+  mime: string;
+  size: number;
+  ts: number;
+}
+
+async function attachmentKey(path: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(path));
+  const hex = [...new Uint8Array(digest)]
+    .map(b => b.toString(16).padStart(2, "0")).join("");
+  return `felis-inbox/attachments/${hex}`;
+}
+
+async function loadAttachmentIndex(
+  env: Env,
+): Promise<AttachmentEntry[]> {
+  if (!env.DATA_BUCKET) return [];
+  try {
+    const object = await env.DATA_BUCKET.get(ATTACH_INDEX_KEY);
+    if (!object) return [];
+    const parsed = JSON.parse(await object.text()) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((e): e is AttachmentEntry => !!e
+      && typeof e === "object"
+      && typeof (e as AttachmentEntry).path === "string");
+  } catch {
+    return [];
+  }
+}
+
+/** Normalize a ref as it appears in chat text to the
+ *  workspace-relative path the uploader and phone agree on:
+ *  strips sandbox://, a leading workspace/ or ~/workspace/,
+ *  and rejects traversal outside the workspace. */
+export function normalizeAttachmentPath(raw: string): string {
+  let path = raw.trim();
+  path = path.replace(/^sandbox:\/\//, "");
+  path = path.replace(/^~\//, "");
+  path = path.replace(/^workspace\//, "");
+  try { path = decodeURIComponent(path); } catch { /* keep */ }
+  if (!path || path.startsWith("/") || path.includes("\\")
+      || path.split("/").includes("..")
+      || path.length > 512) return "";
+  return path;
+}
+
+export async function receiveFelisAttachment(
+  request: Request, env: Env,
+): Promise<Response> {
+  let body: Record<string, unknown>;
+  try {
+    body = await request.json() as Record<string, unknown>;
+  } catch {
+    return json({ error: "invalid json" }, { status: 400 });
+  }
+  const path = normalizeAttachmentPath(
+    typeof body.path === "string" ? body.path : "");
+  const dataB64 = typeof body.data_b64 === "string"
+    ? body.data_b64 : "";
+  if (!path || !dataB64
+      || dataB64.length > MAX_ATTACHMENT_B64_CHARS) {
+    return json({ error: "path/data_b64 required" },
+      { status: 400 });
+  }
+  if (!env.DATA_BUCKET) {
+    return json({ error: "no bucket" }, { status: 503 });
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(dataB64),
+      c => c.charCodeAt(0));
+  } catch {
+    return json({ error: "invalid base64" }, { status: 400 });
+  }
+  const name = (typeof body.name === "string" && body.name
+    ? body.name : path.split("/").pop() ?? "file")
+    .slice(0, 200);
+  const mime = (typeof body.mime === "string" && body.mime
+    ? body.mime : "application/octet-stream").slice(0, 100);
+  const key = await attachmentKey(path);
+  await env.DATA_BUCKET.put(key, bytes, {
+    httpMetadata: { contentType: mime },
+  });
+  const index = (await loadAttachmentIndex(env))
+    .filter(e => e.path !== path);
+  index.push({ path, name, mime, size: bytes.length,
+    ts: Date.now() });
+  index.sort((a, b) => a.ts - b.ts);
+  let total = index.reduce((sum, e) => sum + e.size, 0);
+  while (index.length > MAX_ATTACHMENTS
+      || (total > MAX_ATTACHMENT_TOTAL_BYTES
+        && index.length > 1)) {
+    const old = index.shift()!;
+    total -= old.size;
+    await env.DATA_BUCKET.delete(
+      await attachmentKey(old.path)).catch(() => {});
+  }
+  await env.DATA_BUCKET.put(ATTACH_INDEX_KEY,
+    JSON.stringify(index), {
+      httpMetadata: { contentType: "application/json" },
+    });
+  return json({ ok: true, path, size: bytes.length });
+}
+
+export async function readFelisAttachment(
+  request: Request, env: Env,
+): Promise<Response> {
+  const path = normalizeAttachmentPath(
+    new URL(request.url).searchParams.get("path") ?? "");
+  if (!path || !env.DATA_BUCKET) {
+    return json({ error: "not found" }, { status: 404 });
+  }
+  const entry = (await loadAttachmentIndex(env))
+    .find(e => e.path === path);
+  const object = await env.DATA_BUCKET.get(
+    await attachmentKey(path));
+  if (!object) {
+    return json({ error: "not found" }, { status: 404 });
+  }
+  const name = (entry?.name ?? path.split("/").pop() ?? "file")
+    .replace(/["\r\n]/g, "_");
+  return new Response(object.body, {
+    headers: {
+      "Content-Type": entry?.mime
+        ?? "application/octet-stream",
+      "Content-Disposition":
+        `inline; filename*=UTF-8''${encodeURIComponent(name)}`,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 }

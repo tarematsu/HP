@@ -197,7 +197,12 @@ final class FelisInbox {
     }
 
     private static void deliver(
-            Context context, String text, long audioSeq) {
+            Context context, String rawText, long audioSeq) {
+        // Attachment refs ([image:...], sandbox links) are
+        // for the フェリス tab; notification/TTS get clean
+        // text with a short placeholder for media-only mail.
+        String text = ChatAttachments.displayText(rawText);
+        if (text.isEmpty()) text = "新しいメッセージ";
         notifyMessage(context, text);
         if (!voiceEnabled(context)) return;
         // Same chibi-tts voice as the tablet panel when the

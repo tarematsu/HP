@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  normalizeAttachmentPath, readFelisAttachment,
   readFelisHistory, readFelisInbox, readFelisInboxAudio,
   readFelisReplies,
-  receiveFelisInbox, receiveFelisReply,
+  receiveFelisAttachment, receiveFelisInbox, receiveFelisReply,
 } from "../src/felis_inbox";
 import type { Env } from "../src/sources";
 
@@ -175,6 +176,35 @@ describe("felis inbox", () => {
     expect(after.partialId).toBe("");
     expect(after.messages).toHaveLength(1);
     expect(after.messages[0].partial).toBeUndefined();
+  });
+
+  it("stores and serves attachment bytes by chat ref",
+      async () => {
+    const env = makeEnv();
+    const up = await receiveFelisAttachment(post({
+      path: "workspace/user/files/a.png",
+      mime: "image/png", data_b64: btoa("PNGDATA"),
+    }), env);
+    expect(up.status).toBe(200);
+    for (const ref of ["user/files/a.png",
+        "workspace/user/files/a.png",
+        "sandbox://workspace/user/files/a.png"]) {
+      const res = await readFelisAttachment(new Request(
+        "https://example.test/v1/felis-inbox/attachment"
+        + `?path=${encodeURIComponent(ref)}`), env);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Content-Type")).toBe("image/png");
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+    }
+    const missing = await readFelisAttachment(new Request(
+      "https://example.test/v1/felis-inbox/attachment"
+      + "?path=user%2Ffiles%2Fnope.png"), env);
+    expect(missing.status).toBe(404);
+    expect(normalizeAttachmentPath("../secret")).toBe("");
+    expect(normalizeAttachmentPath("/etc/passwd")).toBe("");
+    expect(normalizeAttachmentPath(
+      "sandbox://workspace/your_files/x.mp4"))
+      .toBe("your_files/x.mp4");
   });
 
   it("rejects empty id/text", async () => {

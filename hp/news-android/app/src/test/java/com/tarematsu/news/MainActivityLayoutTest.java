@@ -4015,6 +4015,39 @@ public class MainActivityLayoutTest {
         assertEquals(1, failedLocal.size());
     }
 
+    @Test
+    public void chatAttachmentRefsParseOutOfText() {
+        // User upload shape seen in history (2026-12-25).
+        ChatAttachments.Parsed user = ChatAttachments.parse(
+                "[image:image/jpeg workspace/user/files/a.png]\n"
+                        + "[image:image/jpeg workspace/user/files/b.png]\n"
+                        + "直近の文が途切れてる");
+        assertEquals("直近の文が途切れてる", user.text);
+        assertEquals(2, user.attachments.size());
+        assertEquals("image", user.attachments.get(0).kind);
+        assertEquals("user/files/a.png",
+                user.attachments.get(0).ref);
+        // Felis markdown sandbox image/video/file + web link.
+        ChatAttachments.Parsed felis = ChatAttachments.parse(
+                "できたよ\n"
+                        + "![写真](sandbox://workspace/your_files/x.webp)\n"
+                        + "[動画](sandbox://workspace/your_files/y.mp4)\n"
+                        + "[資料](sandbox://workspace/your_files/z.pdf)\n"
+                        + "[公式](https://example.com/page)");
+        assertEquals(3, felis.attachments.size());
+        assertEquals("image", felis.attachments.get(0).kind);
+        assertEquals("video", felis.attachments.get(1).kind);
+        assertEquals("file", felis.attachments.get(2).kind);
+        assertTrue(felis.text.contains("公式 https://example.com/page"));
+        assertTrue(!felis.text.contains("[image"));
+        assertTrue(!felis.text.contains("sandbox://"));
+        // Media-only message gets a clean placeholder for
+        // notification/TTS instead of the raw tag.
+        assertEquals("画像が届いたよ",
+                ChatAttachments.displayText(
+                        "[image:image/png workspace/user/files/a.png]"));
+    }
+
     private void layout(MainActivity activity) {
         ViewGroup content = activity.findViewById(android.R.id.content);
         View root = content.getChildAt(0);
