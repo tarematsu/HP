@@ -39,7 +39,15 @@ check "no voice setVolume" "\.setVolume(" FelisInbox.java absent
 # the playing clip; TTS flushes instead of queueing.
 check "voice interrupt" "interruptVoice" FelisInbox.java present
 check "tts flush" "QUEUE_FLUSH" FelisInbox.java present
-check "no tts queue-add" "QUEUE_ADD" FelisInbox.java absent
+# Streaming voice (2026-12-25): sentence chunks play in
+# idx order during generation and merge into the final;
+# QUEUE_ADD is only the per-sentence Android-TTS fallback
+# inside speakChunk, whole utterances still QUEUE_FLUSH.
+check "voice stream chunks" "handleVoiceChunk" FelisInbox.java present
+check "voice stream order" "streamDrainOrder" FelisInbox.java present
+check "voice stream merge" "mergeStreamedVoice" FelisInbox.java present
+check "voice stream vafter" "vafter" FelisInbox.java present
+check "tts chunk queue-add" "QUEUE_ADD" FelisInbox.java present
 # Notification taps go through non-exported trampolines.
 check "felis trampoline" "FelisNotificationActivity" FelisInbox.java present
 check "no openMuse extra trust" "EXTRA_OPEN_MUSE, true" FelisInbox.java absent

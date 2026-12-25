@@ -436,4 +436,61 @@ describe("felis inbox", () => {
       { messages: Array<{ text: string }> };
     expect(kept.messages[0]?.text).toBe(long);
   });
+
+  it("streams voice chunks ahead of the final text", async () => {
+    // 2026-12-25: sentence chunks synthesized during
+    // generation ride the inbox long-poll (vafter) and
+    // dedupe by id+idx; the final carries the total so
+    // the phone merges without re-reading.
+    const env = makeEnv();
+    const wav = btoa("RIFF-fake-wav");
+    const c0 = await (await receiveFelisInbox(post({
+      id: "s1", idx: 0, text: "一文目だよ。",
+      voice_chunk: true, audio_b64: wav,
+    }), env)).json() as { vseq: number };
+    expect(c0.vseq).toBe(1);
+    const dupe = await (await receiveFelisInbox(post({
+      id: "s1", idx: 0, text: "一文目だよ。",
+      voice_chunk: true, audio_b64: wav,
+    }), env)).json() as { deduped?: boolean };
+    expect(dupe.deduped).toBe(true);
+    await receiveFelisInbox(post({
+      id: "s1", idx: 1, text: "二文目だよ。",
+      voice_chunk: true,
+    }), env);
+    const early = await (await readFelisInbox(new Request(
+      "https://example.test/v1/felis-inbox?after=0&vafter=0"),
+      env)).json() as {
+        messages: unknown[];
+        voice: Array<{ idx: number; audio?: boolean }>;
+        voiceSeq: number;
+      };
+    expect(early.messages).toEqual([]);
+    expect(early.voice.map(c => c.idx)).toEqual([0, 1]);
+    expect(early.voice[0]?.audio).toBe(true);
+    expect(early.voiceSeq).toBe(2);
+    const audio = await readFelisInboxAudio(new Request(
+      "https://example.test/v1/felis-inbox/audio?voice=1"),
+      env);
+    expect(audio.status).toBe(200);
+    // Old apps (no vafter) never see voice-only wakes.
+    const legacy = await (await readFelisInbox(
+      get(0), env)).json() as { voice: unknown[] };
+    expect(legacy.voice).toEqual([]);
+    await receiveFelisInbox(post({
+      id: "s1", text: "一文目だよ。二文目だよ。",
+      voice_chunks: 2,
+    }), env);
+    const done = await (await readFelisInbox(new Request(
+      "https://example.test/v1/felis-inbox?after=0&vafter=2"),
+      env)).json() as {
+        messages: Array<{ voiceChunks?: number }>;
+        voice: unknown[];
+      };
+    expect(done.messages[0]?.voiceChunks).toBe(2);
+    expect(done.voice).toEqual([]);
+    expect((await receiveFelisInbox(post({
+      id: "s1", idx: -1, text: "x", voice_chunk: true,
+    }), env)).status).toBe(400);
+  });
 });

@@ -68,6 +68,7 @@ import type { Env } from "./sources";
 //    MAX_ATTACHMENTS entries / MAX_ATTACHMENT_TOTAL_BYTES.
 
 const KEY = "felis-inbox/state.json";
+const VOICE_KEY = "felis-inbox/voice.json";
 const PARTIAL_KEY = "felis-inbox/partial.json";
 const ACTIVITY_KEY = "felis-inbox/activity.json";
 const REPLY_KEY = "felis-inbox/replies.json";
@@ -78,6 +79,16 @@ const MAX_MESSAGES = 200;
 const MAX_TEXT_CHARS = 20000;
 const MAX_ID_CHARS = 128;
 const MAX_AUDIO_B64_CHARS = 6_000_000;
+// Streaming voice chunks (2026-12-25 user request): the
+// bridge synthesizes each completed sentence while the
+// reply is still generating and posts it as its own small
+// chunk, so the phone starts speaking early and merges
+// into the final text without re-reading it. One chunk is
+// one sentence: small audio, never the multi-MB post that
+// once killed a long reply.
+const MAX_VOICE_CHUNKS = 200;
+const MAX_VOICE_CHUNK_TEXT_CHARS = 500;
+const MAX_VOICE_AUDIO_B64_CHARS = 1_500_000;
 const MAX_ATTACHMENT_B64_CHARS = 36_000_000; // ~27MB raw
 const MAX_ATTACHMENTS = 100;
 const MAX_ATTACHMENT_TOTAL_BYTES = 200_000_000;
@@ -88,6 +99,9 @@ export interface FelisInboxMessage {
   text: string;
   ts: number;
   audio?: boolean;
+  // Streaming voice: total sentence chunks the bridge
+  // posted for this message (0/absent = whole-clip path).
+  voiceChunks?: number;
   // Reply-queue only: "main" = observed in the main chat by
   // the bridge (history only, never forwarded); absent =
   // typed on the phone, to be forwarded into the main chat.
@@ -121,6 +135,50 @@ async function loadState(
   } catch {
     return { seq: 0, messages: [] };
   }
+}
+
+interface FelisVoiceChunk {
+  vseq: number; id: string; idx: number;
+  text: string; ts: number; audio?: boolean;
+}
+
+interface FelisVoiceState {
+  seq: number; chunks: FelisVoiceChunk[];
+}
+
+async function loadVoiceState(
+  env: Env,
+): Promise<FelisVoiceState> {
+  if (!env.DATA_BUCKET) return { seq: 0, chunks: [] };
+  try {
+    const object = await env.DATA_BUCKET.get(VOICE_KEY);
+    if (!object) return { seq: 0, chunks: [] };
+    const parsed = JSON.parse(await object.text()) as
+      Partial<FelisVoiceState>;
+    const chunks = Array.isArray(parsed.chunks)
+      ? parsed.chunks.filter(c => c
+          && typeof c.vseq === "number"
+          && typeof c.id === "string"
+          && typeof c.idx === "number"
+          && typeof c.text === "string")
+      : [];
+    return {
+      seq: typeof parsed.seq === "number" ? parsed.seq : 0,
+      chunks,
+    };
+  } catch {
+    return { seq: 0, chunks: [] };
+  }
+}
+
+async function voiceAudioKey(
+  id: string, idx: number,
+): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(id));
+  const hex = [...new Uint8Array(digest)]
+    .map(b => b.toString(16).padStart(2, "0")).join("");
+  return `felis-inbox/voice/${hex}-${idx}.wav`;
 }
 
 interface FelisPartial {
@@ -271,6 +329,55 @@ export async function receiveFelisInbox(
   // later partials/finals carry the continuation. Partial
   // posts are also fire-and-forget and can land out of
   // order. A shorter copy must never replace a longer one.
+  if (body.voice_chunk === true) {
+    const idx = typeof body.idx === "number"
+      && Number.isInteger(body.idx) && body.idx >= 0
+      && body.idx < MAX_VOICE_CHUNKS ? body.idx : -1;
+    if (idx < 0 || text.length > MAX_VOICE_CHUNK_TEXT_CHARS) {
+      return json({ error: "idx/text invalid" },
+        { status: 400 });
+    }
+    if (!env.DATA_BUCKET) {
+      return json({ error: "no bucket" }, { status: 503 });
+    }
+    const chunkAudioB64 = typeof body.audio_b64 === "string"
+      && body.audio_b64.length <= MAX_VOICE_AUDIO_B64_CHARS
+      ? body.audio_b64 : "";
+    const voice = await loadVoiceState(env);
+    const dupe = voice.chunks.find(
+      c => c.id === id && c.idx === idx);
+    if (dupe) {
+      return json({ ok: true, vseq: dupe.vseq,
+        deduped: true });
+    }
+    voice.seq += 1;
+    const chunk: FelisVoiceChunk = {
+      vseq: voice.seq, id, idx, text, ts,
+      ...(chunkAudioB64 ? { audio: true } : {}),
+    };
+    voice.chunks.push(chunk);
+    const prunedChunks = voice.chunks.slice(
+      0, -MAX_VOICE_CHUNKS);
+    voice.chunks = voice.chunks.slice(-MAX_VOICE_CHUNKS);
+    if (chunkAudioB64) {
+      await env.DATA_BUCKET.put(
+        await voiceAudioKey(id, idx),
+        decodeBase64(chunkAudioB64),
+        { httpMetadata: { contentType: "audio/wav" } });
+    }
+    for (const old of prunedChunks) {
+      if (old.audio) {
+        await env.DATA_BUCKET.delete(
+          await voiceAudioKey(old.id, old.idx))
+          .catch(() => {});
+      }
+    }
+    await env.DATA_BUCKET.put(VOICE_KEY,
+      JSON.stringify(voice), {
+        httpMetadata: { contentType: "application/json" },
+      });
+    return json({ ok: true, vseq: voice.seq });
+  }
   if (body.partial === true) {
     const rev = typeof body.rev === "number" ? body.rev : ts;
     if (env.DATA_BUCKET) {
@@ -298,6 +405,11 @@ export async function receiveFelisInbox(
     return json({ ok: true, partial: true });
   }
   const state = await loadState(env);
+  const voiceChunks = typeof body.voice_chunks === "number"
+    && Number.isInteger(body.voice_chunks)
+    && body.voice_chunks > 0
+    && body.voice_chunks <= MAX_VOICE_CHUNKS
+    ? body.voice_chunks : 0;
   const audioB64 = typeof body.audio_b64 === "string"
     && body.audio_b64.length <= MAX_AUDIO_B64_CHARS
     ? body.audio_b64 : "";
@@ -313,6 +425,7 @@ export async function receiveFelisInbox(
     // stamp carries felisSeq) return the completed text.
     existing.text = text;
     if (audioB64) existing.audio = true;
+    if (voiceChunks) existing.voiceChunks = voiceChunks;
     state.seq += 1;
     if (env.DATA_BUCKET) {
       if (audioB64) {
@@ -338,6 +451,7 @@ export async function receiveFelisInbox(
   const message: FelisInboxMessage = {
     seq: state.seq, id, text, ts,
     ...(audioB64 ? { audio: true } : {}),
+    ...(voiceChunks ? { voiceChunks } : {}),
   };
   state.messages.push(message);
   const pruned = state.messages.slice(0, -MAX_MESSAGES);
@@ -371,6 +485,12 @@ export async function readFelisInbox(
 ): Promise<Response> {
   const params = new URL(request.url).searchParams;
   const after = Number(params.get("after") ?? "0");
+  // Streaming voice chunks ride the same long-poll so the
+  // phone wakes as each sentence is synthesized. Only
+  // apps that send vafter get them: an older app waking on
+  // voice-only changes would re-poll in a tight loop.
+  const hasVafter = params.has("vafter");
+  const vafter = Number(params.get("vafter") ?? "0");
   // Long poll (2026-12-24 lag reduction): wait up to `wait`
   // seconds (clamped 25) for a newer message, re-checking R2
   // once a second. Same request count as the old 20s poll;
@@ -379,11 +499,19 @@ export async function readFelisInbox(
     Number(params.get("wait") ?? "0") || 0));
   const deadline = Date.now() + waitSec * 1000;
   for (;;) {
-    const state = await loadState(env);
+    const [state, voice] = await Promise.all([
+      loadState(env),
+      hasVafter ? loadVoiceState(env)
+        : Promise.resolve({ seq: 0, chunks: [] }),
+    ]);
     const messages = state.messages.filter(
       m => !Number.isFinite(after) || m.seq > after);
-    if (messages.length > 0 || Date.now() >= deadline) {
-      return json({ seq: state.seq, messages });
+    const chunks = hasVafter ? voice.chunks.filter(
+      c => !Number.isFinite(vafter) || c.vseq > vafter) : [];
+    if (messages.length > 0 || chunks.length > 0
+        || Date.now() >= deadline) {
+      return json({ seq: state.seq, messages,
+        voiceSeq: voice.seq, voice: chunks });
     }
     await new Promise(r => setTimeout(r,
       Math.min(300, deadline - Date.now())));
@@ -412,8 +540,25 @@ function decodeBase64(b64: string): Uint8Array {
 export async function readFelisInboxAudio(
   request: Request, env: Env,
 ): Promise<Response> {
-  const seq = Number(
-    new URL(request.url).searchParams.get("seq") ?? "0");
+  const params = new URL(request.url).searchParams;
+  const vseq = Number(params.get("voice") ?? "0");
+  if (env.DATA_BUCKET && Number.isInteger(vseq)
+      && vseq > 0) {
+    const voice = await loadVoiceState(env);
+    const chunk = voice.chunks.find(c => c.vseq === vseq);
+    if (!chunk || !chunk.audio) {
+      return json({ error: "not found" }, { status: 404 });
+    }
+    const object = await env.DATA_BUCKET.get(
+      await voiceAudioKey(chunk.id, chunk.idx));
+    if (!object) {
+      return json({ error: "not found" }, { status: 404 });
+    }
+    return new Response(object.body, {
+      headers: { "Content-Type": "audio/wav" },
+    });
+  }
+  const seq = Number(params.get("seq") ?? "0");
   if (!env.DATA_BUCKET || !Number.isInteger(seq) || seq <= 0) {
     return json({ error: "not found" }, { status: 404 });
   }

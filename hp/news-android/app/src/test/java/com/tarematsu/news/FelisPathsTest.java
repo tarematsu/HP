@@ -231,6 +231,50 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void streamChunksDrainInIdxOrderOnly()
+            throws Exception {
+        // Streaming voice (2026-12-25): chunks arriving
+        // out of order wait; only the contiguous run from
+        // the next expected idx may play, so no sentence
+        // is skipped or doubled when the final merges.
+        java.util.Set<Integer> pending =
+                new java.util.TreeSet<>(
+                        java.util.Arrays.asList(2, 0, 3));
+        assertEquals(java.util.Arrays.asList(0),
+                FelisInbox.streamDrainOrder(0, pending));
+        pending.remove(0);
+        assertEquals(java.util.Collections.emptyList(),
+                FelisInbox.streamDrainOrder(1, pending));
+        pending.add(1);
+        assertEquals(java.util.Arrays.asList(1, 2, 3),
+                FelisInbox.streamDrainOrder(1, pending));
+    }
+
+    @Test
+    public void finalMergesIntoStreamedVoice()
+            throws Exception {
+        // The final text merges when its chunks are the
+        // stream already playing; a different id (chunks
+        // missed) falls back to whole-clip/TTS instead.
+        setPrivate("streamId", "m-stream");
+        setPrivate("streamNextIdx", 2);
+        Boolean merged = (Boolean) callPrivate(
+                "mergeStreamedVoice",
+                new Class<?>[] {String.class, int.class},
+                "m-stream", 3);
+        assertTrue(merged);
+        assertEquals(3, getPrivate("streamTotal"));
+        Boolean missed = (Boolean) callPrivate(
+                "mergeStreamedVoice",
+                new Class<?>[] {String.class, int.class},
+                "m-other", 3);
+        assertFalse(missed);
+        setPrivate("streamId", "");
+        setPrivate("streamNextIdx", 0);
+        setPrivate("streamTotal", -1);
+    }
+
+    @Test
     public void spokenTextStripsMarkupAndCaps() {
         assertEquals("見てね 写真",
                 FelisInbox.spokenText(

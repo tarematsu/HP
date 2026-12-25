@@ -50,6 +50,8 @@ final class FelisInbox {
     static final String KEY_VOICE = "voice";
     private static final String KEY_LAST_AUDIO_SEQ =
             "lastAudioSeq";
+    private static final String KEY_LAST_VOICE_SEQ =
+            "lastVoiceSeq";
     private static final String KEY_LAST_VOICE_ERROR =
             "lastVoiceError";
     private static final String TAG = "FelisInbox";
@@ -183,8 +185,11 @@ final class FelisInbox {
     private static void pollOnce(Context context,
             int waitSeconds) throws Exception {
         long lastSeq = prefs(context).getLong(KEY_LAST_SEQ, -1);
+        long lastVoiceSeq = prefs(context).getLong(
+                KEY_LAST_VOICE_SEQ, -1);
         String url = Routes.felisInboxUrl()
                 + "?after=" + Math.max(0, lastSeq)
+                + "&vafter=" + Math.max(0, lastVoiceSeq)
                 + "&wait=" + waitSeconds;
         HttpURLConnection conn = (HttpURLConnection)
                 new URL(url).openConnection();
@@ -207,11 +212,44 @@ final class FelisInbox {
             }
             JSONObject result = new JSONObject(json);
             long seq = result.optLong("seq", 0);
+            long voiceSeq = result.optLong("voiceSeq", 0);
             if (lastSeq < 0) {
                 // First run: do not replay history.
                 prefs(context).edit()
-                        .putLong(KEY_LAST_SEQ, seq).apply();
+                        .putLong(KEY_LAST_SEQ, seq)
+                        .putLong(KEY_LAST_VOICE_SEQ, voiceSeq)
+                        .apply();
                 return;
+            }
+            if (lastVoiceSeq < 0 && result.has("voiceSeq")) {
+                // App updated before/after the cloud voice
+                // endpoint landed: start chunk tracking at
+                // the current tip without skipping unread
+                // final messages.
+                prefs(context).edit().putLong(
+                        KEY_LAST_VOICE_SEQ, voiceSeq).apply();
+                lastVoiceSeq = voiceSeq;
+            }
+            // Streaming voice chunks first (2026-12-25):
+            // sentences synthesized during generation start
+            // playing before the final text lands; the
+            // final then merges via its chunk total instead
+            // of re-reading the whole reply.
+            JSONArray voice = result.optJSONArray("voice");
+            long maxVoiceSeq = lastVoiceSeq;
+            if (voice != null) {
+                for (int i = 0; i < voice.length(); i++) {
+                    JSONObject chunk = voice.optJSONObject(i);
+                    if (chunk == null) continue;
+                    maxVoiceSeq = Math.max(maxVoiceSeq,
+                            chunk.optLong("vseq", 0));
+                    handleVoiceChunk(context, chunk);
+                }
+            }
+            if (maxVoiceSeq != lastVoiceSeq) {
+                prefs(context).edit().putLong(
+                        KEY_LAST_VOICE_SEQ, maxVoiceSeq)
+                        .apply();
             }
             JSONArray messages = result.optJSONArray("messages");
             long maxSeq = lastSeq;
@@ -235,7 +273,11 @@ final class FelisInbox {
                                     KEY_LAST_AUDIO_SEQ, audioSeq)
                                     .apply();
                         }
-                        deliver(context, text, audioSeq);
+                        deliver(context,
+                                message.optString("id", ""),
+                                text, audioSeq,
+                                message.optInt(
+                                        "voiceChunks", 0));
                     }
                 }
             }
@@ -248,8 +290,8 @@ final class FelisInbox {
         }
     }
 
-    private static void deliver(
-            Context context, String rawText, long audioSeq) {
+    private static void deliver(Context context, String id,
+            String rawText, long audioSeq, int voiceChunks) {
         // Attachment refs ([image:...], sandbox links) are
         // for the フェリス tab; notification/TTS get clean
         // text with a short placeholder for media-only mail.
@@ -257,6 +299,13 @@ final class FelisInbox {
         if (text.isEmpty()) text = "新しいメッセージ";
         notifyMessage(context, text);
         if (!voiceEnabled(context)) return;
+        if (voiceChunks > 0 && mergeStreamedVoice(
+                id, voiceChunks)) {
+            // Sentences already streamed (or are queued
+            // in order); the final text must not be read
+            // again from the top.
+            return;
+        }
         // Same chibi-tts voice as the tablet panel when the
         // bridge synthesized audio (2026-12-24 user request);
         // Android TTS is only the fallback.
@@ -302,6 +351,141 @@ final class FelisInbox {
     // finishes after a newer message arrived is stale
     // and must not play over it.
     private static volatile int voiceGeneration;
+    // Streaming voice state (2026-12-25): one message
+    // streams at a time; chunks play strictly in idx
+    // order, out-of-order arrivals wait in streamPending,
+    // and a chunk for a different id is a new message --
+    // it abandons the current stream exactly like the
+    // latest-wins interrupt for whole clips.
+    private static String streamId = "";
+    private static int streamGen;
+    private static int streamNextIdx;
+    private static int streamTotal = -1;
+    private static final java.util.TreeMap<Integer, Runnable>
+            streamPending = new java.util.TreeMap<>();
+
+    /** Pure ordering core, unit-tested: given the next
+     *  expected idx and the pending idx set, which idxs
+     *  may play now, in order? */
+    static java.util.List<Integer> streamDrainOrder(
+            int nextIdx, java.util.Set<Integer> pending) {
+        java.util.List<Integer> out =
+                new java.util.ArrayList<>();
+        int idx = nextIdx;
+        while (pending.contains(idx)) {
+            out.add(idx);
+            idx++;
+        }
+        return out;
+    }
+
+    private static void handleVoiceChunk(
+            Context context, JSONObject chunk) {
+        String id = chunk.optString("id", "");
+        int idx = chunk.optInt("idx", -1);
+        String text = chunk.optString("text", "");
+        if (id.isEmpty() || idx < 0 || text.isEmpty()) return;
+        if (!voiceEnabled(context)) return;
+        final int gen;
+        synchronized (FelisInbox.class) {
+            if (!id.equals(streamId)) {
+                // New message: abandon whatever is playing
+                // or queued, same as a whole-clip arrival.
+                gen = interruptVoice();
+                streamId = id;
+                streamGen = gen;
+                streamNextIdx = 0;
+                streamTotal = -1;
+                streamPending.clear();
+            } else {
+                gen = streamGen;
+            }
+            if (idx < streamNextIdx
+                    || streamPending.containsKey(idx)) {
+                return;  // duplicate / already played
+            }
+        }
+        long vseq = chunk.optLong("vseq", 0);
+        boolean hasAudio = chunk.optBoolean("audio", false)
+                || chunk.optInt("audio", 0) == 1;
+        byte[] wav = null;
+        if (hasAudio && vseq > 0) {
+            wav = downloadAudio(context, "/audio?voice="
+                    + vseq, "voice=" + vseq);
+            if (wav == null) {
+                try { Thread.sleep(500); }
+                catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                wav = downloadAudio(context, "/audio?voice="
+                        + vseq, "voice=" + vseq);
+            }
+        }
+        Context app = context.getApplicationContext();
+        byte[] audio = wav;
+        Runnable play = () -> {
+            if (gen != voiceGeneration) {
+                runNextVoice();
+                return;
+            }
+            if (audio != null) {
+                playVoiceNow(app, vseq, audio, text, gen);
+            } else {
+                // Synthesis failed on the bridge: speak
+                // this sentence with Android TTS in queue
+                // order instead of leaving a gap.
+                speakChunk(app, text, gen);
+            }
+        };
+        java.util.List<Runnable> ready =
+                new java.util.ArrayList<>();
+        synchronized (FelisInbox.class) {
+            if (gen != streamGen || !id.equals(streamId)) {
+                return;  // superseded while downloading
+            }
+            streamPending.put(idx, play);
+            for (int readyIdx : streamDrainOrder(
+                    streamNextIdx, streamPending.keySet())) {
+                ready.add(streamPending.remove(readyIdx));
+                streamNextIdx = readyIdx + 1;
+            }
+        }
+        for (Runnable runnable : ready) {
+            enqueueStreamVoice(runnable, gen);
+        }
+    }
+
+    /** Final text arrived: if its chunks are the stream
+     *  we are playing, record the total and merge (no
+     *  re-read). False = chunks were missed entirely
+     *  (app off / voice toggled), caller falls back to
+     *  the whole-clip / TTS path. */
+    private static boolean mergeStreamedVoice(
+            String id, int voiceChunks) {
+        synchronized (FelisInbox.class) {
+            if (!id.isEmpty() && id.equals(streamId)
+                    && streamNextIdx > 0) {
+                streamTotal = voiceChunks;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    private static void enqueueStreamVoice(
+            Runnable play, int gen) {
+        MAIN.post(() -> {
+            if (gen != voiceGeneration) return;
+            synchronized (voiceQueue) {
+                if (voicePlaying) {
+                    voiceQueue.add(play);
+                    return;
+                }
+                voicePlaying = true;
+            }
+            play.run();
+        });
+    }
 
     /** Abandon current/queued speech for a newer message.
      *  Returns the generation the caller now owns. The
@@ -327,7 +511,8 @@ final class FelisInbox {
         // Stop the previous clip now, not after the
         // download: the new message takes over at once.
         int gen = interruptVoice();
-        byte[] wav = downloadAudio(context, seq);
+        byte[] wav = downloadAudio(context,
+                "/audio?seq=" + seq, "seq=" + seq);
         if (wav == null) {
             // One retry: a transient fetch failure must not
             // demote the chibi voice to Android TTS.
@@ -335,7 +520,8 @@ final class FelisInbox {
             catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            wav = downloadAudio(context, seq);
+            wav = downloadAudio(context,
+                    "/audio?seq=" + seq, "seq=" + seq);
         }
         if (wav == null) {
             // Stale: a newer message already took over;
@@ -351,10 +537,9 @@ final class FelisInbox {
     }
 
     private static byte[] downloadAudio(
-            Context context, long seq) {
+            Context context, String path, String label) {
         try {
-            String url = Routes.felisInboxUrl()
-                    + "/audio?seq=" + seq;
+            String url = Routes.felisInboxUrl() + path;
             HttpURLConnection conn = (HttpURLConnection)
                     new URL(url).openConnection();
             conn.setInstanceFollowRedirects(false);
@@ -365,7 +550,7 @@ final class FelisInbox {
             conn.setReadTimeout(30000);
             int code = conn.getResponseCode();
             if (code != 200) {
-                Log.w(TAG, "voice download seq=" + seq
+                Log.w(TAG, "voice download " + label
                         + " HTTP " + code);
                 conn.disconnect();
                 return null;
@@ -377,13 +562,13 @@ final class FelisInbox {
                 conn.disconnect();
             }
             if (!isWav(wav)) {
-                Log.w(TAG, "voice download seq=" + seq
+                Log.w(TAG, "voice download " + label
                         + " not WAV (" + wav.length + "B)");
                 return null;
             }
             return wav;
         } catch (Exception e) {
-            Log.w(TAG, "voice download seq=" + seq
+            Log.w(TAG, "voice download " + label
                     + " failed: " + e);
             return null;
         }
@@ -953,6 +1138,149 @@ final class FelisInbox {
         manager.createNotificationChannel(channel);
     }
 
+    /** One streamed sentence via Android TTS, in queue
+     *  order (QUEUE_ADD, no interrupt): used only when
+     *  bridge synthesis failed for that chunk. Advances
+     *  the voice queue on utterance done/error, with a
+     *  watchdog so a lost callback cannot wedge it. */
+    private static void speakChunk(
+            Context context, String text, int gen) {
+        String spoken = spokenText(text);
+        if (spoken.isEmpty() || gen != voiceGeneration) {
+            runNextVoice();
+            return;
+        }
+        java.util.concurrent.atomic.AtomicBoolean advanced =
+                new java.util.concurrent.atomic
+                        .AtomicBoolean();
+        Runnable advance = () -> {
+            if (advanced.compareAndSet(false, true)) {
+                runNextVoice();
+            }
+        };
+        MAIN.postDelayed(advance,
+                spoken.length() * 350L + 5000L);
+        synchronized (FelisInbox.class) {
+            ensureTts(context, advance);
+            if (ttsReady && tts != null) {
+                applyTtsAttributes();
+                String utteranceId = "felis-chunk-" + gen
+                        + "-" + System.nanoTime();
+                chunkAdvanceByUtterance.put(
+                        utteranceId, advance);
+                int result = tts.speak(spoken,
+                        TextToSpeech.QUEUE_ADD, null,
+                        utteranceId);
+                if (result == TextToSpeech.ERROR) {
+                    advance.run();
+                }
+            } else {
+                pendingChunkSpeech.add(
+                        new String[] {spoken,
+                                String.valueOf(gen)});
+                // advance fires via the progress listener
+                // once init completes and it speaks; the
+                // watchdog above bounds the wait either way.
+                pendingChunkAdvance.add(advance);
+            }
+        }
+    }
+
+    private static final java.util.ArrayDeque<String[]>
+            pendingChunkSpeech = new java.util.ArrayDeque<>();
+    private static final java.util.ArrayDeque<Runnable>
+            pendingChunkAdvance = new java.util.ArrayDeque<>();
+    private static final java.util.Map<String, Runnable>
+            chunkAdvanceByUtterance =
+            new java.util.HashMap<>();
+
+    /** Create the TTS engine if needed; on init, flush
+     *  held whole-clip speech (latest only, QUEUE_FLUSH
+     *  semantics kept by speak()) and held chunk speech
+     *  in order. Caller holds the class lock. */
+    private static void ensureTts(Context context,
+            Runnable chunkAdvance) {
+        if (tts != null) return;
+        tts = new TextToSpeech(
+                context.getApplicationContext(), status -> {
+                    synchronized (FelisInbox.class) {
+                        ttsReady = status
+                                == TextToSpeech.SUCCESS;
+                        if (!ttsReady || tts == null) {
+                            Log.w(TAG, "TTS init failed");
+                            pendingSpeech.clear();
+                            String[] held;
+                            while ((held = pendingChunkSpeech
+                                    .poll()) != null) {
+                                Runnable adv =
+                                        pendingChunkAdvance
+                                                .poll();
+                                if (adv != null) adv.run();
+                            }
+                            tts = null;
+                            return;
+                        }
+                        int lang = tts.setLanguage(
+                                Locale.JAPANESE);
+                        if (lang == TextToSpeech
+                                        .LANG_MISSING_DATA
+                                || lang == TextToSpeech
+                                        .LANG_NOT_SUPPORTED) {
+                            tts.setLanguage(
+                                    Locale.getDefault());
+                        }
+                        applyTtsAttributes();
+                        tts.setOnUtteranceProgressListener(
+                            new android.speech.tts
+                                .UtteranceProgressListener() {
+                                @Override public void onStart(
+                                        String utteranceId) {}
+                                @Override public void onDone(
+                                        String utteranceId) {
+                                    Runnable adv;
+                                    synchronized (
+                                            FelisInbox.class) {
+                                        adv = chunkAdvanceByUtterance
+                                                .remove(
+                                                    utteranceId);
+                                    }
+                                    if (adv != null) {
+                                        adv.run();
+                                    }
+                                }
+                                @Override public void onError(
+                                        String utteranceId) {
+                                    onDone(utteranceId);
+                                }
+                            });
+                        String queued;
+                        while ((queued =
+                                pendingSpeech.poll())
+                                != null) {
+                            tts.speak(queued,
+                                    TextToSpeech.QUEUE_FLUSH,
+                                    null, "felis-inbox");
+                        }
+                        String[] held;
+                        while ((held = pendingChunkSpeech
+                                .poll()) != null) {
+                            Runnable adv = pendingChunkAdvance
+                                    .poll();
+                            String utteranceId =
+                                    "felis-chunk-" + held[1]
+                                    + "-" + System.nanoTime();
+                            if (adv != null) {
+                                chunkAdvanceByUtterance.put(
+                                        utteranceId, adv);
+                            }
+                            tts.speak(held[0],
+                                    TextToSpeech.QUEUE_ADD,
+                                    null, utteranceId);
+                        }
+                    }
+                });
+    }
+
     private static synchronized void speak(
             Context context, String text) {
         String spoken = spokenText(text);
@@ -962,42 +1290,7 @@ final class FelisInbox {
         // queueing behind the previous utterance.
         interruptVoice();
         pendingSpeech.clear();
-        if (tts == null) {
-            tts = new TextToSpeech(
-                    context.getApplicationContext(), status -> {
-                        synchronized (FelisInbox.class) {
-                            ttsReady = status
-                                    == TextToSpeech.SUCCESS;
-                            if (!ttsReady || tts == null) {
-                                // Retry engine creation on
-                                // the next speak() instead of
-                                // staying dead for the life
-                                // of the process.
-                                Log.w(TAG, "TTS init failed");
-                                pendingSpeech.clear();
-                                tts = null;
-                                return;
-                            }
-                            int lang = tts.setLanguage(
-                                    Locale.JAPANESE);
-                            if (lang == TextToSpeech
-                                            .LANG_MISSING_DATA
-                                    || lang == TextToSpeech
-                                            .LANG_NOT_SUPPORTED) {
-                                tts.setLanguage(Locale.getDefault());
-                            }
-                            applyTtsAttributes();
-                            String queued;
-                            while ((queued =
-                                    pendingSpeech.poll())
-                                    != null) {
-                                tts.speak(queued,
-                                        TextToSpeech.QUEUE_FLUSH,
-                                        null, "felis-inbox");
-                            }
-                        }
-                    });
-        }
+        ensureTts(context, null);
         if (ttsReady) {
             applyTtsAttributes();
             int result = tts.speak(spoken,
