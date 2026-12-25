@@ -1306,13 +1306,6 @@ final class MuseChatViewer {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         wrap.setGravity(user ? Gravity.END : Gravity.START);
-        if (!user) {
-            TextView name = tv(sakura ? "サクラ" : "フェリス",
-                    11, sakura ? SAKURA_NAME : FELIS_NAME,
-                    true);
-            name.setPadding(dp(6), dp(8), 0, dp(2));
-            wrap.addView(name);
-        }
         LinearLayout content = col();
         ChatAttachments.Parsed parsed =
                 ChatAttachments.parse(message.text);

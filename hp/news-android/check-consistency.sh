@@ -270,6 +270,8 @@ check "own time left" "timeBeforeBubble(user)" MuseChatViewer.java present
 check "face overlay" "faceIconRes(sakura)" MuseChatViewer.java present
 check "first line indent" "indentFirstLine(" MuseChatViewer.java present
 check "name mini bubble" "speakerName(sakura)" MuseChatViewer.java present
+# Old name label above bubble removed (2026-12-26 report: duplicated name); mini bubble only.
+check "no old name label" 'tv(sakura ? "サクラ" : "フェリス"' MuseChatViewer.java absent
 check "felis face asset" "felis_face" MuseChatViewer.java present
 check "sakura face asset" "sakura_face" MuseChatViewer.java present
 check "time right row" "bubbleRow.addView(meta" MuseChatViewer.java present
