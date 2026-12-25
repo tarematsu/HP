@@ -102,6 +102,11 @@ export interface FelisInboxMessage {
   // Streaming voice: total sentence chunks the bridge
   // posted for this message (0/absent = whole-clip path).
   voiceChunks?: number;
+  // Speaker split (2026-12-26 user request): Sakura's
+  // tsukkomi rides the same inbox with speaker "sakura";
+  // absent = Felis. History maps it to role "sakura" so
+  // the app bubble can use her black-purple colour.
+  speaker?: string;
   // Reply-queue only: "main" = observed in the main chat by
   // the bridge (history only, never forwarded); absent =
   // typed on the phone, to be forwarded into the main chat.
@@ -405,6 +410,8 @@ export async function receiveFelisInbox(
     return json({ ok: true, partial: true });
   }
   const state = await loadState(env);
+  const speaker = body.speaker === "sakura"
+    ? "sakura" : "";
   const voiceChunks = typeof body.voice_chunks === "number"
     && Number.isInteger(body.voice_chunks)
     && body.voice_chunks > 0
@@ -426,6 +433,7 @@ export async function receiveFelisInbox(
     existing.text = text;
     if (audioB64) existing.audio = true;
     if (voiceChunks) existing.voiceChunks = voiceChunks;
+    if (speaker) existing.speaker = speaker;
     state.seq += 1;
     if (env.DATA_BUCKET) {
       if (audioB64) {
@@ -452,6 +460,7 @@ export async function receiveFelisInbox(
     seq: state.seq, id, text, ts,
     ...(audioB64 ? { audio: true } : {}),
     ...(voiceChunks ? { voiceChunks } : {}),
+    ...(speaker ? { speaker } : {}),
   };
   state.messages.push(message);
   const pruned = state.messages.slice(0, -MAX_MESSAGES);
@@ -681,7 +690,9 @@ export async function readFelisHistory(
             && partialFinal !== undefined
             && m.id === partialFinal.id))
           .map(m => ({
-            role: "felis", seq: m.seq, id: m.id,
+            role: m.speaker === "sakura"
+              ? "sakura" : "felis",
+            seq: m.seq, id: m.id,
             text: m.text, ts: m.ts,
           })),
         ...user.messages.map(m => ({

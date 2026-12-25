@@ -204,6 +204,13 @@ check "token usage route" "tokenUsageUrl" Routes.java present
 check "token percent parse" "parseWeeklyTokenPercent" MuseChatViewer.java present
 check "token bar render" "renderTokenUsage" MuseChatViewer.java present
 check "token label" "今週 " MuseChatViewer.java present
+# Sakura bubbles (2026-12-26 user request): Felis rose,
+# Sakura black-purple, sakura clip queues behind Felis.
+check "felis bubble colour" "FELIS_BG" MuseChatViewer.java present
+check "sakura bubble colour" "SAKURA_BG" MuseChatViewer.java present
+check "sakura name plate" '"サクラ"' MuseChatViewer.java present
+check "sakura speaker parse" 'optString("speaker")' FelisInbox.java present
+check "sakura append playback" "playAudioAppend" FelisInbox.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

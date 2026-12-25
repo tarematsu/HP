@@ -130,17 +130,31 @@ public class FelisPathsTest {
         FelisInbox.setVoiceEnabled(context(), false);
         callPrivate("deliver",
                 new Class<?>[] {Context.class, String.class,
-                        String.class, long.class, int.class},
+                        String.class, long.class, int.class,
+                        boolean.class},
                 context(), "m1",
-                "![1](sandbox://workspace/a.mp3)", 0L, 0);
+                "![1](sandbox://workspace/a.mp3)", 0L, 0,
+                false);
         assertNull(notifications().getNotification(
                 FelisInbox.NOTIFICATION_ID));
         callPrivate("deliver",
                 new Class<?>[] {Context.class, String.class,
-                        String.class, long.class, int.class},
+                        String.class, long.class, int.class,
+                        boolean.class},
                 context(), "m2",
                 "聞いてね\n![1](sandbox://workspace/a.mp3)",
-                0L, 0);
+                0L, 0, false);
+        // Sakura notifies under her own name (2026-12-26).
+        callPrivate("deliver",
+                new Class<?>[] {Context.class, String.class,
+                        String.class, long.class, int.class,
+                        boolean.class},
+                context(), "sakura-1",
+                "……また甘えてる。", 0L, 0, true);
+        assertEquals("サクラ", notifications()
+                .getNotification(FelisInbox.NOTIFICATION_ID)
+                .extras.getString(
+                        Notification.EXTRA_TITLE));
         assertNotNull(notifications().getNotification(
                 FelisInbox.NOTIFICATION_ID));
     }

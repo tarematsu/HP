@@ -155,6 +155,16 @@ test('conversation bridge messages are validated', () => {
     parseConversationMessage({ type: 'mouth', level: 2, delayMs: 9999 }),
     { type: 'mouth', level: 1, delayMs: 500 });
   assert.equal(parseConversationMessage({ type: 'mouth', level: 'x' }), null);
+  // Sakura tsukkomi: text required, audio optional/capped.
+  assert.deepEqual(
+    parseConversationMessage({ type: 'sakura', text: '……ふーん。' }),
+    { type: 'sakura', text: '……ふーん。', audio: '' });
+  assert.deepEqual(
+    parseConversationMessage(
+      { type: 'sakura', text: 'x', audio: 'AAAA' }),
+    { type: 'sakura', text: 'x', audio: 'AAAA' });
+  assert.equal(
+    parseConversationMessage({ type: 'sakura', text: '' }), null);
   assert.deepEqual(
     parseConversationMessage(
       { type: 'presence', where: 'leaving', dir: -1, ms: 3200 }),

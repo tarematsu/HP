@@ -8,6 +8,7 @@
   <meta name="robots" content="noindex, nofollow, noarchive">
   <link rel="stylesheet" href="/panel.css">
   <link rel="preload" as="image" href="/felis/felis-avatar.webp">
+  <link rel="preload" as="image" href="/felis/sakura-avatar.webp">
   <title>HomePanel</title>
 </head>
 <!-- bgcolor: solid cover so a reload never flashes
@@ -81,6 +82,16 @@
   </main>
 
 
+  <!-- Sakura (2026-12-26 user request): Felis's friend,
+       standing LEFT of Felis (Sakura faces right, Felis
+       faces left, so they face each other). Static image
+       only -- no depth parallax, no breathing recomposite;
+       a speaking highlight is the only motion, keeping
+       Chromium CPU where the single-figure panel was. -->
+  <div id="sakura" aria-label="サクラ">
+    <img src="/felis/sakura-avatar.webp" alt=""
+         width="1200" height="1200" draggable="false">
+  </div>
   <div id="felis" class="figure-loading" aria-label="フェリス">
     <button class="felisFigure" type="button" aria-label="フェリスに話しかける">
       <span class="felisFlip">
@@ -102,6 +113,7 @@
        As a body-level sibling after #felis, z-index 20
        really does put it in front of her. -->
   <section id="chatCard" aria-label="会話">
+    <div id="chatSpeaker" aria-hidden="true">フェリス</div>
     <div id="chatLog" role="log" aria-live="polite">
       <p class="chatEmpty">「フェリス」と呼んで話しかけてね</p>
     </div>

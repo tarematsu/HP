@@ -196,6 +196,22 @@ export function parseConversationMessage(raw) {
     if (typeof data.text !== 'string') return null;
     return { type: 'filler', text: data.text.slice(0, 100) };
   }
+  if (data.type === 'sakura') {
+    // Sakura's tsukkomi (2026-12-26 user request): one
+    // short line, optionally with bridge-synthesized WAV
+    // (base64) in her own voice once her model lands;
+    // without audio she still shows in the dialogue bar.
+    if (typeof data.text !== 'string' || !data.text) {
+      return null;
+    }
+    return {
+      type: 'sakura',
+      text: data.text.slice(0, 300),
+      audio: typeof data.audio === 'string'
+        && data.audio.length <= 2_000_000
+        ? data.audio : '',
+    };
+  }
   if (data.type === 'mouth') {
     // One playback frame's loudness from the bridge sink,
     // with how long until that frame is actually heard
@@ -1128,10 +1144,15 @@ function initFelis() {
     // screen (narrow windows) stays centred.
     if (FELIS_STATIC_AVATAR) {
       // Bust-up square anchored so its bottom sits just
-      // below the screen edge, centred horizontally.
+      // below the screen edge. Sakura stands to her left
+      // (2026-12-26 user request), so Felis shifts right
+      // by 42% of her stage width: the pair's centres sit
+      // symmetrically about the screen centre, facing
+      // each other. Sakura's CSS mirrors this offset.
       const y = innerHeight - height * 0.94;
+      const xRight = x + width * 0.42;
       if (instant) root.style.transitionDuration = '0s';
-      root.style.transform = `translate(${x.toFixed(0)}px, `
+      root.style.transform = `translate(${xRight.toFixed(0)}px, `
         + `${y.toFixed(0)}px)`;
       if (instant) requestAnimationFrame(
         () => { root.style.transitionDuration = ''; });
@@ -1363,12 +1384,26 @@ function initFelis() {
   // streaming in place. The user's recognized speech and
   // pet notes are not displayed here any more.
   let felisMsg = null; // streaming Felis message body element
-  function showFelisChat(text, final) {
+  const chatCard = document.getElementById('chatCard');
+  const chatSpeaker = document.getElementById('chatSpeaker');
+  const sakuraRoot = document.getElementById('sakura');
+  function setChatSpeaker(speaker) {
+    // Bubble colour split (2026-12-26 user request):
+    // Felis rose, Sakura black-purple, same as kurashi.
+    chatCard?.classList.toggle(
+      'speaker-sakura', speaker === 'sakura');
+    if (chatSpeaker) {
+      chatSpeaker.textContent =
+        speaker === 'sakura' ? 'サクラ' : 'フェリス';
+    }
+  }
+  function showFelisChat(text, final, speaker = 'felis') {
     if (!chatLog) return;
+    setChatSpeaker(speaker);
     if (!felisMsg) {
       chatLog.querySelector('.chatEmpty')?.remove();
       const msg = document.createElement('div');
-      msg.className = 'chatMsg felis streaming';
+      msg.className = `chatMsg ${speaker} streaming`;
       felisMsg = document.createElement('span');
       felisMsg.className = 'chatBody';
       msg.append(felisMsg);
@@ -1633,6 +1668,26 @@ function initFelis() {
         flutterMouth(Math.min(4000, Math.max(500, delta * 170)));
       }
       lastTranscriptLen = message.final ? 0 : message.text.length;
+    } else if (message.type === 'sakura') {
+      // Sakura's tsukkomi: black-purple dialogue bar, her
+      // figure highlights while she speaks, and the
+      // bridge-synthesized WAV (when her voice model is
+      // deployed) plays here. Never fed to Felis's TTS.
+      felisMsg = null;
+      showFelisChat(message.text, true, 'sakura');
+      sakuraRoot?.classList.add('speaking');
+      const done = () => sakuraRoot?.classList
+        .remove('speaking');
+      if (message.audio) {
+        const audio = new Audio(
+          `data:audio/wav;base64,${message.audio}`);
+        audio.addEventListener('ended', done);
+        audio.addEventListener('error', done);
+        audio.play().catch(done);
+      } else {
+        later(done, Math.min(6000,
+          1200 + message.text.length * 140));
+      }
     } else if (message.type === 'filler') {
       // Back-channel while the reply generates: speak it,
       // never show it in the dialogue tab.

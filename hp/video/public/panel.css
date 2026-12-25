@@ -896,3 +896,54 @@ body:has(#felis.modeavatar) #outfitBar { display: none; }
   70% { transform: rotate(calc(var(--pet-lean, 0deg) * -.4)) scale(1.004, .997); }
   100% { transform: rotate(0) scale(1); }
 }
+
+/* Sakura beside Felis (2026-12-26 user request): Sakura
+   LEFT, Felis RIGHT, facing each other. Both shrink a
+   little from the single-figure 94dvh so the pair fits
+   the centre stage between the side cards. Sakura is a
+   plain static image (no parallax canvas, no breathing
+   animation): the only motion is a speaking highlight
+   transition, so Chromium CPU stays at the tuned
+   single-figure level. */
+#felis.modeavatar { width: min(76dvh, 46vw); }
+#sakura {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  z-index: 9;
+  width: min(76dvh, 46vw);
+  aspect-ratio: 1 / 1;
+  transform: translateX(-92%) translateY(6%);
+  pointer-events: none;
+  transition: filter .35s ease, transform .35s ease;
+}
+#sakura img {
+  display: block;
+  width: 100%; height: 100%;
+  object-fit: contain;
+  user-select: none;
+  filter: drop-shadow(0 .4rem 1.2rem rgb(0 0 0 / .45));
+}
+#sakura.speaking {
+  transform: translateX(-92%) translateY(4.5%) scale(1.012);
+  filter: brightness(1.07);
+}
+body:has(#panel[hidden]) #sakura { display: none; }
+@media (max-width: 60rem) {
+  #felis.modeavatar { width: min(56dvh, 52vw); }
+  #sakura { width: min(56dvh, 52vw); }
+}
+/* Speaker name plate + bubble colour split (2026-12-26
+   user request): Felis = rose, Sakura = black-purple,
+   matching the kurashi app bubbles. */
+#chatSpeaker {
+  position: absolute;
+  left: 1.4rem; top: .45rem;
+  font-size: .95rem; font-weight: 700;
+  letter-spacing: .14em;
+  color: #b04a63;
+}
+#chatCard.speaker-sakura { background: rgb(38 28 52 / .72); color: #f2ecfa; }
+#chatCard.speaker-sakura #chatSpeaker { color: #c9a7eb; }
+#chatCard.speaker-sakura .chatEmpty { color: #b9a8d4; }
+#chatCard.speaker-sakura #chatState { color: #b9a8d4; }

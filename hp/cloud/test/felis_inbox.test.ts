@@ -147,6 +147,25 @@ describe("felis inbox", () => {
       .toEqual(["user:質問", "felis:答え", "user:アプリから"]);
   });
 
+  it("keeps Sakura as her own history role", async () => {
+    const env = makeEnv();
+    await receiveFelisInbox(post(
+      { id: "f1", text: "大好きだよ、ゆうき。" }), env);
+    await receiveFelisInbox(post(
+      { id: "sakura-1", text: "……また甘えてる。",
+        speaker: "sakura", ts: Date.now() + 1000 }), env);
+    const inbox = await (await readFelisInbox(get(0), env))
+      .json() as { messages: Array<{ speaker?: string }> };
+    expect(inbox.messages[1]?.speaker).toBe("sakura");
+    const history = await (await readFelisHistory(new Request(
+      "https://example.test/v1/felis-inbox/history"), env))
+      .json() as { messages: Array<
+        { role: string; text: string }> };
+    expect(history.messages.map(m => `${m.role}:${m.text}`))
+      .toEqual(["felis:大好きだよ、ゆうき。",
+        "sakura:……また甘えてる。"]);
+  });
+
   it("streams partials to history only, cleared by final",
       async () => {
     const env = makeEnv();

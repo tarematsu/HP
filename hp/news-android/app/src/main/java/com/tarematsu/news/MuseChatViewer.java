@@ -114,6 +114,15 @@ final class MuseChatViewer {
     private static final int BORDER = Color.rgb(44, 50, 59);
     private static final int BLUE = Color.rgb(84, 150, 235);
     private static final int USER_BG = Color.rgb(31, 78, 140);
+    // Speaker bubble colours (2026-12-26 user request):
+    // Felis rose, Sakura black-purple; the tablet panel
+    // dialogue bar uses the same split.
+    private static final int FELIS_BG = Color.rgb(74, 38, 52);
+    private static final int SAKURA_BG = Color.rgb(38, 28, 52);
+    private static final int FELIS_NAME =
+            Color.rgb(240, 168, 188);
+    private static final int SAKURA_NAME =
+            Color.rgb(201, 167, 235);
 
     static final class Message {
         final String role;
@@ -1070,6 +1079,7 @@ final class MuseChatViewer {
 
     private View bubble(Message message) {
         boolean user = "user".equals(message.role);
+        boolean sakura = "sakura".equals(message.role);
         LinearLayout wrap = col();
         // Full width, or the wrap shrinks to the bubble and
         // sits at the left edge: the user's bubble and its
@@ -1080,7 +1090,9 @@ final class MuseChatViewer {
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         wrap.setGravity(user ? Gravity.END : Gravity.START);
         if (!user) {
-            TextView name = tv("フェリス", 11, FAINT, false);
+            TextView name = tv(sakura ? "サクラ" : "フェリス",
+                    11, sakura ? SAKURA_NAME : FELIS_NAME,
+                    true);
             name.setPadding(dp(6), dp(8), 0, dp(2));
             wrap.addView(name);
         }
@@ -1092,7 +1104,8 @@ final class MuseChatViewer {
         body.setMovementMethod(new LinkAwareMovementMethod());
         makeSelectable(body, message.text);
         body.setPadding(dp(14), dp(10), dp(14), dp(10));
-        body.setBackground(bubbleBg(user ? USER_BG : BG2));
+        body.setBackground(bubbleBg(user ? USER_BG
+                : sakura ? SAKURA_BG : FELIS_BG));
         body.setMaxWidth(dp(300));
         LinearLayout.LayoutParams bodyParams =
                 new LinearLayout.LayoutParams(

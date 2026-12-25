@@ -267,7 +267,9 @@ final class FelisInbox {
                                 message.optString("id", ""),
                                 text, audioSeq,
                                 message.optInt(
-                                        "voiceChunks", 0));
+                                        "voiceChunks", 0),
+                                "sakura".equals(message
+                                        .optString("speaker")));
                     }
                 }
             }
@@ -281,7 +283,8 @@ final class FelisInbox {
     }
 
     private static void deliver(Context context, String id,
-            String rawText, long audioSeq, int voiceChunks) {
+            String rawText, long audioSeq, int voiceChunks,
+            boolean sakura) {
         // Audio-only messages get no notification and no
         // TTS (2026-12-26 user request: delete the
         // 「音声が届いたよ」 notification). The bubble
@@ -292,8 +295,19 @@ final class FelisInbox {
         // text with a short placeholder for media-only mail.
         String text = ChatAttachments.displayText(rawText);
         if (text.isEmpty()) text = "新しいメッセージ";
-        notifyMessage(context, text);
+        notifyMessage(context, text, sakura);
         if (!voiceEnabled(context)) return;
+        if (sakura) {
+            // Sakura's tsukkomi queues BEHIND Felis instead
+            // of interrupting her (2026-12-26): play her
+            // clip when it arrives, never Android TTS --
+            // until her voice model lands she is silent
+            // here and only the bubble/notification show.
+            if (audioSeq > 0) {
+                playAudioAppend(context, audioSeq, text);
+            }
+            return;
+        }
         if (voiceChunks > 0 && mergeStreamedVoice(
                 id, voiceChunks)) {
             // Sentences already streamed (or are queued
@@ -524,6 +538,21 @@ final class FelisInbox {
         return true;
     }
 
+    /** Sakura clip: append to the voice queue under the
+     *  current generation (no interrupt). A newer Felis
+     *  message still abandons it via interruptVoice. */
+    private static void playAudioAppend(
+            Context context, long seq, String text) {
+        byte[] wav = downloadAudio(context,
+                "/audio?seq=" + seq, "sakura seq=" + seq);
+        if (wav == null) return;
+        Context app = context.getApplicationContext();
+        int gen = voiceGeneration;
+        enqueueStreamVoice(
+                () -> playVoiceNow(app, seq, wav, text, gen),
+                gen);
+    }
+
     private static byte[] downloadAudio(
             Context context, String path, String label) {
         try {
@@ -737,6 +766,12 @@ final class FelisInbox {
 
     private static void notifyMessage(
             Context context, String rawText) {
+        notifyMessage(context, rawText, false);
+    }
+
+    private static void notifyMessage(
+            Context context, String rawText,
+            boolean sakura) {
         // Notification shows plain text only: bracketed
         // instructions and Markdown emphasis symbols are
         // stripped here, the body stays as-is in the tab
@@ -756,7 +791,7 @@ final class FelisInbox {
         Notification notification = new Notification.Builder(
                 context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_message)
-                .setContentTitle("フェリス")
+                .setContentTitle(sakura ? "サクラ" : "フェリス")
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle()
                         .bigText(text))
