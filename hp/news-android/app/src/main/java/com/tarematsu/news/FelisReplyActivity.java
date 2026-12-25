@@ -35,9 +35,19 @@ public final class FelisReplyActivity extends Activity {
     static final String KEY_REPLY_TEXT = "felis_reply_text";
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handle(intent);
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        Intent intent = getIntent();
+        handle(getIntent());
+    }
+
+    private void handle(Intent intent) {
         Bundle results = intent == null ? null
                 : RemoteInput.getResultsFromIntent(intent);
         CharSequence typed = results == null ? null

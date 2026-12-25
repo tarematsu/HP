@@ -332,8 +332,20 @@ final class FelisInbox {
         AudioFocusRequest focus = null;
         try {
             java.nio.file.Files.write(file.toPath(), wav);
+            // Media stream muted (common on a phone kept
+            // quiet) = USAGE_MEDIA start() succeeds into
+            // silence and no fallback fires -- the
+            // 2026-12-25 "TTS読み上げできてない" report,
+            // with audio present on every cloud message.
+            // Route speech to the notification stream
+            // when media volume is 0 so it is audible.
+            boolean mediaMuted = audioManager != null
+                    && audioManager.getStreamVolume(
+                            AudioManager.STREAM_MUSIC) == 0;
             AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setUsage(mediaMuted
+                            ? AudioAttributes.USAGE_NOTIFICATION
+                            : AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes
                             .CONTENT_TYPE_SPEECH)
                     .build();
@@ -430,7 +442,7 @@ final class FelisInbox {
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle()
                         .bigText(text))
-                .addAction(replyAction(context))
+                .addAction(replyAction(context, "child"))
                 .setAutoCancel(true)
                 .setGroup(GROUP_KEY)
                 .setGroupAlertBehavior(
@@ -468,7 +480,7 @@ final class FelisInbox {
                         .setSmallIcon(R.drawable.ic_stat_message)
                         .setContentTitle("フェリス")
                         .setContentText("新しいメッセージ")
-                        .addAction(replyAction(context))
+                        .addAction(replyAction(context, "summary"))
                         .setContentIntent(PendingIntent.getActivity(
                                 context, 4401, open,
                                 PendingIntent.FLAG_UPDATE_CURRENT
@@ -493,14 +505,24 @@ final class FelisInbox {
      *  path silently failed to send on the real device
      *  (2026-12-25 report). */
     private static Notification.Action replyAction(
-            Context context) {
+            Context context, String surface) {
         Intent reply = new Intent(
                 context, FelisReplyActivity.class);
         reply.setAction(FelisReplyActivity.ACTION_REPLY);
+        // Unique identity per surface: PendingIntent
+        // equality ignores extras, so child/summary/failed
+        // sharing one PI let the RemoteInput fill-in land
+        // on the wrong (already-consumed) intent and the
+        // typed reply never arrived (2026-12-25 report,
+        // still failing after the NoDisplay fix).
+        reply.setData(android.net.Uri.parse(
+                "felis://reply/" + surface));
         reply.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int requestCode = "summary".equals(surface) ? 4403
+                : "failed".equals(surface) ? 4404 : 4402;
         PendingIntent pending = PendingIntent.getActivity(
-                context, 4402, reply,
+                context, requestCode, reply,
                 PendingIntent.FLAG_UPDATE_CURRENT
                         | PendingIntent.FLAG_MUTABLE);
         RemoteInput input = new RemoteInput.Builder(
@@ -512,6 +534,8 @@ final class FelisInbox {
                 R.drawable.ic_stat_message, "返信", pending)
                 .addRemoteInput(input)
                 .setAllowGeneratedReplies(false)
+                .setSemanticAction(Notification.Action
+                        .SEMANTIC_ACTION_REPLY)
                 .build();
     }
 
@@ -553,7 +577,7 @@ final class FelisInbox {
                                 + (detail.isEmpty() ? ""
                                         : " (" + detail + ")")
                                 + ": " + text)
-                        .addAction(replyAction(context))
+                        .addAction(replyAction(context, "failed"))
                         .setGroup(GROUP_KEY)
                         .setGroupAlertBehavior(
                                 Notification.GROUP_ALERT_CHILDREN)
@@ -819,7 +843,33 @@ final class FelisInbox {
                                 pendingSpeech.clear();
                                 return;
                             }
-                            tts.setLanguage(Locale.JAPANESE);
+                            int lang = tts.setLanguage(
+                                    Locale.JAPANESE);
+                            if (lang == TextToSpeech
+                                            .LANG_MISSING_DATA
+                                    || lang == TextToSpeech
+                                            .LANG_NOT_SUPPORTED) {
+                                tts.setLanguage(Locale.getDefault());
+                            }
+                            AudioManager am = context
+                                    .getSystemService(
+                                            AudioManager.class);
+                            boolean muted = am != null
+                                    && am.getStreamVolume(
+                                            AudioManager
+                                                    .STREAM_MUSIC)
+                                            == 0;
+                            tts.setAudioAttributes(
+                                    new AudioAttributes.Builder()
+                                            .setUsage(muted
+                                                    ? AudioAttributes
+                                                            .USAGE_NOTIFICATION
+                                                    : AudioAttributes
+                                                            .USAGE_MEDIA)
+                                            .setContentType(
+                                                    AudioAttributes
+                                                            .CONTENT_TYPE_SPEECH)
+                                            .build());
                             String queued;
                             while ((queued =
                                     pendingSpeech.poll())

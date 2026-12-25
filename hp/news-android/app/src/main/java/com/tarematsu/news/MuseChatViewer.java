@@ -34,6 +34,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.MediaController;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -207,17 +208,12 @@ final class MuseChatViewer {
                 : hours + "時間" + rest + "分経過";
     }
 
-    private static String startClockLabel(long started) {
-        SimpleDateFormat format = new SimpleDateFormat(
-                "H:mm", Locale.JAPAN);
-        format.setTimeZone(TimeZone.getTimeZone("Asia/Tokyo"));
-        return format.format(new Date(started));
-    }
-
     /** Panel body lines, or "" when nothing is running
-     *  (panel hidden). Each line carries the concrete
-     *  start clock time and elapsed time, e.g.
-     *  （作業中・11:20開始・11分経過）. */
+     *  (panel hidden). Elapsed only, e.g.
+     *  チャット：…（11分経過） (2026-12-25 user request:
+     *  no state / start clock). The spinning indicator is
+     *  a real ProgressBar per row in renderWorkPanel, so
+     *  no bullet character is baked into the text. */
     static String activityPanelText(List<WorkItem> items,
             long nowMs) {
         if (items == null || items.isEmpty()) return "";
@@ -226,28 +222,18 @@ final class MuseChatViewer {
         int shown = Math.min(items.size(), 4);
         for (int i = 0; i < shown; i++) {
             WorkItem item = items.get(i);
-            // Fallback labels renamed 2026-12-25: the root
-            // chat is チャット, subagents are 調査・実装.
-            // Map here too so copies posted by an older
-            // bridge still show the new names.
             String title = switch (item.title) {
                 case "フェリス" -> "チャット";
                 case "サブ作業" -> "調査・実装";
                 default -> item.title;
             };
-            out.append("\n● ").append(title);
-            out.append("（");
-            if (!item.state.isEmpty()) {
-                out.append(item.state);
-            }
+            out.append("\n").append(title);
             if (item.started > 0) {
-                if (!item.state.isEmpty()) out.append("・");
-                out.append(startClockLabel(item.started))
-                        .append("開始・")
+                out.append("（")
                         .append(elapsedLabel(
-                                item.started, nowMs));
+                                item.started, nowMs))
+                        .append("）");
             }
-            out.append("）");
         }
         if (items.size() > shown) {
             out.append("\n他 ").append(items.size() - shown)
@@ -292,6 +278,12 @@ final class MuseChatViewer {
         renderWorkPanel();
     };
     private EditText input;
+    // Picked attachments waiting for the send button
+    // (2026-12-25 user request: picking must not send
+    // immediately; the caption typed afterwards goes
+    // with them). Shown as removable chips above input.
+    private final List<Uri> stagedUris = new ArrayList<>();
+    private LinearLayout stagedRow;
     // Render diffing: rebuilding every bubble on each poll
     // (partials land every ~300ms while generating) made
     // the tab flicker, worst with the keyboard up resizing
@@ -470,6 +462,13 @@ final class MuseChatViewer {
         workPanelSignature = null;
         renderWorkPanel();
 
+        stagedRow = row();
+        stagedRow.setPadding(dp(10), dp(6), dp(10), 0);
+        stagedRow.setBackgroundColor(BG2);
+        stagedRow.setVisibility(View.GONE);
+        root.addView(stagedRow);
+        renderStaged();
+
         LinearLayout inputRow = row();
         inputRow.setPadding(dp(10), dp(8), dp(10), dp(8));
         inputRow.setBackgroundColor(BG2);
@@ -621,8 +620,66 @@ final class MuseChatViewer {
             workPanel.setVisibility(View.GONE);
             return;
         }
-        workPanelText.setText(text);
+        // Header + one row per item, each led by an
+        // indeterminate spinner (グルグル) instead of a
+        // static bullet (2026-12-25 user request).
+        workPanel.removeAllViews();
+        String[] lines = text.split("\n");
+        TextView header = tv(lines[0], 13, INK, true);
+        workPanel.addView(header);
+        for (int i = 1; i < lines.length; i++) {
+            LinearLayout line = row();
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setPadding(0, dp(3), 0, 0);
+            if (!lines[i].startsWith("他 ")) {
+                ProgressBar spinner = new ProgressBar(
+                        activity, null,
+                        android.R.attr
+                                .progressBarStyleSmall);
+                spinner.setIndeterminate(true);
+                spinner.setContentDescription("作業中");
+                LinearLayout.LayoutParams spinParams =
+                        new LinearLayout.LayoutParams(
+                                dp(18), dp(18));
+                spinParams.rightMargin = dp(8);
+                line.addView(spinner, spinParams);
+            }
+            TextView label = tv(lines[i], 13, INK, false);
+            line.addView(label,
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1f));
+            workPanel.addView(line);
+        }
         workPanel.setVisibility(View.VISIBLE);
+    }
+
+    /** Chips for staged (picked, not yet sent) files. */
+    private void renderStaged() {
+        if (stagedRow == null) return;
+        stagedRow.removeAllViews();
+        stagedRow.setVisibility(stagedUris.isEmpty()
+                ? View.GONE : View.VISIBLE);
+        for (Uri uri : new ArrayList<>(stagedUris)) {
+            TextView chip = tv("📎 " + displayName(uri)
+                    + "  ✕", 12, INK, false);
+            chip.setPadding(dp(10), dp(6), dp(10), dp(6));
+            chip.setBackground(bubbleBg(BG));
+            chip.setMaxWidth(dp(220));
+            chip.setSingleLine(true);
+            chip.setContentDescription(
+                    "添付を取り消す: " + displayName(uri));
+            chip.setOnClickListener(v -> {
+                stagedUris.remove(uri);
+                renderStaged();
+            });
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.rightMargin = dp(6);
+            stagedRow.addView(chip, params);
+        }
     }
 
     private void setStatus(String text) {
@@ -1481,13 +1538,55 @@ final class MuseChatViewer {
     private void send() {
         if (input == null) return;
         String text = input.getText().toString().trim();
-        if (text.isEmpty()) return;
+        if (text.isEmpty() && stagedUris.isEmpty()) return;
         input.setText("");
-        Message optimistic = new Message("user", text,
-                System.currentTimeMillis(), true);
-        localPending.add(optimistic);
+        if (stagedUris.isEmpty()) {
+            Message optimistic = new Message("user", text,
+                    System.currentTimeMillis(), true);
+            localPending.add(optimistic);
+            render(true);
+            post(optimistic);
+            return;
+        }
+        // Caption + staged attachments together.
+        List<Uri> uris = new ArrayList<>(stagedUris);
+        stagedUris.clear();
+        renderStaged();
+        Message message = buildAttachMessage(text, uris);
+        localPending.add(message);
         render(true);
-        post(optimistic);
+        post(message);
+    }
+
+    private Message buildAttachMessage(String caption,
+            List<Uri> uris) {
+        List<String> paths = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        List<String> mimes = new ArrayList<>();
+        List<String> refs = new ArrayList<>();
+        String stamp = new SimpleDateFormat(
+                "yyyyMMdd-HHmmss", Locale.ROOT)
+                .format(new Date());
+        for (int i = 0; i < uris.size(); i++) {
+            String name = displayName(uris.get(i));
+            String mime = mimeOf(uris.get(i), name);
+            String safe = sanitizeName(name, mime);
+            String path = ATTACH_PREFIX + stamp + "-"
+                    + (int) (Math.random() * 1_000_000)
+                    + "-" + i + "-" + safe;
+            paths.add(path);
+            names.add(name);
+            mimes.add(mime);
+            refs.add(refFor(mime, path));
+        }
+        Message message = new Message("user",
+                buildText(caption, refs),
+                System.currentTimeMillis(), true);
+        message.attachUris = uris;
+        message.attachPaths = paths;
+        message.attachNames = names;
+        message.attachMimes = mimes;
+        return message;
     }
 
     private void retry(Message message) {
@@ -1516,17 +1615,18 @@ final class MuseChatViewer {
         }
     }
 
-    /** Picker result (MainActivity forwards it): the
-     *  current input text becomes the caption, bytes upload
-     *  first, then the ref-carrying message is posted. */
+    /** Picker result (MainActivity forwards it): stage
+     *  the picked files as chips and WAIT -- sending
+     *  happens on the send button so a caption typed
+     *  after picking goes with them (2026-12-25 user
+     *  request; picking used to send immediately). */
     void onAttachResult(int resultCode, Intent data) {
         if (resultCode != Activity.RESULT_OK
                 || data == null) return;
         List<Uri> uris = new ArrayList<>();
         ClipData clip = data.getClipData();
         if (clip != null) {
-            for (int i = 0; i < clip.getItemCount()
-                    && uris.size() < MAX_ATTACH_FILES; i++) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
                 Uri uri = clip.getItemAt(i).getUri();
                 if (uri != null) uris.add(uri);
             }
@@ -1534,42 +1634,22 @@ final class MuseChatViewer {
             uris.add(data.getData());
         }
         if (uris.isEmpty()) return;
-        String caption = input == null ? ""
-                : input.getText().toString().trim();
-        if (input != null) input.setText("");
-        List<String> paths = new ArrayList<>();
-        List<String> names = new ArrayList<>();
-        List<String> mimes = new ArrayList<>();
-        List<String> refs = new ArrayList<>();
-        String stamp = new SimpleDateFormat(
-                "yyyyMMdd-HHmmss", Locale.ROOT)
-                .format(new Date());
-        for (int i = 0; i < uris.size(); i++) {
-            String name = displayName(uris.get(i));
-            String mime = mimeOf(uris.get(i), name);
-            String safe = sanitizeName(name, mime);
-            String path = ATTACH_PREFIX + stamp + "-"
-                    + (int) (Math.random() * 1_000_000)
-                    + "-" + i + "-" + safe;
-            paths.add(path);
-            names.add(name);
-            mimes.add(mime);
-            refs.add(refFor(mime, path));
+        for (Uri uri : uris) {
+            if (stagedUris.size() >= MAX_ATTACH_FILES) break;
+            // Keep read access while staged (the picker
+            // grant can lapse before the user sends).
+            try {
+                activity.getContentResolver()
+                        .takePersistableUriPermission(uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {
+            }
+            if (!stagedUris.contains(uri)) stagedUris.add(uri);
         }
-        // Message text is final before uploading, so the
-        // optimistic bubble and the history echo match
-        // exactly (confirmPending) and the bubble renders
-        // the attachments as soon as the bytes land.
-        Message message = new Message("user",
-                buildText(caption, refs),
-                System.currentTimeMillis(), true);
-        message.attachUris = uris;
-        message.attachPaths = paths;
-        message.attachNames = names;
-        message.attachMimes = mimes;
-        localPending.add(message);
-        render(true);
-        post(message);
+        renderStaged();
+        setStatus("添付" + stagedUris.size()
+                + "件 メッセージと一緒に送信できるよ");
+        if (input != null) input.requestFocus();
     }
 
     static String buildText(String caption,

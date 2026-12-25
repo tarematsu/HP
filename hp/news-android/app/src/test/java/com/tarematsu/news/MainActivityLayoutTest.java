@@ -4125,12 +4125,12 @@ public class MainActivityLayoutTest {
         String text = MuseChatViewer.activityPanelText(
                 items, now);
         assertTrue(text.startsWith("作業中 2件"));
-        // Concrete start clock + elapsed (2026-12-25):
-        // now is 17:00 JST, first item started 3 min ago.
-        assertTrue(text.contains(
-                "● くらし修正（作業中・16:57開始・3分経過）"));
-        assertTrue(text.contains(
-                "● 調査（17:00開始・0秒経過）"));
+        // Elapsed only (2026-12-25): no bullet (spinner
+        // view instead), no state, no start clock.
+        assertTrue(text.contains("くらし修正（3分経過）"));
+        assertTrue(text.contains("調査（0秒経過）"));
+        assertFalse(text.contains("●"));
+        assertFalse(text.contains("開始"));
         assertEquals("45秒経過",
                 MuseChatViewer.elapsedLabel(now - 45_000, now));
         assertEquals("11分経過", MuseChatViewer.elapsedLabel(
@@ -4149,8 +4149,8 @@ public class MainActivityLayoutTest {
                 + "\"state\":\"作業中\",\"started\":" + now + "}]");
         String labelText = MuseChatViewer.activityPanelText(
                 MuseChatViewer.parseActivity(labels), now);
-        assertTrue(labelText.contains("● チャット（返答中"));
-        assertTrue(labelText.contains("● 調査・実装（作業中"));
+        assertTrue(labelText.contains("チャット（0秒経過）"));
+        assertTrue(labelText.contains("調査・実装（0秒経過）"));
         assertFalse(labelText.contains("フェリス"));
         assertFalse(labelText.contains("サブ作業"));
     }
