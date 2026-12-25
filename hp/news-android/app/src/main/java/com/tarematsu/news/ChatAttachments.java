@@ -60,11 +60,64 @@ final class ChatAttachments {
     static final class Parsed {
         final String text;
         final List<Attachment> attachments;
+        // Choice buttons (2026-12-25 user request): the
+        // bridge rewrites a muse.create_options widget
+        // token into [[felis-options:[...json...]]] so
+        // the tab can render tappable buttons; a raw
+        // [[hatch_widget:...]] token (old history, or a
+        // widget whose options never reached the bridge)
+        // is stripped so it never shows as literal text.
+        final List<String> options;
 
         Parsed(String text, List<Attachment> attachments) {
+            this(text, attachments, new ArrayList<>());
+        }
+
+        Parsed(String text, List<Attachment> attachments,
+                List<String> options) {
             this.text = text;
             this.attachments = attachments;
+            this.options = options;
         }
+    }
+
+    private static final Pattern OPTIONS_MARKER =
+            Pattern.compile(
+                    "\\[\\[felis-options:(\\[.*?\\])\\]\\]",
+                    Pattern.DOTALL);
+    private static final Pattern WIDGET_TOKEN =
+            Pattern.compile(
+                    "\\*{0,2}\\[\\[hatch_widget:[^\\]]+\\]\\]"
+                            + "\\*{0,2}");
+
+    /** Extract choice-button labels, removing the marker
+     *  (and any raw widget token) from the text. */
+    static List<String> extractOptions(StringBuilder text) {
+        List<String> options = new ArrayList<>();
+        Matcher marker = OPTIONS_MARKER.matcher(text);
+        if (marker.find()) {
+            try {
+                org.json.JSONArray array =
+                        new org.json.JSONArray(marker.group(1));
+                for (int i = 0; i < array.length()
+                        && options.size() < 8; i++) {
+                    String label = array.optString(i, "")
+                            .trim();
+                    if (!label.isEmpty()
+                            && label.length() <= 200) {
+                        options.add(label);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            text.delete(marker.start(), marker.end());
+        }
+        Matcher token = WIDGET_TOKEN.matcher(text);
+        while (token.find()) {
+            text.delete(token.start(), token.end());
+            token = WIDGET_TOKEN.matcher(text);
+        }
+        return options;
     }
 
     private static final Pattern TAG = Pattern.compile(
@@ -146,13 +199,14 @@ final class ChatAttachments {
         // escaped 'n', turning blank lines into
         // literal "nn" in the bubble (found by
         // FelisPathsTest, 2026-12-25).
+        List<String> options = extractOptions(kept);
         String cleaned = kept.toString()
                 .replaceAll("[ \\t]+\\n",
                         Matcher.quoteReplacement("\n"))
                 .replaceAll("\\n{3,}",
                         Matcher.quoteReplacement("\n\n"))
                 .trim();
-        return new Parsed(cleaned, out);
+        return new Parsed(cleaned, out, options);
     }
 
     /** Text safe for notification/TTS: refs removed, and a

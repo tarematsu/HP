@@ -362,4 +362,94 @@ public class FelisPathsTest {
         // shadow API changes.
         assertNotNull(Looper.getMainLooper());
     }
+
+    @Test
+    public void markdownBoldItalicCodeLinkListRender() {
+        // 2026-12-25 report: **bold** showed literally.
+        android.text.SpannableStringBuilder out =
+                ChatMarkdown.render(
+                        "**太字**と*斜体*と`code`と"
+                                + "[リンク](https://example.com)"
+                                + "\n- 箇条書き\n1. 番号"
+                                + "\n## 見出し");
+        String text = out.toString();
+        assertFalse(text, text.contains("**"));
+        assertFalse(text, text.contains("`"));
+        assertTrue(text, text.contains("太字と斜体とcodeとリンク"));
+        assertTrue(text, text.contains("• 箇条書き"));
+        assertTrue(text, text.contains("1. 番号"));
+        assertTrue(text, text.contains("見出し"));
+        android.text.style.StyleSpan[] styles = out.getSpans(
+                0, text.length(),
+                android.text.style.StyleSpan.class);
+        boolean bold = false;
+        boolean italic = false;
+        for (android.text.style.StyleSpan span : styles) {
+            if (span.getStyle()
+                    == android.graphics.Typeface.BOLD
+                    && "太字".equals(text.substring(
+                            out.getSpanStart(span),
+                            out.getSpanEnd(span)))) {
+                bold = true;
+            }
+            if (span.getStyle()
+                    == android.graphics.Typeface.ITALIC) {
+                italic = true;
+            }
+        }
+        assertTrue(bold);
+        assertTrue(italic);
+        android.text.style.URLSpan[] urls = out.getSpans(
+                0, text.length(),
+                android.text.style.URLSpan.class);
+        assertEquals(1, urls.length);
+        assertEquals("https://example.com", urls[0].getURL());
+        assertEquals("リンク", text.substring(
+                out.getSpanStart(urls[0]),
+                out.getSpanEnd(urls[0])));
+    }
+
+    @Test
+    public void optionsMarkerParsesAndTokenStrips() {
+        ChatAttachments.Parsed parsed = ChatAttachments.parse(
+                "どっちがいい？\n\n[[felis-options:"
+                        + "[\"Aする\",\"Bする\"]]]");
+        assertEquals("どっちがいい？", parsed.text);
+        assertEquals(2, parsed.options.size());
+        assertEquals("Aする", parsed.options.get(0));
+        assertEquals("Bする", parsed.options.get(1));
+        // Raw widget token (old history) never shows.
+        ChatAttachments.Parsed raw = ChatAttachments.parse(
+                "どっち？ **[[hatch_widget:widget-abc]]**");
+        assertFalse(raw.text, raw.text.contains("hatch_widget"));
+        assertTrue(raw.options.isEmpty());
+        // Notification/TTS text carries neither.
+        assertEquals("どっちがいい？",
+                ChatAttachments.displayText(
+                        "どっちがいい？[[felis-options:"
+                                + "[\"Aする\"]]]"));
+    }
+
+    @Test
+    public void longPressCopyYieldsRawMarkdown() {
+        android.widget.TextView body =
+                new android.widget.TextView(context());
+        String raw = "**太字**だよ";
+        body.setText(ChatMarkdown.render(raw),
+                android.widget.TextView.BufferType.SPANNABLE);
+        MuseChatViewer.makeSelectable(body, raw);
+        android.text.Selection.setSelection(
+                (android.text.Spannable) body.getText(),
+                0, body.getText().length());
+        assertNotNull(
+                body.getCustomSelectionActionModeCallback());
+        assertEquals(raw,
+                MuseChatViewer.copySelection(body, raw));
+        android.content.ClipboardManager clipboard =
+                (android.content.ClipboardManager) context()
+                        .getSystemService(
+                                Context.CLIPBOARD_SERVICE);
+        assertEquals(raw, clipboard.getPrimaryClip()
+                .getItemAt(0).getText().toString());
+    }
 }

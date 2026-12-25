@@ -170,6 +170,14 @@ else
   echo "FAIL api-level: app does not compile"
   fail=1
 fi
+# Markdown bubbles + choice buttons (2026-12-25):
+# **bold** renders, felis-options markers become buttons,
+# raw hatch_widget tokens never show, copy keeps source.
+check "markdown render" "ChatMarkdown.render" MuseChatViewer.java present
+check "options marker parse" "felis-options" ChatAttachments.java present
+check "widget token strip" "hatch_widget" ChatAttachments.java present
+check "option button send" "sendText(option)" MuseChatViewer.java present
+check "copy raw source" "copySelection" MuseChatViewer.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

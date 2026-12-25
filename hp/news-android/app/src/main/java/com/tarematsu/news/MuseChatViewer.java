@@ -324,6 +324,11 @@ final class MuseChatViewer {
                 }
             };
     private MediaPlayer audioPlayer;
+    // Choice buttons already tapped this session, keyed
+    // message-id + label, so a re-render does not offer
+    // the same choice twice (2026-12-25).
+    private final java.util.Set<String> answeredOptions =
+            new java.util.HashSet<>();
 
     MuseChatViewer(Activity activity,
             Supplier<LinearLayout> bottomNav,
@@ -805,9 +810,15 @@ final class MuseChatViewer {
                         renderedMessages, shown)) {
             Message last = shown.get(shown.size() - 1);
             String display = ChatAttachments.parse(last.text).text;
-            if (!display.contentEquals(lastBodyView.getText())) {
-                lastBodyView.setText(display);
-                linkify(lastBodyView);
+            CharSequence rendered =
+                    ChatMarkdown.render(display);
+            if (!rendered.toString().contentEquals(
+                    lastBodyView.getText())) {
+                lastBodyView.setText(rendered);
+                lastBodyView.setLinkTextColor(BLUE);
+                lastBodyView.setMovementMethod(
+                        new LinkAwareMovementMethod());
+                makeSelectable(lastBodyView, last.text);
             }
             if (lastMetaView != null) {
                 lastMetaView.setText(timeLabel(last.ts)
@@ -894,9 +905,11 @@ final class MuseChatViewer {
         }
         ChatAttachments.Parsed parsed =
                 ChatAttachments.parse(message.text);
-        TextView body = tv(parsed.text, 15, INK, false);
-        makeSelectable(body);
-        linkify(body);
+        TextView body = tv("", 15, INK, false);
+        body.setText(ChatMarkdown.render(parsed.text));
+        body.setLinkTextColor(BLUE);
+        body.setMovementMethod(new LinkAwareMovementMethod());
+        makeSelectable(body, message.text);
         body.setPadding(dp(14), dp(10), dp(14), dp(10));
         body.setBackground(bubbleBg(user ? USER_BG : BG2));
         body.setMaxWidth(dp(300));
@@ -946,6 +959,42 @@ final class MuseChatViewer {
             params.leftMargin = dp(user ? 56 : 0);
             params.rightMargin = dp(user ? 0 : 56);
             wrap.addView(view, params);
+        }
+        // Choice buttons (2026-12-25 user request): a
+        // muse.create_options widget becomes tappable
+        // dotted buttons under the bubble; tapping sends
+        // the label as the user's reply, same as tapping
+        // the button in the main chat.
+        for (String option : parsed.options) {
+            String key = message.id + "\n" + option;
+            boolean answered = answeredOptions.contains(key);
+            TextView button = tv(option, 14,
+                    answered ? FAINT : INK, false);
+            button.setPadding(dp(14), dp(10), dp(14), dp(10));
+            GradientDrawable outline = new GradientDrawable();
+            outline.setCornerRadius(dp(14));
+            outline.setColor(BG2);
+            outline.setStroke(dp(1), answered ? BORDER : BLUE,
+                    dp(4), dp(3));
+            button.setBackground(outline);
+            button.setMaxWidth(dp(300));
+            button.setContentDescription("選択肢: " + option);
+            button.setEnabled(!answered && !message.partial);
+            if (!answered && !message.partial) {
+                button.setOnClickListener(v -> {
+                    answeredOptions.add(key);
+                    sendText(option);
+                });
+            }
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.gravity = user ? Gravity.END : Gravity.START;
+            params.topMargin = dp(6);
+            params.leftMargin = dp(user ? 56 : 0);
+            params.rightMargin = dp(user ? 0 : 56);
+            wrap.addView(button, params);
         }
         String state = message.failed
                 ? " 送信できなかった"
@@ -1469,9 +1518,6 @@ final class MuseChatViewer {
         }
     }
 
-    private static final Pattern LINK = Pattern.compile(
-            "https?://[^\\s<>\"'）)]+");
-
     /** Long-press copy (2026-12-25 user request): the
      *  standard Android selection menu on bubble text.
      *  Root cause of the 1.8.233 failure (bug check
@@ -1485,6 +1531,16 @@ final class MuseChatViewer {
      *  never moves focus, and the input carries a
      *  Japanese IME hint for when it regains focus. */
     static void makeSelectable(TextView body) {
+        makeSelectable(body, null);
+    }
+
+    /** Selectable bubble whose copy action puts the raw
+     *  Markdown source on the clipboard (2026-12-25 user
+     *  request): the rendered text has ** markers and
+     *  widget tokens stripped, but long-press copy must
+     *  still yield the original. Partial selections copy
+     *  the rendered selection as usual. */
+    static void makeSelectable(TextView body, String raw) {
         body.setTextIsSelectable(true);
         // Not touch-focusable for ordinary taps (they must
         // not steal IME focus), but selection requires
@@ -1504,6 +1560,63 @@ final class MuseChatViewer {
                 v.setFocusableInTouchMode(false);
             }
         });
+        if (raw != null && !raw.isEmpty()) {
+            body.setCustomSelectionActionModeCallback(
+                    new android.view.ActionMode.Callback() {
+                @Override
+                public boolean onCreateActionMode(
+                        android.view.ActionMode mode,
+                        android.view.Menu menu) {
+                    return true;
+                }
+
+                @Override
+                public boolean onPrepareActionMode(
+                        android.view.ActionMode mode,
+                        android.view.Menu menu) {
+                    return false;
+                }
+
+                @Override
+                public boolean onActionItemClicked(
+                        android.view.ActionMode mode,
+                        android.view.MenuItem item) {
+                    if (item.getItemId() != android.R.id.copy) {
+                        return false;
+                    }
+                    copySelection(body, raw);
+                    mode.finish();
+                    return true;
+                }
+
+                @Override
+                public void onDestroyActionMode(
+                        android.view.ActionMode mode) {
+                }
+            });
+        }
+    }
+
+    /** Copy the whole raw source when the selection
+     *  covers the bubble, else the rendered selection. */
+    static String copySelection(TextView body, String raw) {
+        int start = body.getSelectionStart();
+        int end = body.getSelectionEnd();
+        boolean whole = start <= 0
+                && end >= body.getText().length();
+        String copied = whole && raw != null ? raw
+                : body.getText().subSequence(
+                        Math.max(0, start),
+                        Math.max(0, end)).toString();
+        android.content.ClipboardManager clipboard =
+                (android.content.ClipboardManager)
+                        body.getContext().getSystemService(
+                                Context.CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(
+                    ClipData.newPlainText("フェリス", copied));
+        }
+        return copied;
     }
 
     /** Link taps without killing selection:
@@ -1565,27 +1678,6 @@ final class MuseChatViewer {
                     offset, offset, URLSpan.class);
             return spans.length > 0 ? spans[0] : null;
         }
-    }
-
-    /** Plain-text bubbles with tappable http(s) links only. */
-    private void linkify(TextView body) {
-        String text = body.getText().toString();
-        Matcher matcher = LINK.matcher(text);
-        if (!matcher.find()) return;
-        android.text.SpannableString span =
-                new android.text.SpannableString(text);
-        matcher.reset();
-        while (matcher.find()) {
-            span.setSpan(new URLSpan(matcher.group()),
-                    matcher.start(), matcher.end(),
-                    android.text.Spanned
-                            .SPAN_EXCLUSIVE_EXCLUSIVE);
-        }
-        body.setText(span);
-        body.setLinkTextColor(BLUE);
-        body.setMovementMethod(
-                new LinkAwareMovementMethod());
-        makeSelectable(body);
     }
 
     private String dayLabel(long ts) {
@@ -1665,7 +1757,11 @@ final class MuseChatViewer {
                 && ChatAttachments.parse(a.text)
                         .attachments.isEmpty()
                 && ChatAttachments.parse(b.text)
-                        .attachments.isEmpty();
+                        .attachments.isEmpty()
+                && ChatAttachments.parse(a.text)
+                        .options.isEmpty()
+                && ChatAttachments.parse(b.text)
+                        .options.isEmpty();
     }
 
     /** Longest text wins across polls (2026-12-25
@@ -1763,17 +1859,24 @@ final class MuseChatViewer {
         });
     }
 
+    /** Send plain text as the user (choice-button taps
+     *  use this too, 2026-12-25). */
+    void sendText(String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        Message optimistic = new Message("user", text.trim(),
+                System.currentTimeMillis(), true);
+        localPending.add(optimistic);
+        render(true);
+        post(optimistic);
+    }
+
     private void send() {
         if (input == null) return;
         String text = input.getText().toString().trim();
         if (text.isEmpty() && stagedUris.isEmpty()) return;
         input.setText("");
         if (stagedUris.isEmpty()) {
-            Message optimistic = new Message("user", text,
-                    System.currentTimeMillis(), true);
-            localPending.add(optimistic);
-            render(true);
-            post(optimistic);
+            sendText(text);
             return;
         }
         // Caption + staged attachments together.
