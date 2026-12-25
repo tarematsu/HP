@@ -1385,8 +1385,24 @@ final class MuseChatViewer {
      *  Japanese IME hint for when it regains focus. */
     static void makeSelectable(TextView body) {
         body.setTextIsSelectable(true);
-        body.setFocusableInTouchMode(true);
+        // Not touch-focusable for ordinary taps (they must
+        // not steal IME focus), but selection requires
+        // requestFocus() to succeed in touch mode, so
+        // grant it at the long-press moment only and
+        // revoke it when focus leaves. Returning false
+        // lets the Editor start selection right after.
+        body.setFocusableInTouchMode(false);
         body.setLongClickable(true);
+        body.setOnLongClickListener(v -> {
+            v.setFocusableInTouchMode(true);
+            v.requestFocus();
+            return false;
+        });
+        body.setOnFocusChangeListener((v, hasFocus) -> {
+            if (!hasFocus) {
+                v.setFocusableInTouchMode(false);
+            }
+        });
     }
 
     /** Link taps without killing selection:

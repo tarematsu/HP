@@ -21,7 +21,7 @@ check() { # label, grep-pattern, file, want: present|absent
 # Long-press copy dies if bubbles are not touch-focusable
 # or LinkMovementMethod eats the touch (1.8.233 bug).
 check "bubble selectable" "setTextIsSelectable(true)" MuseChatViewer.java present
-check "bubble touch-focusable" "setFocusableInTouchMode(true)" MuseChatViewer.java present
+check "long-press focus grant" "setOnLongClickListener" MuseChatViewer.java present
 check "no LinkMovementMethod" "method.LinkMovementMethod" MuseChatViewer.java absent
 # TTS queue wedge: player must be rooted + watchdog.
 check "rooted voice player" "static MediaPlayer currentPlayer" FelisInbox.java present

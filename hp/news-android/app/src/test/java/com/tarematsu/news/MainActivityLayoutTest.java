@@ -4118,6 +4118,15 @@ public class MainActivityLayoutTest {
         MuseChatViewer.makeSelectable(body);
         assertTrue(body.isTextSelectable());
         assertTrue(body.isLongClickable());
+        assertFalse(body.isFocusableInTouchMode());
+        // Long-press grants touch focus for selection.
+        // (Parent needed: performLongClick falls through
+        // to showContextMenu on the parent.)
+        android.widget.FrameLayout parent =
+                new android.widget.FrameLayout(
+                        RuntimeEnvironment.getApplication());
+        parent.addView(body);
+        body.performLongClick();
         assertTrue(body.isFocusableInTouchMode());
         assertTrue(body.isFocusable());
         // Link handling must not use LinkMovementMethod,
