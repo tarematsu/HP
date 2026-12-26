@@ -466,11 +466,18 @@ final class MuseChatViewer {
         return day.equals(today) ? neurons : 0;
     }
 
-    /** "Workers AI 123/10,000" (rounded neurons). */
+    /** Row title; the percent lives inside the bar
+     *  (2026-12-27 user request). */
     static String workersAiLabel(double neurons) {
         if (neurons < 0) return "";
-        return "Workers AI " + Math.round(neurons)
-                + "/10,000";
+        return "Workers AI使用量";
+    }
+
+    /** Percent of the 10,000/day free allocation. */
+    static String workersAiPercentLabel(double neurons) {
+        if (neurons < 0) return "";
+        return tokenPercentLabel(
+                neurons / WORKERS_AI_FREE_NEURONS * 100);
     }
 
     static float workersAiBarFillPercent(double neurons) {
@@ -519,15 +526,17 @@ final class MuseChatViewer {
     // back re-pins.
     private boolean pinnedToBottom = true;
     private boolean expandRestore;
-    private TextView statusView;
     private LinearLayout tokenBox;
     private TextView tokenDateLabel;
     private TextView tokenPercentLabel;
-    private LinearLayout tokenGraph;
+    private FrameLayout tokenGraph;
+    private LinearLayout tokenBar;
     private TextView tokenTitleView;
-    private LinearLayout tokenBottomRow;
+    private LinearLayout tokenTitleRow;
     private TextView workersAiLabel;
-    private LinearLayout workersAiGraph;
+    private FrameLayout workersAiGraph;
+    private LinearLayout workersAiBar;
+    private TextView workersAiPercentLabel;
     private double workersAiNeurons = -1;
     private double tokenPercent = -1;
     private String tokenPeriodLabel = "";
@@ -1447,53 +1456,56 @@ final class MuseChatViewer {
         title.addView(titleSub);
         bar.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        // Token usage at the top right, three rows
-        // (2026-12-26 user request): title / horizontal
-        // 100%-scale bar / reset date left-aligned to
-        // the bar + percent right-aligned. Invisible
-        // until data arrives.
+        // Usage at the top right, two rows each
+        // (2026-12-27 user request): title row with
+        // the reset date at its right end, then a bar
+        // with the percent embedded inside it. Workers
+        // AI below in the same shape and bar size.
+        // Invisible until data arrives.
         tokenBox = col();
         tokenBox.setGravity(Gravity.CENTER_VERTICAL);
         tokenBox.setFocusable(false);
         tokenBox.setClickable(false);
+        tokenTitleRow = row();
         tokenTitleView = tv("トークン使用量", 11,
                 GRAY, true);
         tokenTitleView.setSingleLine(true);
-        tokenBox.addView(tokenTitleView,
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT));
-        tokenGraph = row();
-        tokenGraph.setGravity(Gravity.CENTER_VERTICAL);
-        tokenGraph.setBackground(bubbleBg(BORDER));
-        LinearLayout.LayoutParams graphParams =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        dp(10));
-        graphParams.topMargin = dp(2);
-        tokenBox.addView(tokenGraph, graphParams);
-        tokenBottomRow = row();
-        LinearLayout tokenBottom = tokenBottomRow;
-        tokenDateLabel = tv("", 10, FAINT, false);
-        tokenDateLabel.setSingleLine(true);
-        tokenBottom.addView(tokenDateLabel,
+        tokenTitleRow.addView(tokenTitleView,
                 new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT,
                         1f));
-        tokenPercentLabel = tv("", 11, GRAY, true);
-        tokenPercentLabel.setGravity(Gravity.END);
-        tokenPercentLabel.setSingleLine(true);
-        tokenBottom.addView(tokenPercentLabel,
+        tokenDateLabel = tv("", 9, FAINT, false);
+        tokenDateLabel.setGravity(Gravity.END
+                | Gravity.CENTER_VERTICAL);
+        tokenDateLabel.setSingleLine(true);
+        tokenTitleRow.addView(tokenDateLabel,
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
-        tokenBox.addView(tokenBottom,
+        tokenBox.addView(tokenTitleRow,
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
-        // Workers AI day usage under token usage
-        // (2026-12-27 user request): label + thin bar,
-        // today / 10,000 free neurons.
+        tokenGraph = new FrameLayout(activity);
+        tokenGraph.setBackground(bubbleBg(BORDER));
+        tokenBar = row();
+        tokenGraph.addView(tokenBar,
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+        tokenPercentLabel = tv("", 9, INK, true);
+        tokenPercentLabel.setGravity(Gravity.CENTER);
+        tokenPercentLabel.setSingleLine(true);
+        tokenGraph.addView(tokenPercentLabel,
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams graphParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(14));
+        graphParams.topMargin = dp(2);
+        tokenBox.addView(tokenGraph, graphParams);
         workersAiLabel = tv("", 10, GRAY, true);
         workersAiLabel.setSingleLine(true);
         LinearLayout.LayoutParams workersLabelParams =
@@ -1503,13 +1515,24 @@ final class MuseChatViewer {
         workersLabelParams.topMargin = dp(3);
         tokenBox.addView(workersAiLabel,
                 workersLabelParams);
-        workersAiGraph = row();
-        workersAiGraph.setGravity(Gravity.CENTER_VERTICAL);
+        workersAiGraph = new FrameLayout(activity);
         workersAiGraph.setBackground(bubbleBg(BORDER));
+        workersAiBar = row();
+        workersAiGraph.addView(workersAiBar,
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+        workersAiPercentLabel = tv("", 9, INK, true);
+        workersAiPercentLabel.setGravity(Gravity.CENTER);
+        workersAiPercentLabel.setSingleLine(true);
+        workersAiGraph.addView(workersAiPercentLabel,
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout.LayoutParams workersGraphParams =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
-                        dp(6));
+                        dp(14));
         workersGraphParams.topMargin = dp(1);
         tokenBox.addView(workersAiGraph,
                 workersGraphParams);
@@ -1517,7 +1540,7 @@ final class MuseChatViewer {
         tokenBox.setVisibility(View.INVISIBLE);
         LinearLayout.LayoutParams tokenParams =
                 new LinearLayout.LayoutParams(
-                        dp(118),
+                        dp(140),
                         ViewGroup.LayoutParams.WRAP_CONTENT);
         tokenParams.leftMargin = dp(8);
         bar.addView(tokenBox, tokenParams);
@@ -1532,12 +1555,6 @@ final class MuseChatViewer {
         root.addView(bar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(78)));
 
-        statusView = tv("", 11, FAINT, false);
-        statusView.setPadding(dp(14), 0, dp(14), 0);
-        statusView.setGravity(Gravity.CENTER_VERTICAL);
-        statusView.setSingleLine(true);
-        root.addView(statusView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(24)));
         View line = new View(activity);
         line.setBackgroundColor(BORDER);
         root.addView(line, new LinearLayout.LayoutParams(
@@ -1816,13 +1833,10 @@ final class MuseChatViewer {
         renderWorkersAiUsage();
         int tokenVis = tokenPercent < 0
                 ? View.GONE : View.VISIBLE;
-        if (tokenTitleView != null) {
-            tokenTitleView.setVisibility(tokenVis);
+        if (tokenTitleRow != null) {
+            tokenTitleRow.setVisibility(tokenVis);
         }
         tokenGraph.setVisibility(tokenVis);
-        if (tokenBottomRow != null) {
-            tokenBottomRow.setVisibility(tokenVis);
-        }
         if (tokenPercent < 0) {
             tokenBox.setVisibility(View.VISIBLE);
             return;
@@ -1834,20 +1848,19 @@ final class MuseChatViewer {
                 ? Color.rgb(235, 87, 87)
                 : tokenPercent >= 80
                         ? Color.rgb(240, 165, 60) : BLUE;
-        tokenPercentLabel.setTextColor(color);
         // Horizontal bar on a 100% scale: the fill is
         // the used share, the track behind it is the
         // rest up to 100% (2026-12-26 user request).
-        tokenGraph.removeAllViews();
+        tokenBar.removeAllViews();
         float fill = tokenBarFillPercent(tokenPercent);
         View fillView = new View(activity);
         fillView.setBackground(bubbleBg(color));
-        tokenGraph.addView(fillView,
+        tokenBar.addView(fillView,
                 new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.MATCH_PARENT,
                         fill));
         View rest = new View(activity);
-        tokenGraph.addView(rest,
+        tokenBar.addView(rest,
                 new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.MATCH_PARENT,
                         100f - fill));
@@ -1871,17 +1884,19 @@ final class MuseChatViewer {
                 : share >= 80
                         ? Color.rgb(240, 165, 60) : BLUE;
         workersAiLabel.setTextColor(color);
-        workersAiGraph.removeAllViews();
+        workersAiPercentLabel.setText(
+                workersAiPercentLabel(workersAiNeurons));
+        workersAiBar.removeAllViews();
         float fill = workersAiBarFillPercent(
                 workersAiNeurons);
         View fillView = new View(activity);
         fillView.setBackground(bubbleBg(color));
-        workersAiGraph.addView(fillView,
+        workersAiBar.addView(fillView,
                 new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.MATCH_PARENT,
                         fill));
         View rest = new View(activity);
-        workersAiGraph.addView(rest,
+        workersAiBar.addView(rest,
                 new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.MATCH_PARENT,
                         100f - fill));
@@ -2061,10 +2076,8 @@ final class MuseChatViewer {
     }
 
     private void setStatus(String text) {
-        if (statusView != null
-                && !text.contentEquals(statusView.getText())) {
-            statusView.setText(text);
-        }
+        // Status line removed 2026-12-27 (user request);
+        // callers kept as no-ops.
     }
 
     private long messagesSignature(List<Message> shown) {

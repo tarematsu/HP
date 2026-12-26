@@ -4284,8 +4284,12 @@ public class MainActivityLayoutTest {
                 + "\"neurons\":123.4,\"limit\":10000}}");
         assertEquals(123.4, MuseChatViewer
                 .parseWorkersAiNeurons(json, now), 0.001);
-        assertEquals("Workers AI 123/10,000",
+        assertEquals("Workers AI使用量",
                 MuseChatViewer.workersAiLabel(123.4));
+        assertEquals("1.2%", MuseChatViewer
+                .workersAiPercentLabel(123.4));
+        assertEquals("", MuseChatViewer
+                .workersAiPercentLabel(-1));
         assertEquals("", MuseChatViewer
                 .workersAiLabel(-1));
         assertEquals(1.234f, MuseChatViewer
