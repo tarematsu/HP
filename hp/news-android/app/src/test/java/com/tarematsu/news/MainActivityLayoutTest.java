@@ -4915,11 +4915,11 @@ public class MainActivityLayoutTest {
                 true, true, "CafeWifi", home));
         assertFalse(TrustedWifi.autoSyncAllowed(
                 true, true, null, home));
-        // Speech (2026-12-26): unregistered speaks
-        // anywhere; once registered, only on a connected
-        // trusted SSID (mobile / public Wi-Fi / unreadable
-        // SSID stay silent).
-        assertTrue(TrustedWifi.speechAllowed(none, none));
+        // Speech (2026-12-27 report: voice on 4G):
+        // Wi-Fi only. Unregistered may speak on any
+        // connected Wi-Fi but never on mobile (no Wi-Fi
+        // SSID); once registered, only on a trusted SSID.
+        assertFalse(TrustedWifi.speechAllowed(none, none));
         assertTrue(TrustedWifi.speechAllowed(
                 java.util.Collections.singletonList("CafeWifi"),
                 none));
@@ -4945,6 +4945,14 @@ public class MainActivityLayoutTest {
                 handles, 42L, "HomeWifi", home));
         assertFalse(TrustedWifi.speechAllowedCached(
                 none, handles, 42L, "CafeWifi", home));
+        // Unregistered + redacted SSID: a present Wi-Fi
+        // handle may speak; no Wi-Fi network (mobile)
+        // stays silent.
+        assertTrue(TrustedWifi.speechAllowedCached(
+                none, handles, -1L, null, none));
+        assertFalse(TrustedWifi.speechAllowedCached(
+                none, java.util.Collections.<Long>emptyList(),
+                -1L, null, none));
         // Store round-trip and the settings panel.
         seedCache();
         MainActivity activity = Robolectric

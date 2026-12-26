@@ -2493,7 +2493,8 @@ public class MainActivity extends Activity {
         TextView note = tv(
                 "登録したWi-Fiでのみ自動更新と発話"
                         + "（登録外はモバイル扱い・無音）。"
-                        + "未登録の間はどこでも自動更新・発話。",
+                        + "未登録の間はWi-Fi接続時のみ発話"
+                        + "（4Gでは無音）。",
                 13, GRAY, false);
         note.setPadding(0, 0, 0, dp(8));
         panel.addView(note);

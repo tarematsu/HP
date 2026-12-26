@@ -265,6 +265,12 @@ check "scroll pin poll" "render(pinnedToBottom)" MuseChatViewer.java present
 # on trusted Wi-Fi once registered; SSID scan covers
 # non-active Wi-Fi so the register button cannot vanish.
 check "speech trusted gate" "TrustedWifi.speechAllowed(context)" FelisInbox.java present
+# Wi-Fi-only speech (2026-12-27 report: voice on 4G):
+# unregistered is Wi-Fi-only too, no stale WifiManager
+# SSID fallback, gate re-checked at every clip start.
+check "speech no wifi-manager fallback" "wifiManagerSsid" TrustedWifi.java absent
+check "speech gate clip start" "Gate at clip start" FelisInbox.java present
+check "speech unregistered wifi only" "未登録の間はWi-Fi接続時のみ発話" MainActivity.java present
 check "wifi scan all networks" "getAllNetworks" TrustedWifi.java present
 check "wifi button fallback" "Wi-Fiに接続してから登録" MainActivity.java present
 # Background speech (2026-12-26 report): SSID redacted in

@@ -124,11 +124,11 @@ final class FelisInbox {
     }
 
     static boolean voiceEnabled(Context context) {
-        // Automatic read-aloud only on a trusted Wi-Fi
-        // once one is registered (2026-12-26 user
-        // request); unregistered keeps speaking anywhere
-        // and settings says so. The settings voice test
-        // calls playAudio directly and stays manual.
+        // Automatic read-aloud is Wi-Fi only: a trusted
+        // SSID once one is registered, any Wi-Fi before
+        // that, never mobile data (2026-12-27 report:
+        // voice heard on 4G). The settings voice test
+        // is manual and exempt.
         return !xxxOpen
                 && prefs(context).getBoolean(KEY_VOICE, true)
                 && TrustedWifi.speechAllowed(context);
@@ -568,6 +568,11 @@ final class FelisInbox {
 
     private static boolean playAudio(
             Context context, long seq) {
+        return playAudio(context, seq, false);
+    }
+
+    private static boolean playAudio(
+            Context context, long seq, boolean manual) {
         // Stop the previous clip now, not after the
         // download: the new message takes over at once.
         int gen = interruptVoice();
@@ -590,7 +595,7 @@ final class FelisInbox {
         Context app = context.getApplicationContext();
         byte[] audio = wav;
         MAIN.post(() -> enqueueVoice(
-                app, seq, audio, gen));
+                app, seq, audio, gen, manual));
         return true;
     }
 
@@ -789,7 +794,7 @@ final class FelisInbox {
     }
 
     private static void enqueueVoice(Context context, long seq,
-            byte[] wav, int gen) {
+            byte[] wav, int gen, boolean manual) {
         if (gen != voiceGeneration) return;
         // Latest wins even if the interrupt post has not
         // run yet: drop queued clips and stop the current
@@ -804,7 +809,7 @@ final class FelisInbox {
         synchronized (voiceQueue) {
             voicePlaying = true;
         }
-        playVoiceNow(context, seq, wav, gen);
+        playVoiceNow(context, seq, wav, gen, false, manual);
     }
 
     private static void runNextVoice() {
@@ -831,11 +836,28 @@ final class FelisInbox {
 
     private static void playVoiceNow(Context context, long seq,
             byte[] wav, int gen) {
-        playVoiceNow(context, seq, wav, gen, false);
+        playVoiceNow(context, seq, wav, gen, false, false);
     }
 
     private static void playVoiceNow(Context context, long seq,
             byte[] wav, int gen, boolean sakura) {
+        playVoiceNow(context, seq, wav, gen, sakura, false);
+    }
+
+    private static void playVoiceNow(Context context, long seq,
+            byte[] wav, int gen, boolean sakura,
+            boolean manual) {
+        // Gate at clip start too (2026-12-27 report): a
+        // clip queued/streamed while on Wi-Fi must not
+        // start after switching to mobile data, and XXX
+        // entry silences queued clips the same way. Only
+        // the start is checked; a clip already playing
+        // is not cut off. Manual = settings voice test.
+        if (!manual && (xxxOpen
+                || !TrustedWifi.speechAllowed(context))) {
+            runNextVoice();
+            return;
+        }
         // Distinct cache names: Sakura overlaps Felis's
         // tail, so her file must not truncate Felis's.
         java.io.File file = new java.io.File(
@@ -974,7 +996,7 @@ final class FelisInbox {
             if (seq <= 0) {
                 seq = prefs(app).getLong(KEY_LAST_SEQ, 0);
             }
-            if (seq > 0) playAudio(app, seq);
+            if (seq > 0) playAudio(app, seq, true);
         }, "felis-voice-test").start();
     }
 

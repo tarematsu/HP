@@ -8,7 +8,6 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.net.wifi.WifiInfo;
-import android.net.wifi.WifiManager;
 import android.os.Build;
 
 import org.json.JSONArray;
@@ -387,27 +386,11 @@ final class TrustedWifi {
             } catch (RuntimeException ignored) {
             }
         }
-        if (result.isEmpty()) {
-            String ssid = wifiManagerSsid(context);
-            if (ssid != null) result.add(ssid);
-        }
+        // No WifiManager fallback: its connection info
+        // can report a stale SSID after leaving Wi-Fi,
+        // which let speech through on mobile data
+        // (2026-12-27 report).
         return result;
-    }
-
-    private static String wifiManagerSsid(Context context) {
-        try {
-            WifiManager wifi = (WifiManager) context
-                    .getApplicationContext()
-                    .getSystemService(Context.WIFI_SERVICE);
-            if (wifi != null && wifi.getConnectionInfo() != null
-                    && wifi.getConnectionInfo()
-                            .getNetworkId() != -1) {
-                return normalizeSsid(
-                        wifi.getConnectionInfo().getSSID());
-            }
-        } catch (RuntimeException ignored) {
-        }
-        return null;
     }
 
     /** Current Wi-Fi SSID, or null when not on Wi-Fi or
@@ -434,23 +417,25 @@ final class TrustedWifi {
             } catch (RuntimeException ignored) {
             }
         }
-        return wifiManagerSsid(context) != null;
+        return false;
     }
 
     /**
-     * Pure decision, unit-tested: read-aloud speech may
-     * play when no SSID is registered yet (legacy, so
-     * speech does not silently stop before the first
-     * registration) or a connected Wi-Fi SSID is
-     * registered (2026-12-26 user request: the phone
-     * speaks only on a trusted Wi-Fi).
+     * Pure decision, unit-tested: read-aloud speech is
+     * Wi-Fi only. With a registered list, a connected
+     * SSID must be trusted; with nothing registered yet,
+     * any connected Wi-Fi may speak but mobile data
+     * never does (2026-12-27 report: voice heard on 4G
+     * because the empty list used to speak anywhere,
+     * e.g. before the first registration on a new phone).
      */
     static boolean speechAllowed(List<String> connected,
             List<String> trusted) {
-        if (trusted == null || trusted.isEmpty()) return true;
         if (connected == null) return false;
         for (String ssid : connected) {
-            if (ssid != null && trusted.contains(ssid)) {
+            if (ssid == null) continue;
+            if (trusted == null || trusted.isEmpty()
+                    || trusted.contains(ssid)) {
                 return true;
             }
         }
@@ -470,7 +455,14 @@ final class TrustedWifi {
             List<String> connected,
             List<Long> presentHandles, long cachedHandle,
             String cachedSsid, List<String> trusted) {
-        if (trusted == null || trusted.isEmpty()) return true;
+        if (trusted == null || trusted.isEmpty()) {
+            // Unregistered: Wi-Fi only. A present Wi-Fi
+            // handle counts even when its SSID is redacted;
+            // no Wi-Fi network (mobile data) stays silent.
+            return (connected != null && !connected.isEmpty())
+                    || (presentHandles != null
+                            && !presentHandles.isEmpty());
+        }
         if (connected != null && !connected.isEmpty()) {
             return speechAllowed(connected, trusted);
         }
@@ -482,7 +474,6 @@ final class TrustedWifi {
 
     static boolean speechAllowed(Context context) {
         List<String> trusted = trustedSsids(context);
-        if (trusted.isEmpty()) return true;
         ensureSsidTracking(context);
         return speechAllowedCached(wifiSsids(context),
                 wifiHandles(context),

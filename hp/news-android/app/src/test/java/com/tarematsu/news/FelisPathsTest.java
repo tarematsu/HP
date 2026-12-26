@@ -274,8 +274,9 @@ public class FelisPathsTest {
         setPrivate("currentPlayer", null);
         callPrivate("enqueueVoice",
                 new Class<?>[] {Context.class, long.class,
-                        byte[].class, int.class},
-                context(), 1L, new byte[64], gen - 1);
+                        byte[].class, int.class,
+                        boolean.class},
+                context(), 1L, new byte[64], gen - 1, false);
         assertNull("stale clip must not start a player",
                 getPrivate("currentPlayer"));
     }
