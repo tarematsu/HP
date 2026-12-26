@@ -290,10 +290,10 @@ check "wifi button fallback" "Wi-Fiに接続してから登録" MainActivity.jav
 check "ssid callback flag" "FLAG_INCLUDE_LOCATION_INFO" TrustedWifi.java present
 check "ssid verified cache" "speechAllowedCached" TrustedWifi.java present
 check "ssid tracking resident" "ensureSsidTracking" MailIdleService.java present
-# Chat time beside bubble (2026-12-26 user request):
-# Felis/Sakura right, own left, bottom-aligned;
-# width cap reserves the time column.
-check "own time left" "timeBeforeBubble(user)" MuseChatViewer.java present
+# Chat time inside the bubble frame, bottom-right
+# (2026-12-27 user request; no outside time column).
+check "time inside bubble" "timeInsideBubble()" MuseChatViewer.java present
+check "no time column" "timeBeforeBubble" MuseChatViewer.java absent
 check "face beside size" "FACE_BESIDE_DP = 72" MuseChatViewer.java present
 check "bubble flush on face" "FACE_BUBBLE_GAP_DP = 0" MuseChatViewer.java present
 check "bubble centered on face" "faceBubbleGravity" MuseChatViewer.java present
@@ -320,9 +320,9 @@ check "no 25min idle round" "25L \* 60 \* 1000" GmailImap.java absent
 check "fgs throwable fallback" "catch (Throwable e)" MailIdleService.java present
 check "felis face asset" "felis_face" MuseChatViewer.java present
 check "sakura face asset" "sakura_face" MuseChatViewer.java present
-check "time right row" "bubbleRow.addView(meta" MuseChatViewer.java present
-check "time right content" "bubbleRow.addView(content" MuseChatViewer.java present
-check "time width reserve" "bubbleMaxWidthDp" MuseChatViewer.java present
+check "time in bubble frame" "bubbleFrame.addView(meta" MuseChatViewer.java present
+check "time not in row" "bubbleRow.addView(meta" MuseChatViewer.java absent
+check "time width cap" "bubbleMaxWidthDp" MuseChatViewer.java present
 check "time not under bubble" "wrap.addView(meta" MuseChatViewer.java absent
 
 # AI news category (2026-12-26)

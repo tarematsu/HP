@@ -4314,36 +4314,36 @@ public class MainActivityLayoutTest {
     }
 
     @Test
-    public void bubbleWidthLeavesRoomForTimeRight() {
-        // Time sits right of every bubble (2026-12-26):
-        // cap = screen - padding(24) - time column(48),
-        // clamped to [180, 300].
-        assertEquals(288,
+    public void bubbleWidthNoTimeColumn() {
+        // Time lives inside the bubble frame
+        // (2026-12-27): cap = screen - padding(24),
+        // clamped to [180, 320].
+        assertEquals(320,
                 MuseChatViewer.bubbleMaxWidthDp(360));
-        assertEquals(300,
+        assertEquals(320,
                 MuseChatViewer.bubbleMaxWidthDp(412));
-        assertEquals(248,
+        assertEquals(296,
                 MuseChatViewer.bubbleMaxWidthDp(320));
-        assertEquals(180,
+        assertEquals(216,
                 MuseChatViewer.bubbleMaxWidthDp(240));
     }
 
     @Test
-    public void ownTimeLeftOthersRight() {
-        // Own bubble: time left; Felis/Sakura: right
-        // (2026-12-26 user request).
-        assertTrue(MuseChatViewer.timeBeforeBubble(true));
-        assertFalse(MuseChatViewer.timeBeforeBubble(false));
+    public void timeInsideBubbleFrame() {
+        // Timestamp inside the bubble, bottom-right
+        // (2026-12-27 user request).
+        assertTrue(MuseChatViewer.timeInsideBubble());
     }
 
     @Test
     public void faceBesideWidthAndIcons() {
         // Felis/Sakura bubbles reserve the 72dp face
-        // beside them, flush with no gap
-        // (2026-12-27): 360-16-42-72.
-        assertEquals(288,
+        // beside them, flush with no gap; the time is
+        // inside the bubble so no column is reserved
+        // (2026-12-27): 360-16-72.
+        assertEquals(320,
                 MuseChatViewer.bubbleMaxWidthDp(360, true));
-        assertEquals(230,
+        assertEquals(272,
                 MuseChatViewer.bubbleMaxWidthDp(360, false));
         assertTrue(MuseChatViewer.faceIconRes(false) != 0);
         assertTrue(MuseChatViewer.faceIconRes(true) != 0);

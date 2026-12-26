@@ -1670,20 +1670,20 @@ final class MuseChatViewer {
         }
     }
 
-    /** Bubble width cap (dp) leaving room for the time
-     *  column at the bubble's right (2026-12-26 user
-     *  request: time beside the bubble, not under it).
-     *  24dp = column padding, 48dp = time + gap. */
+    /** Bubble width cap (dp). The timestamp lives
+     *  inside the bubble frame (2026-12-27 user
+     *  request), so no outside time column needs room
+     *  reserved; 24dp = column padding. */
     static int bubbleMaxWidthDp(int screenWidthDp) {
         return Math.max(180,
-                Math.min(300, screenWidthDp - 24 - 48));
+                Math.min(320, screenWidthDp - 24));
     }
 
-    /** Own bubbles carry the time on their left;
-     *  Felis/Sakura keep it on the right
-     *  (2026-12-26 user request). */
-    static boolean timeBeforeBubble(boolean user) {
-        return user;
+    /** Timestamp inside the bubble frame, bottom-right
+     *  (2026-12-27 user request; replaces the beside-
+     *  the-bubble time column). */
+    static boolean timeInsideBubble() {
+        return true;
     }
 
     /** Face beside the bubble: 72dp (2x the old 36dp
@@ -1710,7 +1710,7 @@ final class MuseChatViewer {
             boolean user) {
         if (user) return bubbleMaxWidthDp(screenWidthDp);
         return Math.max(160,
-                Math.min(320, screenWidthDp - 16 - 42
+                Math.min(320, screenWidthDp - 16
                         - FACE_BESIDE_DP
                         - FACE_BUBBLE_GAP_DP));
     }
@@ -1882,6 +1882,7 @@ final class MuseChatViewer {
         // video/audio/text (2026-12-26 order report).
         boolean firstView = true;
         boolean bodyUsed = false;
+        TextView lastTextView = null;
         List<Object> segments = parsed.segments.isEmpty()
                 ? java.util.Collections.singletonList(
                         (Object) parsed.text)
@@ -1909,6 +1910,7 @@ final class MuseChatViewer {
                         : llmjp ? LLMJ_BG : FELIS_BG));
                 textView.setMaxWidth(dp(bubbleMaxWidthDp(
                         screenWidthDp(), user)));
+                lastTextView = textView;
                 view = textView;
             } else {
                 ChatAttachments.Attachment attachment =
@@ -2069,12 +2071,73 @@ final class MuseChatViewer {
         TextView meta = tv(timeLabel(message.ts) + state,
                 10, message.failed
                     ? Color.rgb(235, 120, 120) : FAINT, false);
-        meta.setPadding(dp(user ? 0 : 4), 0,
-                dp(user ? 6 : 0), dp(2));
-        meta.setMaxWidth(dp(42));
         meta.setGravity(Gravity.END);
         meta.setContentDescription(
                 "時刻 " + timeLabel(message.ts));
+        // Time inside the bubble frame (2026-12-27 user
+        // request): bottom-right of the last text bubble.
+        // The frame carries the bubble background and the
+        // text gains bottom padding reserving the time's
+        // line, so it never overlaps the body and a long
+        // state label widens the bubble instead of
+        // spilling outside it. Attachment-only messages
+        // get a bubble-colored chip instead.
+        int bubbleColor = user ? USER_BG
+                : sakura ? SAKURA_BG
+                : llmjp ? LLMJ_BG : FELIS_BG;
+        if (timeInsideBubble() && lastTextView != null
+                && lastTextView.getParent() == content) {
+            int index = content.indexOfChild(lastTextView);
+            LinearLayout.LayoutParams textParams =
+                    (LinearLayout.LayoutParams)
+                            lastTextView.getLayoutParams();
+            content.removeView(lastTextView);
+            lastTextView.setBackgroundColor(
+                    Color.TRANSPARENT);
+            lastTextView.setPadding(dp(14), dp(10),
+                    dp(14), dp(24));
+            FrameLayout bubbleFrame =
+                    new FrameLayout(activity);
+            bubbleFrame.setBackground(
+                    bubbleBg(bubbleColor));
+            bubbleFrame.addView(lastTextView,
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT));
+            meta.setMaxWidth(dp(Math.max(60,
+                    bubbleMaxWidthDp(
+                            screenWidthDp(), user)
+                            - 28)));
+            FrameLayout.LayoutParams metaFrameParams =
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            metaFrameParams.gravity =
+                    Gravity.BOTTOM | Gravity.END;
+            metaFrameParams.rightMargin = dp(12);
+            metaFrameParams.bottomMargin = dp(6);
+            bubbleFrame.addView(meta, metaFrameParams);
+            content.addView(bubbleFrame, index,
+                    textParams);
+        } else {
+            meta.setPadding(dp(14), dp(4),
+                    dp(14), dp(6));
+            meta.setBackground(bubbleBg(bubbleColor));
+            LinearLayout.LayoutParams chipParams =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            chipParams.gravity =
+                    user ? Gravity.END : Gravity.START;
+            chipParams.topMargin = dp(6);
+            content.addView(meta, chipParams);
+        }
         LinearLayout bubbleRow = row();
         bubbleRow.setGravity(Gravity.BOTTOM
                 | (user ? Gravity.END : Gravity.START));
@@ -2088,18 +2151,7 @@ final class MuseChatViewer {
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
         contentParams.gravity = Gravity.BOTTOM;
-        LinearLayout.LayoutParams metaParams =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        metaParams.gravity = Gravity.BOTTOM;
-        if (timeBeforeBubble(user)) {
-            bubbleRow.addView(meta, metaParams);
-            bubbleRow.addView(content, contentParams);
-        } else {
-            bubbleRow.addView(content, contentParams);
-            bubbleRow.addView(meta, metaParams);
-        }
+        bubbleRow.addView(content, contentParams);
         if (user) {
             wrap.addView(bubbleRow, rowParams);
         } else {
