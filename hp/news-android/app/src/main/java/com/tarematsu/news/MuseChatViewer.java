@@ -213,8 +213,8 @@ final class MuseChatViewer {
         // Cloud message id ("" for local sends): the key
         // for longest-text-wins merging across polls.
         final String id;
-        // Display-only emotion metadata for the top
-        // expression stage (2026-12-27). Never part of
+        // Display-only emotion metadata for the
+        // bubble face (2026-12-27). Never part of
         // the body text, notifications, or read-aloud.
         final String emotion;
 
@@ -575,23 +575,10 @@ final class MuseChatViewer {
         renderWorkPanel();
     };
     private EditText input;
-    // Expression stage (2026-12-27 hybrid): Sakura left,
-    // Felis right, shown only while generating or reading
-    // aloud; tap collapses to a thin bar (persisted).
-    private LinearLayout expressionStage;
-    private LinearLayout expressionFaces;
-    private TextView expressionToggle;
-    private ImageView felisExpressionView;
-    private ImageView sakuraExpressionView;
-    private boolean expressionCollapsed;
-    private String expressionSignature = null;
-    private final Runnable expressionTick = new Runnable() {
-        @Override public void run() {
-            if (!visible) return;
-            updateExpressionStage();
-            handler.postDelayed(this, 500);
-        }
-    };
+    // Last bubble face, refreshed in place while
+    // streaming so the expression follows the text.
+    private ImageView lastFaceView;
+    private boolean lastFaceSakura;
 
     // Picked attachments waiting for the send button
     // (2026-12-25 user request: picking must not send
@@ -898,38 +885,6 @@ final class MuseChatViewer {
         line.setBackgroundColor(BORDER);
         root.addView(line, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 1));
-        expressionCollapsed = activity.getSharedPreferences(
-                "news-ui", Context.MODE_PRIVATE)
-                .getBoolean("expressionStageCollapsed", false);
-        expressionStage = col();
-        expressionStage.setBackgroundColor(BG2);
-        expressionStage.setVisibility(View.GONE);
-        expressionFaces = row();
-        expressionFaces.setGravity(Gravity.CENTER);
-        expressionFaces.setPadding(dp(12), dp(6), dp(12), 0);
-        sakuraExpressionView = expressionFaceView("サクラ");
-        felisExpressionView = expressionFaceView("フェリス");
-        expressionFaces.addView(expressionFaceColumn(
-                sakuraExpressionView, "サクラ"));
-        expressionFaces.addView(expressionFaceColumn(
-                felisExpressionView, "フェリス"));
-        expressionStage.addView(expressionFaces);
-        expressionToggle = tv("", 11, FAINT, false);
-        expressionToggle.setGravity(Gravity.CENTER);
-        expressionToggle.setPadding(0, dp(2), 0, dp(4));
-        expressionToggle.setContentDescription("表情ステージ開閉");
-        expressionStage.addView(expressionToggle);
-        expressionStage.setOnClickListener(v -> {
-            expressionCollapsed = !expressionCollapsed;
-            activity.getSharedPreferences("news-ui",
-                    Context.MODE_PRIVATE).edit()
-                    .putBoolean("expressionStageCollapsed",
-                            expressionCollapsed).apply();
-            expressionSignature = null;
-            updateExpressionStage();
-        });
-        root.addView(expressionStage);
-        expressionSignature = null;
 
         // Touching anywhere in the message area (outside
         // the input row) dismisses the keyboard
@@ -1134,8 +1089,6 @@ final class MuseChatViewer {
         renderedCount = -1;
         renderedMessages = null;
         render(true);
-        handler.removeCallbacks(expressionTick);
-        handler.post(expressionTick);
         startPolling();
         refreshTokenUsage();
     }
@@ -1178,7 +1131,6 @@ final class MuseChatViewer {
         dismissKeyboard();
         visible = false;
         handler.removeCallbacks(workPanelTick);
-        handler.removeCallbacks(expressionTick);
         workPanelTickScheduled = false;
         generation++;
         if (audioPlayer != null) {
@@ -1502,12 +1454,7 @@ final class MuseChatViewer {
             Message last = shown.get(shown.size() - 1);
             String display = ChatAttachments.parse(last.text).text;
             CharSequence rendered =
-                    "user".equals(last.role)
-                            ? ChatMarkdown.render(display)
-                            : indentFirstLine(
-                                    ChatMarkdown.render(
-                                            display),
-                                    dp(15));
+                    ChatMarkdown.render(display);
             if (!rendered.toString().contentEquals(
                     lastBodyView.getText())) {
                 lastBodyView.setText(rendered);
@@ -1515,6 +1462,12 @@ final class MuseChatViewer {
                 lastBodyView.setMovementMethod(
                         new LinkAwareMovementMethod());
                 makeSelectable(lastBodyView, last.text);
+            }
+            if (lastFaceView != null
+                    && !"user".equals(last.role)) {
+                lastFaceView.setImageResource(
+                        faceResForMessage(lastFaceSakura,
+                                last.emotion, last.text));
             }
             if (lastMetaView != null) {
                 lastMetaView.setText(timeLabel(last.ts)
@@ -1646,13 +1599,22 @@ final class MuseChatViewer {
         return user;
     }
 
+    /** Face beside the bubble: 72dp (2x the old 36dp
+     *  overlay) + 8dp gap (2026-12-27 user request). */
+    static final int FACE_BESIDE_DP = 72;
+
+    static boolean faceBesideBubble(boolean user) {
+        return !user;
+    }
+
     /** Width cap; Felis/Sakura bubbles also leave room
-     *  for the face icon overlapping the top-left
-     *  corner (2026-12-26 user request). */
+     *  for the 72dp face beside them. */
     static int bubbleMaxWidthDp(int screenWidthDp,
             boolean user) {
-        return Math.max(180, bubbleMaxWidthDp(screenWidthDp)
-                - (user ? 0 : 14));
+        if (user) return bubbleMaxWidthDp(screenWidthDp);
+        return Math.max(160,
+                Math.min(300, screenWidthDp - 24 - 48
+                        - FACE_BESIDE_DP - 8));
     }
 
     static int faceIconRes(boolean sakura) {
@@ -1660,33 +1622,14 @@ final class MuseChatViewer {
                 : R.drawable.felis_face;
     }
 
-    private ImageView expressionFaceView(String name) {
-        ImageView view = new ImageView(activity);
-        view.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        view.setBackground(bubbleBg(BG));
-        view.setContentDescription(name + "の表情");
-        return view;
-    }
-
-    private LinearLayout expressionFaceColumn(
-            ImageView face, String name) {
-        LinearLayout column = col();
-        column.setGravity(Gravity.CENTER_HORIZONTAL);
-        LinearLayout.LayoutParams faceParams =
-                new LinearLayout.LayoutParams(dp(76), dp(76));
-        faceParams.setMargins(dp(10), 0, dp(10), 0);
-        column.addView(face, faceParams);
-        TextView label = tv(name, 11, GRAY, true);
-        label.setGravity(Gravity.CENTER);
-        column.addView(label);
-        return column;
-    }
-
-    /** Stage visibility: generating or reading aloud
-     *  only; collapsed keeps just the thin toggle bar. */
-    static boolean expressionStageVisible(
-            boolean generating, boolean voiceBusy) {
-        return generating || voiceBusy;
+    /** Bubble face for one message: emotion metadata
+     *  first, keyword read of the text as fallback. */
+    static int faceResForMessage(boolean sakura,
+            String emotion, String text) {
+        String e = emotion != null && !emotion.isEmpty()
+                ? normalizeEmotion(emotion)
+                : emotionForText(text);
+        return expressionRes(sakura, e);
     }
 
     static String normalizeEmotion(String emotion) {
@@ -1772,53 +1715,6 @@ final class MuseChatViewer {
         };
     }
 
-    private void updateExpressionStage() {
-        if (expressionStage == null) return;
-        boolean generating = false;
-        Message latest = null;
-        for (Message m : messages) {
-            if (m.partial) generating = true;
-            if (!"user".equals(m.role)) latest = m;
-        }
-        for (Message m : localPending) {
-            if (m.pending) generating = true;
-        }
-        boolean voiceBusy = FelisInbox.voiceBusy();
-        if (!expressionStageVisible(generating, voiceBusy)) {
-            if (expressionStage.getVisibility()
-                    != View.GONE) {
-                expressionStage.setVisibility(View.GONE);
-            }
-            expressionSignature = null;
-            return;
-        }
-        boolean sakuraActive = latest != null
-                && "sakura".equals(latest.role);
-        String emotion = latest == null ? "neutral"
-                : !latest.emotion.isEmpty()
-                        ? normalizeEmotion(latest.emotion)
-                        : emotionForText(latest.text);
-        String signature = sakuraActive + ":" + emotion
-                + ":" + expressionCollapsed;
-        if (signature.equals(expressionSignature)
-                && expressionStage.getVisibility()
-                        == View.VISIBLE) {
-            return;
-        }
-        expressionSignature = signature;
-        expressionFaces.setVisibility(expressionCollapsed
-                ? View.GONE : View.VISIBLE);
-        expressionToggle.setText(expressionCollapsed
-                ? "サクラ・フェリス ▾" : "▴");
-        sakuraExpressionView.setImageResource(
-                expressionRes(true,
-                        sakuraActive ? emotion : "neutral"));
-        felisExpressionView.setImageResource(
-                expressionRes(false,
-                        sakuraActive ? "neutral" : emotion));
-        expressionStage.setVisibility(View.VISIBLE);
-    }
-
     static String speakerName(boolean sakura) {
         return sakura ? "サクラ" : "フェリス";
     }
@@ -1901,11 +1797,8 @@ final class MuseChatViewer {
                 TextView textView = bodyUsed
                         ? tv("", 15, INK, false) : body;
                 bodyUsed = true;
-                textView.setText(user
-                        ? ChatMarkdown.render(run)
-                        : indentFirstLine(
-                                ChatMarkdown.render(run),
-                                dp(15)));
+                textView.setText(
+                        ChatMarkdown.render(run));
                 textView.setLinkTextColor(BLUE);
                 textView.setMovementMethod(
                         new LinkAwareMovementMethod());
@@ -2112,30 +2005,30 @@ final class MuseChatViewer {
         if (user) {
             wrap.addView(bubbleRow, rowParams);
         } else {
-            // Face overlapping the bubble's top-left
-            // corner: the row shifts right/down inside a
-            // frame and the circular face sits over the
-            // corner (2026-12-26 user request).
-            FrameLayout stage = new FrameLayout(activity);
-            FrameLayout.LayoutParams stageRowParams =
-                    new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-            stageRowParams.leftMargin = dp(14);
-            stageRowParams.topMargin = dp(10);
-            bubbleRow.setLayoutParams(stageRowParams);
-            stage.addView(bubbleRow);
+            // Face beside the bubble (2026-12-27 user
+            // request): 72dp, top-aligned, expression
+            // follows this message's content. Name in a
+            // mini white bubble above the bubble.
+            LinearLayout faceRow = row();
+            faceRow.setGravity(Gravity.TOP
+                    | Gravity.START);
             ImageView face = new ImageView(activity);
-            face.setImageResource(faceIconRes(sakura));
+            face.setScaleType(
+                    ImageView.ScaleType.CENTER_CROP);
+            face.setImageResource(faceResForMessage(
+                    sakura, message.emotion,
+                    message.text));
             face.setContentDescription(
                     sakura ? "サクラの顔" : "フェリスの顔");
-            FrameLayout.LayoutParams faceParams =
-                    new FrameLayout.LayoutParams(dp(36), dp(36));
-            faceParams.gravity = Gravity.TOP | Gravity.START;
-            stage.addView(face, faceParams);
-            // Name in a mini white bubble right of the
-            // face, overlapping the bubble's top edge
-            // (2026-12-26 user request).
+            LinearLayout.LayoutParams faceParams =
+                    new LinearLayout.LayoutParams(
+                            dp(FACE_BESIDE_DP),
+                            dp(FACE_BESIDE_DP));
+            faceParams.rightMargin = dp(8);
+            faceRow.addView(face, faceParams);
+            lastFaceView = face;
+            lastFaceSakura = sakura;
+            LinearLayout nameAndBubble = col();
             TextView name = tv(
                     speakerNameForRole(message.role), 11,
                     sakura ? SAKURA_NAME : FELIS_NAME,
@@ -2148,21 +2041,25 @@ final class MuseChatViewer {
             name.setBackground(plate);
             name.setContentDescription(
                     speakerNameForRole(message.role));
-            FrameLayout.LayoutParams nameParams =
-                    new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-            nameParams.gravity = Gravity.TOP | Gravity.START;
-            nameParams.leftMargin = dp(38);
-            nameParams.topMargin = dp(1);
-            stage.addView(name, nameParams);
-            LinearLayout.LayoutParams stageParams =
+            LinearLayout.LayoutParams nameParams =
                     new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-            stageParams.gravity = Gravity.START;
-            stageParams.topMargin = dp(8);
-            wrap.addView(stage, stageParams);
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            nameParams.gravity = Gravity.START;
+            nameParams.bottomMargin = dp(2);
+            nameAndBubble.addView(name, nameParams);
+            nameAndBubble.addView(bubbleRow);
+            faceRow.addView(nameAndBubble);
+            LinearLayout.LayoutParams faceRowParams =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams
+                                    .MATCH_PARENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            faceRowParams.topMargin = dp(8);
+            wrap.addView(faceRow, faceRowParams);
         }
         lastBodyView = body;
         lastMetaView = meta;
@@ -3599,7 +3496,6 @@ final class MuseChatViewer {
                 }
                 setStatus(streaming ? "生成中…"
                         : awaiting ? "送信中…" : "");
-                updateExpressionStage();
                 activityItems = fetchedActivity;
                 activityFetchedAt =
                         System.currentTimeMillis();

@@ -598,15 +598,20 @@ public class FelisPathsTest {
     }
 
     @Test
-    public void expressionStageEmotion() {
-        // 2026-12-27 hybrid: stage only while generating
-        // or reading aloud; emotion is display metadata.
-        assertFalse(MuseChatViewer
-                .expressionStageVisible(false, false));
-        assertTrue(MuseChatViewer
-                .expressionStageVisible(true, false));
-        assertTrue(MuseChatViewer
-                .expressionStageVisible(false, true));
+    public void bubbleFaceEmotion() {
+        // 2026-12-27: no hybrid stage; the 72dp face
+        // beside each bubble follows its content.
+        assertTrue(MuseChatViewer.faceBesideBubble(false));
+        assertFalse(MuseChatViewer.faceBesideBubble(true));
+        assertEquals(72, MuseChatViewer.FACE_BESIDE_DP);
+        assertEquals(MuseChatViewer.expressionRes(
+                        false, "love"),
+                MuseChatViewer.faceResForMessage(
+                        false, "", "ゆうき、大好きだよ"));
+        assertEquals(MuseChatViewer.expressionRes(
+                        true, "shy"),
+                MuseChatViewer.faceResForMessage(
+                        true, "shy", "了解したよ"));
         assertEquals("love", MuseChatViewer
                 .normalizeEmotion(" Love "));
         assertEquals("neutral", MuseChatViewer

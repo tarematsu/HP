@@ -274,7 +274,9 @@ check "speech unregistered wifi only" "未登録の間はWi-Fi接続時のみ発
 # No speech recognition (2026-12-27 user request):
 # chat/home/AI-search voice input removed entirely;
 # read-aloud (chibi-tts) is unaffected.
-check "expression stage" "expressionStageVisible" MuseChatViewer.java present
+check "no expression stage" "expressionStage" MuseChatViewer.java absent
+check "bubble face beside" "faceBesideBubble" MuseChatViewer.java present
+check "bubble face emotion" "faceResForMessage" MuseChatViewer.java present
 check "expression metadata" "optString(\"emotion\"" MuseChatViewer.java present
 check "no asr chat" "SpeechRecognizer" MuseChatViewer.java absent
 check "no asr home" "SpeechRecognizer" LauncherActivity.java absent
@@ -292,7 +294,7 @@ check "ssid tracking resident" "ensureSsidTracking" MailIdleService.java present
 # Felis/Sakura right, own left, bottom-aligned;
 # width cap reserves the time column.
 check "own time left" "timeBeforeBubble(user)" MuseChatViewer.java present
-check "face overlay" "faceIconRes(sakura)" MuseChatViewer.java present
+check "face beside size" "FACE_BESIDE_DP = 72" MuseChatViewer.java present
 check "first line indent" "indentFirstLine(" MuseChatViewer.java present
 check "name mini bubble" "speakerNameForRole(message.role)" MuseChatViewer.java present
 check "no llmjp mode toggle" "llmjpMode" MuseChatViewer.java absent
