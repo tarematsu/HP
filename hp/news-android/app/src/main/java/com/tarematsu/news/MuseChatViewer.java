@@ -242,13 +242,20 @@ final class MuseChatViewer {
         final String id;
         final String title;
         final String state;
+        final String detail;
         final long started;
 
         WorkItem(String id, String title, String state,
                 long started) {
+            this(id, title, state, "", started);
+        }
+
+        WorkItem(String id, String title, String state,
+                String detail, long started) {
             this.id = id;
             this.title = title;
             this.state = state;
+            this.detail = detail == null ? "" : detail;
             this.started = started;
         }
     }
@@ -265,6 +272,7 @@ final class MuseChatViewer {
             items.add(new WorkItem(
                     item.optString("id", ""), title,
                     item.optString("state", "").trim(),
+                    item.optString("detail", "").trim(),
                     item.optLong("started", 0)));
         }
         return items;
@@ -313,6 +321,13 @@ final class MuseChatViewer {
                         .append(elapsedLabel(
                                 item.started, nowMs))
                         .append("）");
+            }
+            // Concrete current step as a second line
+            // (2026-12-27): gadget activity_text via the
+            // bridge, e.g. the tool/step running now.
+            if (!item.detail.isEmpty()
+                    && !title.endsWith(item.detail)) {
+                out.append("\n　").append(item.detail);
             }
         }
         if (items.size() > shown) {

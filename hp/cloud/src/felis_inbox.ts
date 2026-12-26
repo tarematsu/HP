@@ -313,6 +313,7 @@ async function loadPartial(
 
 export interface FelisActivityItem {
   id: string; title: string; state: string; started: number;
+  detail?: string;
 }
 
 interface FelisActivity {
@@ -342,6 +343,10 @@ async function loadActivity(
           title: i.title.slice(0, 80),
           state: typeof i.state === "string"
             ? i.state.slice(0, 24) : "",
+          // Concrete current step (gadget activity_text),
+          // shown as the panel's second line (2026-12-27).
+          detail: typeof i.detail === "string"
+            ? i.detail.trim().slice(0, 80) : "",
           started: typeof i.started === "number"
             ? i.started : ts,
         })).slice(0, 8)

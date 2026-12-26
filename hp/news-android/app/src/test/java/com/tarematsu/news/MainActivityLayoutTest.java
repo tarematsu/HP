@@ -4183,6 +4183,20 @@ public class MainActivityLayoutTest {
         assertTrue(numberedText.contains("Muse2：修正（0秒経過）"));
         assertTrue(numberedText.contains(
                 "LLM-jp1：サクラ（0秒経過）"));
+        // Concrete step detail renders as a second line
+        // (2026-12-27); duplicate of the title is dropped.
+        org.json.JSONArray detailed = new org.json.JSONArray(
+                "[{\"id\":\"c\",\"title\":\"Muse1：修正\","
+                + "\"detail\":\"Running tests\","
+                + "\"started\":" + now + "},"
+                + "{\"id\":\"d\",\"title\":\"Muse2：修正\","
+                + "\"detail\":\"修正\","
+                + "\"started\":" + now + "}]");
+        String detailedText = MuseChatViewer.activityPanelText(
+                MuseChatViewer.parseActivity(detailed), now);
+        assertTrue(detailedText.contains(
+                "Muse1：修正（0秒経過）\n　Running tests"));
+        assertFalse(detailedText.contains("\n　修正"));
         assertFalse(labelText.contains("フェリス"));
         assertFalse(labelText.contains("サブ作業"));
     }
