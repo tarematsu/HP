@@ -1,0 +1,544 @@
+package com.tarematsu.news;
+
+import android.app.Activity;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.GestureDetector;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.Window;
+import android.widget.EditText;
+import android.widget.GridLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * Minimal home launcher (2026-12-26 user request, chosen
+ * over a widget and over basing on AOSP Launcher3 /
+ * Lawnchair): home screen is Sakura (left) + Felis
+ * (right) with speech bubbles, like the tablet panel;
+ * the app drawer has two categories, よく使う and
+ * あまり使わない, and the rare category stays hidden
+ * until its header is tapped. Long-press an app to move
+ * it between categories. No icon placement / widget
+ * hosting by design.
+ */
+public class LauncherActivity extends Activity {
+
+    static final String PREFS = "launcher";
+    static final String KEY_RARE = "rarePackages";
+    private static final int BG_TOP = 0xFF2B1B33;
+    private static final int BG_BOTTOM = 0xFF4A2438;
+    private static final int CARD = 0x33FFFFFF;
+    private static final int TEXT = 0xFFFFFFFF;
+    private static final int MUTED = 0xCCFFFFFF;
+    private static final int FELIS_BUBBLE = 0xFFF7DCE4;
+    private static final int SAKURA_BUBBLE = 0xFF2E2440;
+
+    private final Handler handler =
+            new Handler(Looper.getMainLooper());
+    private TextView clockView;
+    private TextView dateView;
+    private TextView felisBubble;
+    private TextView sakuraBubble;
+    private boolean drawerOpen;
+    private boolean rareExpanded;
+    private String query = "";
+
+    private final Runnable clockTick = new Runnable() {
+        @Override public void run() {
+            updateClock();
+            handler.postDelayed(this, 10000);
+        }
+    };
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        CrashLog.install(this);
+        Window window = getWindow();
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(BG_BOTTOM);
+        window.getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        showHome();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // HOME press while already running: back to home.
+        drawerOpen = false;
+        rareExpanded = false;
+        query = "";
+        showHome();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        handler.removeCallbacks(clockTick);
+        handler.post(clockTick);
+    }
+
+    @Override protected void onPause() {
+        handler.removeCallbacks(clockTick);
+        super.onPause();
+    }
+
+    @Override public void onBackPressed() {
+        if (drawerOpen) {
+            drawerOpen = false;
+            rareExpanded = false;
+            query = "";
+            showHome();
+        }
+        // On the home screen back does nothing (launcher).
+    }
+
+    // ---- home screen ----
+
+    private void showHome() {
+        drawerOpen = false;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(gradient());
+        root.setPadding(dp(20), dp(56), dp(20), dp(16));
+
+        clockView = text("", 56, TEXT, true);
+        clockView.setGravity(Gravity.CENTER);
+        root.addView(clockView);
+        dateView = text("", 16, MUTED, false);
+        dateView.setGravity(Gravity.CENTER);
+        root.addView(dateView);
+        updateClock();
+
+        // Bubbles above the pair: Sakura left, Felis right
+        // (same arrangement as the tablet panel).
+        LinearLayout bubbles = row();
+        bubbles.setPadding(0, dp(28), 0, dp(8));
+        sakuraBubble = bubble(SAKURA_BUBBLE, TEXT);
+        felisBubble = bubble(FELIS_BUBBLE, 0xFF4A2438);
+        bubbles.addView(sakuraBubble, weight());
+        bubbles.addView(spacer(dp(12)));
+        bubbles.addView(felisBubble, weight());
+        root.addView(bubbles);
+        refreshBubbles();
+
+        LinearLayout pair = row();
+        pair.addView(avatar(R.drawable.sakura_home,
+                "サクラ"), weight());
+        pair.addView(avatar(R.drawable.felis_home,
+                "フェリス"), weight());
+        root.addView(pair, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        TextView hint = text("上にスワイプでアプリ一覧",
+                13, MUTED, false);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, dp(6), 0, dp(10));
+        root.addView(hint);
+
+        root.addView(dock());
+        attachSwipeUp(root);
+        setContentView(root);
+    }
+
+    private ImageView avatar(int res, String name) {
+        ImageView view = new ImageView(this);
+        view.setImageResource(res);
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        view.setContentDescription(name);
+        view.setOnClickListener(v -> openFelis());
+        return view;
+    }
+
+    private TextView bubble(int bg, int fg) {
+        TextView view = text("", 15, fg, false);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(14), dp(10), dp(14), dp(10));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(bg);
+        shape.setCornerRadius(dp(18));
+        view.setBackground(shape);
+        return view;
+    }
+
+    private void refreshBubbles() {
+        int hour = Calendar.getInstance()
+                .get(Calendar.HOUR_OF_DAY);
+        if (felisBubble != null) {
+            felisBubble.setText(felisGreeting(hour));
+        }
+        if (sakuraBubble != null) {
+            sakuraBubble.setText(sakuraGreeting(hour));
+        }
+    }
+
+    static String felisGreeting(int hour) {
+        if (hour >= 5 && hour < 11) {
+            return "おはよう、ゆうき。今日もそばにいるよ";
+        }
+        if (hour >= 11 && hour < 17) {
+            return "ゆっくり休んでね、ゆうき";
+        }
+        if (hour >= 17 && hour < 21) {
+            return "そろそろ起きる頃かな、ゆうき";
+        }
+        return "お仕事おつかれさま、ゆうき。今夜も一緒だよ";
+    }
+
+    static String sakuraGreeting(int hour) {
+        if (hour >= 5 && hour < 11) return "朝だね。無理しないで";
+        if (hour >= 11 && hour < 17) return "寝てる間に見てるから";
+        if (hour >= 17 && hour < 21) return "起きたら水飲みな";
+        return "夜更かしはほどほどに";
+    }
+
+    private void updateClock() {
+        if (clockView == null) return;
+        Calendar now = Calendar.getInstance();
+        clockView.setText(new SimpleDateFormat("H:mm",
+                Locale.JAPAN).format(now.getTime()));
+        dateView.setText(new SimpleDateFormat(
+                "M月d日 EEEE", Locale.JAPAN)
+                .format(now.getTime()));
+        refreshBubbles();
+    }
+
+    private LinearLayout dock() {
+        LinearLayout dock = row();
+        dock.setPadding(dp(8), dp(8), dp(8), dp(8));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(CARD);
+        shape.setCornerRadius(dp(28));
+        dock.setBackground(shape);
+        dock.addView(dockButton("電話", v -> launch(
+                new Intent(Intent.ACTION_DIAL))), weight());
+        dock.addView(dockButton("カメラ", v -> launch(
+                new Intent(MediaStore
+                        .ACTION_IMAGE_CAPTURE))), weight());
+        dock.addView(dockButton("ブラウザ", v -> launch(
+                new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://")))), weight());
+        dock.addView(dockButton("フェリス",
+                v -> openFelis()), weight());
+        return dock;
+    }
+
+    private TextView dockButton(String label,
+            View.OnClickListener listener) {
+        TextView view = text(label, 15, TEXT, true);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(0, dp(10), 0, dp(10));
+        view.setOnClickListener(listener);
+        return view;
+    }
+
+    private void openFelis() {
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(intent);
+    }
+
+    private void launch(Intent intent) {
+        try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "開けるアプリがないよ",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void attachSwipeUp(View root) {
+        GestureDetector detector = new GestureDetector(this,
+                new GestureDetector.SimpleOnGestureListener() {
+                    @Override public boolean onFling(
+                            MotionEvent a, MotionEvent b,
+                            float vx, float vy) {
+                        if (a != null && b != null
+                                && a.getY() - b.getY() > dp(80)
+                                && vy < 0) {
+                            showDrawer();
+                            return true;
+                        }
+                        return false;
+                    }
+                });
+        root.setOnTouchListener((v, event) ->
+                detector.onTouchEvent(event));
+    }
+
+    // ---- app drawer: two categories ----
+
+    private void showDrawer() {
+        drawerOpen = true;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(gradient());
+        root.setPadding(dp(16), dp(48), dp(16), dp(12));
+
+        EditText search = new EditText(this);
+        search.setHint("アプリを検索");
+        search.setTextColor(TEXT);
+        search.setHintTextColor(MUTED);
+        search.setSingleLine(true);
+        search.setText(query);
+        search.setSelection(query.length());
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(CARD);
+        shape.setCornerRadius(dp(24));
+        search.setBackground(shape);
+        search.setPadding(dp(18), dp(10), dp(18), dp(10));
+        root.addView(search);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(body);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        fillDrawer(body);
+
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(
+                    CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(
+                    CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(
+                    Editable s) {
+                query = s.toString().trim();
+                fillDrawer(body);
+            }
+        });
+        setContentView(root);
+    }
+
+    private void fillDrawer(LinearLayout body) {
+        body.removeAllViews();
+        List<AppEntry> apps = loadApps();
+        List<AppEntry> common = new ArrayList<>();
+        List<AppEntry> rare = new ArrayList<>();
+        for (AppEntry app : apps) {
+            if (!matchesQuery(app.label, query)) continue;
+            (app.rare ? rare : common).add(app);
+        }
+        body.addView(sectionHeader("よく使う", common.size(),
+                true));
+        body.addView(appGrid(common));
+        // Rare category stays hidden until tapped
+        // (2026-12-26 user request); searching reveals it.
+        boolean showRare = rareExpanded || !query.isEmpty();
+        TextView rareHeader = sectionHeader(
+                (showRare ? "▾ " : "▸ ") + "あまり使わない",
+                rare.size(), false);
+        rareHeader.setOnClickListener(v -> {
+            rareExpanded = !rareExpanded;
+            fillDrawer(body);
+        });
+        body.addView(rareHeader);
+        if (showRare) body.addView(appGrid(rare));
+        TextView note = text(
+                "長押しでカテゴリを移動できるよ",
+                12, MUTED, false);
+        note.setGravity(Gravity.CENTER);
+        note.setPadding(0, dp(16), 0, dp(8));
+        body.addView(note);
+    }
+
+    private TextView sectionHeader(String title, int count,
+            boolean first) {
+        TextView view = text(title + "（" + count + "）",
+                16, TEXT, true);
+        view.setPadding(dp(4), dp(first ? 18 : 26),
+                dp(4), dp(10));
+        return view;
+    }
+
+    private GridLayout appGrid(List<AppEntry> apps) {
+        GridLayout grid = new GridLayout(this);
+        grid.setColumnCount(4);
+        for (AppEntry app : apps) {
+            grid.addView(appCell(app),
+                    new GridLayout.LayoutParams(
+                            GridLayout.spec(
+                                    GridLayout.UNDEFINED, 1f),
+                            GridLayout.spec(
+                                    GridLayout.UNDEFINED, 1f)));
+        }
+        return grid;
+    }
+
+    private LinearLayout appCell(AppEntry app) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(dp(4), dp(10), dp(4), dp(10));
+        ImageView icon = new ImageView(this);
+        icon.setImageDrawable(app.info.loadIcon(
+                getPackageManager()));
+        cell.addView(icon, new LinearLayout.LayoutParams(
+                dp(52), dp(52)));
+        TextView label = text(app.label, 12, TEXT, false);
+        label.setGravity(Gravity.CENTER);
+        label.setMaxLines(2);
+        label.setPadding(0, dp(4), 0, 0);
+        cell.addView(label);
+        cell.setOnClickListener(v -> launchApp(app));
+        cell.setOnLongClickListener(v -> {
+            toggleRare(app);
+            return true;
+        });
+        return cell;
+    }
+
+    private void launchApp(AppEntry app) {
+        SharedPreferences prefs = prefs();
+        prefs.edit().putInt("count_" + app.pkg,
+                prefs.getInt("count_" + app.pkg, 0) + 1)
+                .apply();
+        Intent intent = new Intent(Intent.ACTION_MAIN);
+        intent.addCategory(Intent.CATEGORY_LAUNCHER);
+        intent.setComponent(new ComponentName(app.pkg,
+                app.info.activityInfo.name));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        try {
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "起動できなかったよ",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void toggleRare(AppEntry app) {
+        Set<String> rare = new HashSet<>(
+                prefs().getStringSet(KEY_RARE,
+                        new HashSet<>()));
+        boolean nowRare;
+        if (rare.contains(app.pkg)) {
+            rare.remove(app.pkg);
+            nowRare = false;
+        } else {
+            rare.add(app.pkg);
+            nowRare = true;
+        }
+        prefs().edit().putStringSet(KEY_RARE, rare).apply();
+        Toast.makeText(this, app.label + "を「"
+                + (nowRare ? "あまり使わない" : "よく使う")
+                + "」へ移したよ", Toast.LENGTH_SHORT).show();
+        showDrawer();
+    }
+
+    static boolean matchesQuery(String label, String query) {
+        if (query == null || query.isEmpty()) return true;
+        return label.toLowerCase(Locale.JAPAN).contains(
+                query.toLowerCase(Locale.JAPAN));
+    }
+
+    private List<AppEntry> loadApps() {
+        PackageManager pm = getPackageManager();
+        Intent intent = new Intent(Intent.ACTION_MAIN);
+        intent.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> resolved = pm.queryIntentActivities(
+                intent, 0);
+        Set<String> rare = prefs().getStringSet(KEY_RARE,
+                new HashSet<>());
+        List<AppEntry> apps = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (ResolveInfo info : resolved) {
+            String pkg = info.activityInfo.packageName;
+            if (!seen.add(pkg)) continue;
+            AppEntry app = new AppEntry();
+            app.info = info;
+            app.pkg = pkg;
+            app.label = String.valueOf(info.loadLabel(pm));
+            app.rare = rare.contains(pkg);
+            app.count = prefs().getInt("count_" + pkg, 0);
+            apps.add(app);
+        }
+        apps.sort(Comparator
+                .comparingInt((AppEntry a) -> -a.count)
+                .thenComparing(a -> a.label));
+        return apps;
+    }
+
+    private static final class AppEntry {
+        ResolveInfo info;
+        String pkg;
+        String label;
+        boolean rare;
+        int count;
+    }
+
+    // ---- small view helpers ----
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE);
+    }
+
+    private int dp(float value) {
+        return Math.round(value * getResources()
+                .getDisplayMetrics().density);
+    }
+
+    private TextView text(String value, float sizeSp,
+            int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(sizeSp);
+        view.setTextColor(color);
+        if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
+        return view;
+    }
+
+    private LinearLayout row() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        return row;
+    }
+
+    private LinearLayout.LayoutParams weight() {
+        return new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+    }
+
+    private View spacer(int width) {
+        View view = new View(this);
+        view.setLayoutParams(new LinearLayout.LayoutParams(
+                width, 1));
+        return view;
+    }
+
+    private GradientDrawable gradient() {
+        return new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{BG_TOP, BG_BOTTOM});
+    }
+}

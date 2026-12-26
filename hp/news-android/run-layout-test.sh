@@ -137,4 +137,5 @@ java -Xmx1024m -Djava.io.tmpdir="$CACHE/tmp" \
   -cp "$WORK/classes:$ANDROID_JAR:$CACHE/deps/*" \
   org.junit.runner.JUnitCore \
   com.tarematsu.news.MainActivityLayoutTest \
-  com.tarematsu.news.FelisPathsTest
+  com.tarematsu.news.FelisPathsTest \
+  com.tarematsu.news.LauncherActivityTest

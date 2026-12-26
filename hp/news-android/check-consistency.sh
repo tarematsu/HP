@@ -293,6 +293,23 @@ check "time not under bubble" "wrap.addView(meta" MuseChatViewer.java absent
 check "ai news category" 'YAHOO_SOURCE, "AI"' MainActivity.java present
 check "ai news fetch" "fetchAiNewsItems" NewsStore.java present
 check "ai news route" "aiNewsUrl" Routes.java present
+# Home launcher (2026-12-26): HOME category, two
+# categories with rare hidden until tapped, long-press
+# moves apps, no QUERY_ALL_PACKAGES.
+check "launcher home category" "category.HOME" LauncherActivity.java absent
+check "launcher rare hidden" "rareExpanded" LauncherActivity.java present
+check "launcher long press move" "toggleRare" LauncherActivity.java present
+check "launcher categories" "あまり使わない" LauncherActivity.java present
+if grep -q "category.HOME" app/src/main/AndroidManifest.xml; then
+  echo "ok   launcher manifest HOME"
+else
+  echo "FAIL launcher manifest HOME"; fail=1
+fi
+if grep -q "permission.QUERY_ALL_PACKAGES" app/src/main/AndroidManifest.xml; then
+  echo "FAIL launcher QUERY_ALL_PACKAGES present"; fail=1
+else
+  echo "ok   launcher no QUERY_ALL_PACKAGES"
+fi
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

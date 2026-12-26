@@ -12,6 +12,7 @@
 # AndroidManifest components are instantiated by the
 # framework by name.
 -keep class com.tarematsu.news.MainActivity { *; }
+-keep class com.tarematsu.news.LauncherActivity { *; }
 -keep class com.tarematsu.news.MailNotificationActivity { *; }
 # Felis notification trampoline + RemoteInput reply
 # activity: added 1.8.212/1.8.234 without keep rules, so

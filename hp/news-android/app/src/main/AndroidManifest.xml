@@ -48,6 +48,14 @@
         android:usesPermissionFlags="neverForLocation" />
     <!-- XXX tab entry authentication only. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Home launcher: see other launchable apps without
+         QUERY_ALL_PACKAGES (Android 11+ visibility). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -66,6 +74,23 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Minimal home launcher (2026-12-26): Sakura +
+             Felis home screen, two-category drawer. -->
+        <activity
+            android:name=".LauncherActivity"
+            android:clearTaskOnLaunch="true"
+            android:configChanges="keyboardHidden|keyboard|orientation|uiMode|screenSize|smallestScreenSize|fontScale|density|locale|layoutDirection|screenLayout"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="フェリス ホーム"
+            android:launchMode="singleTask"
+            android:stateNotNeeded="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
         <!-- Notification trampoline: not exported, so only
