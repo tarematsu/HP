@@ -68,16 +68,31 @@ final class ChatAttachments {
         // widget whose options never reached the bridge)
         // is stripped so it never shows as literal text.
         final List<String> options;
+        // Appearance-order segments: String text runs and
+        // Attachment objects interleaved as written, so
+        // the bubble renders media where it sat in the
+        // message instead of text-first / media-after
+        // (2026-12-26 order report).
+        final List<Object> segments;
 
         Parsed(String text, List<Attachment> attachments) {
-            this(text, attachments, new ArrayList<>());
+            this(text, attachments, new ArrayList<>(),
+                    new ArrayList<>());
         }
 
         Parsed(String text, List<Attachment> attachments,
                 List<String> options) {
+            this(text, attachments, options,
+                    new ArrayList<>());
+        }
+
+        Parsed(String text, List<Attachment> attachments,
+                List<String> options,
+                List<Object> segments) {
             this.text = text;
             this.attachments = attachments;
             this.options = options;
+            this.segments = segments;
         }
     }
 
@@ -141,6 +156,8 @@ final class ChatAttachments {
         // wav jumped ahead of an earlier markdown mp3).
         String text = raw == null ? "" : raw;
         List<Attachment> out = new ArrayList<>();
+        List<Object> segments = new ArrayList<>();
+        List<String> options = new ArrayList<>();
         StringBuilder kept = new StringBuilder();
         int pos = 0;
         while (pos < text.length()) {
@@ -159,26 +176,27 @@ final class ChatAttachments {
             }
             if (best == null) break;
             kept.append(text, pos, best.start());
+            Attachment attachment = null;
             if (bestKind == 0) {
-                out.add(new Attachment(
+                attachment = new Attachment(
                         kindOf(best.group(1), best.group(2),
                                 best.group(3)),
                         best.group(2),
-                        normalizeRef(best.group(3).trim()), ""));
+                        normalizeRef(best.group(3).trim()), "");
             } else if (bestKind == 1) {
                 String ref = best.group(2).trim();
-                out.add(new Attachment(
+                attachment = new Attachment(
                         kindOf("image", "", ref), "",
                         normalizeRef(ref),
-                        best.group(1).trim()));
+                        best.group(1).trim());
             } else if (bestKind == 2) {
                 String label = best.group(1).trim();
                 String ref = best.group(2).trim();
                 String kind = kindOf("", "", ref);
                 if (ref.startsWith("sandbox://")
                         || !"file".equals(kind)) {
-                    out.add(new Attachment(kind, "",
-                            normalizeRef(ref), label));
+                    attachment = new Attachment(kind, "",
+                            normalizeRef(ref), label);
                 } else {
                     // Plain web link: keep label + URL so
                     // the bubble linkifier makes it
@@ -187,26 +205,48 @@ final class ChatAttachments {
                 }
             } else {
                 String ref = best.group();
-                out.add(new Attachment(
+                attachment = new Attachment(
                         kindOf("", "", ref), "",
-                        normalizeRef(ref), ""));
+                        normalizeRef(ref), "");
+            }
+            if (attachment != null) {
+                flushSegment(kept, segments, options);
+                out.add(attachment);
+                segments.add(attachment);
             }
             pos = best.end();
         }
         kept.append(text, pos, text.length());
+        flushSegment(kept, segments, options);
+        StringBuilder joined = new StringBuilder();
+        for (Object segment : segments) {
+            if (segment instanceof String) {
+                if (joined.length() > 0) {
+                    joined.append("\n\n");
+                }
+                joined.append((String) segment);
+            }
+        }
+        return new Parsed(joined.toString(), out, options,
+                segments);
+    }
+
+    private static void flushSegment(StringBuilder kept,
+            List<Object> segments, List<String> options) {
+        options.addAll(extractOptions(kept));
         // quoteReplacement: a bare backslash-n
         // replacement is read by Matcher as an
         // escaped 'n', turning blank lines into
         // literal "nn" in the bubble (found by
         // FelisPathsTest, 2026-12-25).
-        List<String> options = extractOptions(kept);
         String cleaned = kept.toString()
-                .replaceAll("[ \\t]+\\n",
+                .replaceAll("[ \t]+\n",
                         Matcher.quoteReplacement("\n"))
-                .replaceAll("\\n{3,}",
+                .replaceAll("\n{3,}",
                         Matcher.quoteReplacement("\n\n"))
                 .trim();
-        return new Parsed(cleaned, out, options);
+        kept.setLength(0);
+        if (!cleaned.isEmpty()) segments.add(cleaned);
     }
 
     /** True when the message is only audio attachments

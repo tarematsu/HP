@@ -191,6 +191,41 @@ async function loadState(
   }
 }
 
+// Attachment refs ride inside message text. Longest-wins
+// dedupe must union them, never erase: an attachment-only
+// copy arriving after the text final was dropped as
+// "shorter", and a longer text final replaced a stored
+// ref-only copy, so media vanished from the tab
+// (2026-12-26 report).
+function attachmentRefs(text: string): string[] {
+  const refs: string[] = [];
+  const add = (raw: string) => {
+    const ref = raw.replace(/^sandbox:\/\//, "")
+      .replace(/^~\//, "").replace(/^workspace\//, "")
+      .split("?")[0];
+    if (ref && !refs.includes(ref)) refs.push(ref);
+  };
+  for (const m of text.matchAll(
+      /sandbox:\/\/[^\s<>")\]]+/g)) add(m[0]);
+  for (const m of text.matchAll(
+      /\[(?:image|video|audio|file|document):[^\s\]]+\s+([^\]]+)\]/g)) {
+    add(m[1].trim());
+  }
+  return refs;
+}
+
+function mergeAttachmentRefs(base: string,
+    other: string): string {
+  let result = base;
+  for (const ref of attachmentRefs(other)) {
+    if (result.includes(ref)) continue;
+    const name = ref.split("/").pop() ?? ref;
+    const line = `![${name}](sandbox://workspace/${ref})`;
+    result = result ? `${result}\n${line}` : line;
+  }
+  return result;
+}
+
 interface FelisVoiceChunk {
   vseq: number; id: string; idx: number;
   text: string; ts: number; audio?: boolean;
@@ -439,17 +474,24 @@ export async function receiveFelisInbox(
         loadPartial(env), loadState(env),
       ]);
       const final = state.messages.find(m => m.id === id);
+      const missingRefs = (holder: string) =>
+        mergeAttachmentRefs(holder, text) !== holder;
       const stale = (current !== null
           && (rev < current.rev
             || (current.id === id
               && current.text.length >= text.length
-              && current.text.startsWith(text))))
+              && current.text.startsWith(text)
+              && !missingRefs(current.text))))
         // A late partial must not resurrect a message the
         // final already completed at >= this length; a
         // longer partial is a live continuation, keep it.
+        // A partial carrying attachment refs the final
+        // lacks is not stale either: dropping it erased
+        // the media (2026-12-26).
         || (final !== undefined
           && final.text.length >= text.length
-          && final.text.startsWith(text));
+          && final.text.startsWith(text)
+          && !missingRefs(final.text));
       if (!stale) {
         await env.DATA_BUCKET.put(PARTIAL_KEY, JSON.stringify(
           { id, text, ts, rev }),
@@ -471,7 +513,18 @@ export async function receiveFelisInbox(
     ? body.audio_b64 : "";
   const existing = state.messages.find(m => m.id === id);
   if (existing) {
-    if (text.length <= existing.text.length) {
+    // Union attachment refs both ways: the longer copy
+    // wins for text, but refs only the shorter copy
+    // carries (attachment-only event) still land.
+    const bodyLength = (value: string) => value
+      .replace(/!\[[^\]]*\]\(sandbox:\/\/[^)]+\)/g, "")
+      .replace(/\[(?:image|video|audio|file|document):[^\]]+\]/g, "")
+      .trim().length;
+    const mergedText = bodyLength(text)
+        > bodyLength(existing.text)
+      ? mergeAttachmentRefs(text, existing.text)
+      : mergeAttachmentRefs(existing.text, text);
+    if (mergedText === existing.text) {
       return json({ ok: true, seq: existing.seq, deduped: true });
     }
     // Continuation of an already-posted segment: grow the
@@ -479,7 +532,7 @@ export async function receiveFelisInbox(
     // resident notification/voice path does not re-fire;
     // state.seq still bumps so history long-polls (whose
     // stamp carries felisSeq) return the completed text.
-    existing.text = text;
+    existing.text = mergedText;
     if (audioB64) existing.audio = true;
     if (voiceChunks) existing.voiceChunks = voiceChunks;
     if (speaker) existing.speaker = speaker;
@@ -500,7 +553,8 @@ export async function receiveFelisInbox(
       await env.DATA_BUCKET.put(KEY, JSON.stringify(state), {
         httpMetadata: { contentType: "application/json" },
       });
-      await clearPartialIfDone(env, id, text.length);
+      await clearPartialIfDone(env, id,
+        mergedText.length);
     }
     return json({ ok: true, seq: existing.seq, updated: true });
   }
@@ -756,7 +810,9 @@ export async function readFelisHistory(
         : undefined;
       const showPartial = partial !== null
         && (partialFinal === undefined
-          || partial.text.length > partialFinal.text.length);
+          || partial.text.length > partialFinal.text.length
+          || mergeAttachmentRefs(partialFinal.text,
+              partial.text) !== partialFinal.text);
       const messages = [
         ...felis.messages
           .filter(m => !(showPartial
@@ -775,7 +831,9 @@ export async function readFelisHistory(
         ...(showPartial && partial
           ? [{ role: "felis",
               seq: partialFinal?.seq ?? felis.seq + 1,
-              id: partial.id, text: partial.text,
+              id: partial.id,
+              text: mergeAttachmentRefs(partial.text,
+                partialFinal?.text ?? ""),
               ts: partialFinal?.ts ?? partial.ts,
               partial: true }]
           : []),

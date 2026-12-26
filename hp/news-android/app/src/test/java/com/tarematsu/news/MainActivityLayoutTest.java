@@ -4428,6 +4428,76 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void attachmentOrderResolutionAndRefUnion() {
+        // Segments keep appearance order across kinds
+        // (2026-12-26: image/video/audio/text reordered).
+        ChatAttachments.Parsed parsed = ChatAttachments.parse(
+                "![a](sandbox://workspace/a.png)\n"
+                        + "途中だよ\n"
+                        + "[v](sandbox://workspace/b.mp4)\n"
+                        + "![c](sandbox://workspace/c.png)\n"
+                        + "[m](sandbox://workspace/d.mp3)\n"
+                        + "おわり");
+        assertEquals(6, parsed.segments.size());
+        assertEquals("a.png",
+                ((ChatAttachments.Attachment)
+                        parsed.segments.get(0)).ref);
+        assertEquals("途中だよ", parsed.segments.get(1));
+        assertEquals("video", ((ChatAttachments.Attachment)
+                parsed.segments.get(2)).kind);
+        assertEquals("image", ((ChatAttachments.Attachment)
+                parsed.segments.get(3)).kind);
+        assertEquals("audio", ((ChatAttachments.Attachment)
+                parsed.segments.get(4)).kind);
+        assertEquals("おわり", parsed.segments.get(5));
+        // Decode target: 2048 long edge, never the old
+        // power-of-two collapse (2560 -> 640).
+        assertEquals(2048, MuseChatViewer
+                .attachmentTargetSize(2560, 1440)[0]);
+        assertEquals(1152, MuseChatViewer
+                .attachmentTargetSize(2560, 1440)[1]);
+        assertEquals(1920, MuseChatViewer
+                .attachmentTargetSize(1920, 1080)[0]);
+        assertEquals(2048, MuseChatViewer
+                .attachmentTargetSize(1080, 2400)[1]);
+        // Ref union: a text-only final must not erase a
+        // ref-only copy of the same message, and same-id
+        // copies in one fetch collapse to one bubble.
+        long now = System.currentTimeMillis();
+        java.util.List<MuseChatViewer.Message> merged =
+                MuseChatViewer.mergeFetched(
+                        java.util.List.of(
+                                new MuseChatViewer.Message(
+                                        "felis",
+                                        "![a.png](sandbox://"
+                                                + "workspace/"
+                                                + "a.png)",
+                                        now, false, false,
+                                        "m1")),
+                        java.util.List.of(
+                                new MuseChatViewer.Message(
+                                        "felis",
+                                        "できたよ、見てね。",
+                                        now, false, false,
+                                        "m1")));
+        assertEquals(1, merged.size());
+        assertTrue(merged.get(0).text.contains("a.png"));
+        assertTrue(merged.get(0).text.contains("できたよ"));
+        merged = MuseChatViewer.mergeFetched(
+                java.util.List.of(), java.util.List.of(
+                        new MuseChatViewer.Message(
+                                "felis", "できたよ。",
+                                now, false, false, "m2"),
+                        new MuseChatViewer.Message(
+                                "felis",
+                                "![b.mp4](sandbox://"
+                                        + "workspace/b.mp4)",
+                                now, false, false, "m2")));
+        assertEquals(1, merged.size());
+        assertTrue(merged.get(0).text.contains("b.mp4"));
+    }
+
+    @Test
     public void chatAttachmentRefsParseOutOfText() {
         // User upload shape seen in history (2026-12-25).
         ChatAttachments.Parsed user = ChatAttachments.parse(

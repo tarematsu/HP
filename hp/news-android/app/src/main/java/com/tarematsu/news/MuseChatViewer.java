@@ -7,9 +7,11 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.provider.OpenableColumns;
 import android.util.Base64;
+import android.util.LruCache;
 import android.webkit.MimeTypeMap;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -56,6 +58,7 @@ import java.net.URLEncoder;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -451,12 +454,15 @@ final class MuseChatViewer {
     // Attachment images: memory-only cache (privacy: chat
     // media never lands on disk except a file the user
     // explicitly taps to open).
-    private final Map<String, Bitmap> imageCache =
-            new LinkedHashMap<String, Bitmap>(16, 0.75f, true) {
+    // Byte-bounded: full-resolution attachment bitmaps
+    // (2048px long edge) run ~12MB each, so a count cap
+    // alone could hold 150MB+ (2026-12-26).
+    private final LruCache<String, Bitmap> imageCache =
+            new LruCache<String, Bitmap>(48 * 1024 * 1024) {
                 @Override
-                protected boolean removeEldestEntry(
-                        Map.Entry<String, Bitmap> eldest) {
-                    return size() > 12;
+                protected int sizeOf(String key,
+                        Bitmap bitmap) {
+                    return bitmap.getByteCount();
                 }
             };
     private MediaPlayer audioPlayer;
@@ -1397,60 +1403,88 @@ final class MuseChatViewer {
         ChatAttachments.Parsed parsed =
                 ChatAttachments.parse(message.text);
         TextView body = tv("", 15, INK, false);
-        body.setText(user
-                ? ChatMarkdown.render(parsed.text)
-                : indentFirstLine(
-                        ChatMarkdown.render(parsed.text),
-                        dp(15)));
-        body.setLinkTextColor(BLUE);
-        body.setMovementMethod(new LinkAwareMovementMethod());
-        makeSelectable(body, message.text);
-        body.setPadding(dp(14), dp(10), dp(14), dp(10));
-        body.setBackground(bubbleBg(user ? USER_BG
-                : sakura ? SAKURA_BG : FELIS_BG));
-        body.setMaxWidth(dp(bubbleMaxWidthDp(
-                screenWidthDp(), user)));
-        LinearLayout.LayoutParams bodyParams =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        bodyParams.gravity = user ? Gravity.END : Gravity.START;
-        if (!parsed.text.isEmpty()
-                || parsed.attachments.isEmpty()) {
-            content.addView(body, bodyParams);
-        }
-        // Multiple images in one message sit side by side
-        // in a horizontally scrollable strip instead of
-        // stacking vertically (2026-12-25 user request).
-        // The strip takes the first image's place; other
-        // attachment kinds keep their order around it.
-        List<ChatAttachments.Attachment> images =
-                imagesOf(parsed.attachments);
-        boolean stripAdded = false;
-        for (ChatAttachments.Attachment attachment
-                : parsed.attachments) {
-            boolean isImage = "image".equals(attachment.kind);
-            if (isImage && images.size() >= 2) {
-                if (stripAdded) continue;
-                stripAdded = true;
-                LinearLayout.LayoutParams params =
-                        new LinearLayout.LayoutParams(
-                                dp(bubbleMaxWidthDp(
-                                        screenWidthDp(), user)),
-                                ViewGroup.LayoutParams.WRAP_CONTENT);
-                params.topMargin = dp(6);
-                params.gravity =
-                        user ? Gravity.END : Gravity.START;
-                content.addView(imageStrip(images), params);
-                continue;
+        // Render segments in appearance order: text runs
+        // and attachments interleaved as written. Only a
+        // consecutive run of images forms the horizontal
+        // strip; grouping every image in the message
+        // pulled later images ahead of interleaved
+        // video/audio/text (2026-12-26 order report).
+        boolean firstView = true;
+        boolean bodyUsed = false;
+        List<Object> segments = parsed.segments.isEmpty()
+                ? java.util.Collections.singletonList(
+                        (Object) parsed.text)
+                : parsed.segments;
+        for (int i = 0; i < segments.size(); i++) {
+            Object segment = segments.get(i);
+            View view;
+            boolean strip = false;
+            if (segment instanceof String) {
+                String run = (String) segment;
+                TextView textView = bodyUsed
+                        ? tv("", 15, INK, false) : body;
+                bodyUsed = true;
+                textView.setText(user
+                        ? ChatMarkdown.render(run)
+                        : indentFirstLine(
+                                ChatMarkdown.render(run),
+                                dp(15)));
+                textView.setLinkTextColor(BLUE);
+                textView.setMovementMethod(
+                        new LinkAwareMovementMethod());
+                makeSelectable(textView, message.text);
+                textView.setPadding(dp(14), dp(10),
+                        dp(14), dp(10));
+                textView.setBackground(bubbleBg(user
+                        ? USER_BG
+                        : sakura ? SAKURA_BG : FELIS_BG));
+                textView.setMaxWidth(dp(bubbleMaxWidthDp(
+                        screenWidthDp(), user)));
+                view = textView;
+            } else {
+                ChatAttachments.Attachment attachment =
+                        (ChatAttachments.Attachment) segment;
+                if ("image".equals(attachment.kind)) {
+                    List<ChatAttachments.Attachment> run =
+                            new ArrayList<>();
+                    int j = i;
+                    while (j < segments.size()
+                            && segments.get(j) instanceof
+                                    ChatAttachments
+                                            .Attachment
+                            && "image".equals(
+                                    ((ChatAttachments
+                                            .Attachment)
+                                            segments.get(j))
+                                            .kind)) {
+                        run.add((ChatAttachments.Attachment)
+                                segments.get(j));
+                        j++;
+                    }
+                    if (run.size() >= 2) {
+                        view = imageStrip(run);
+                        strip = true;
+                        i = j - 1;
+                    } else {
+                        view = attachmentView(attachment,
+                                user);
+                    }
+                } else {
+                    view = attachmentView(attachment, user);
+                }
             }
-            View view = attachmentView(attachment, user);
             LinearLayout.LayoutParams params =
                     new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-            params.gravity = user ? Gravity.END : Gravity.START;
-            params.topMargin = dp(6);
+                            strip ? dp(bubbleMaxWidthDp(
+                                    screenWidthDp(), user))
+                                    : ViewGroup.LayoutParams
+                                            .WRAP_CONTENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            params.gravity =
+                    user ? Gravity.END : Gravity.START;
+            if (!firstView) params.topMargin = dp(6);
+            firstView = false;
             content.addView(view, params);
         }
         // Choice buttons (2026-12-25 user request): a
@@ -1789,21 +1823,7 @@ final class MuseChatViewer {
             try {
                 byte[] bytes = fetchBytes(attachment,
                         16 * 1024 * 1024);
-                BitmapFactory.Options bounds =
-                        new BitmapFactory.Options();
-                bounds.inJustDecodeBounds = true;
-                BitmapFactory.decodeByteArray(bytes, 0,
-                        bytes.length, bounds);
-                int sample = 1;
-                while (bounds.outWidth / sample > 1080
-                        || bounds.outHeight / sample > 1080) {
-                    sample *= 2;
-                }
-                BitmapFactory.Options options =
-                        new BitmapFactory.Options();
-                options.inSampleSize = sample;
-                bitmap = BitmapFactory.decodeByteArray(bytes, 0,
-                        bytes.length, options);
+                bitmap = decodeAttachmentImage(bytes);
             } catch (Exception ignored) {
             }
             Bitmap result = bitmap;
@@ -1828,6 +1848,77 @@ final class MuseChatViewer {
                 }
             });
         }, "chat-image-load").start();
+    }
+
+    /** Long-edge cap for attachment bitmaps: bubble and
+     *  fullscreen share the bitmap, so it must stay sharp
+     *  full-screen. The old power-of-two sampling to
+     *  <=1080 turned a 2560px image into 640px and a
+     *  1920px one into 960px (2026-12-26 low-resolution
+     *  report); decode to an exact 2048px long edge. */
+    static final int ATTACH_IMAGE_MAX_PX = 2048;
+
+    static int[] attachmentTargetSize(int width,
+            int height) {
+        int longest = Math.max(width, height);
+        if (longest <= ATTACH_IMAGE_MAX_PX || longest <= 0) {
+            return new int[] {width, height};
+        }
+        double scale = (double) ATTACH_IMAGE_MAX_PX
+                / longest;
+        return new int[] {
+                Math.max(1, (int) Math.round(width * scale)),
+                Math.max(1, (int) Math.round(
+                        height * scale))};
+    }
+
+    static Bitmap decodeAttachmentImage(byte[] bytes)
+            throws Exception {
+        BitmapFactory.Options bounds =
+                new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0,
+                bytes.length, bounds);
+        int[] target = attachmentTargetSize(
+                bounds.outWidth, bounds.outHeight);
+        if (target[0] == bounds.outWidth
+                && target[1] == bounds.outHeight) {
+            return BitmapFactory.decodeByteArray(bytes, 0,
+                    bytes.length);
+        }
+        try {
+            ImageDecoder.Source source =
+                    ImageDecoder.createSource(
+                            ByteBuffer.wrap(bytes));
+            return ImageDecoder.decodeBitmap(source,
+                    (decoder, info, src) -> {
+                        decoder.setTargetSize(target[0],
+                                target[1]);
+                        decoder.setAllocator(ImageDecoder
+                                .ALLOCATOR_SOFTWARE);
+                    });
+        } catch (Exception ignored) {
+            // Fall through to sampled decode + exact scale.
+        }
+        int sample = 1;
+        while (Math.max(bounds.outWidth, bounds.outHeight)
+                / (sample * 2) >= ATTACH_IMAGE_MAX_PX) {
+            sample *= 2;
+        }
+        BitmapFactory.Options options =
+                new BitmapFactory.Options();
+        options.inSampleSize = sample;
+        Bitmap sampled = BitmapFactory.decodeByteArray(
+                bytes, 0, bytes.length, options);
+        if (sampled == null) return null;
+        if (sampled.getWidth() == target[0]
+                && sampled.getHeight() == target[1]) {
+            return sampled;
+        }
+        Bitmap scaled = Bitmap.createScaledBitmap(sampled,
+                target[0], target[1], true);
+        if (scaled != sampled) sampled.recycle();
+        return scaled;
     }
 
     private void showFullImage(Bitmap bitmap) {
@@ -2378,8 +2469,72 @@ final class MuseChatViewer {
                 System.currentTimeMillis());
     }
 
+    /** Append attachment refs present in {@code other}
+     *  but missing from {@code base}. Longest-wins merging
+     *  must never drop media: a ref-only copy and a
+     *  text-only copy of one message union instead of
+     *  the shorter/longer one erasing the other half
+     *  (2026-12-26 disappear report). */
+    static String preserveAttachmentRefs(String base,
+            String other) {
+        String result = base == null ? "" : base;
+        for (ChatAttachments.Attachment a
+                : ChatAttachments.parse(other).attachments) {
+            if (result.contains(a.ref)) continue;
+            String ref = a.isRemote() ? a.ref
+                    : "sandbox://workspace/" + a.ref;
+            String line = "![" + a.name() + "](" + ref + ")";
+            result = result.isEmpty() ? line
+                    : result + "\n" + line;
+        }
+        return result;
+    }
+
     static List<Message> mergeFetched(List<Message> previous,
             List<Message> fetched, long nowMs) {
+        // Collapse same-id copies inside one fetch (a
+        // partial beside its final, a ref-only copy beside
+        // the text) at the first copy's position, unioning
+        // text length and attachment refs, so one message
+        // never renders twice or out of order.
+        List<Message> deduped = new ArrayList<>();
+        for (Message next : fetched) {
+            Message seen = null;
+            int seenIndex = -1;
+            if (!next.id.isEmpty()) {
+                for (int i = 0; i < deduped.size(); i++) {
+                    if (next.id.equals(deduped.get(i).id)) {
+                        seen = deduped.get(i);
+                        seenIndex = i;
+                        break;
+                    }
+                }
+            }
+            if (seen == null) {
+                deduped.add(new Message(next.role, next.text,
+                        next.ts, next.pending, next.partial,
+                        next.id));
+            } else {
+                // Compare body text only: a ref-only copy
+                // is often longer than the caption, and
+                // raw-length wins dropped the body.
+                String longer = ChatAttachments.parse(
+                                next.text).text.length()
+                        > ChatAttachments.parse(
+                                seen.text).text.length()
+                        ? next.text : seen.text;
+                deduped.set(seenIndex, new Message(
+                        seen.role,
+                        preserveAttachmentRefs(longer,
+                                longer == next.text
+                                        ? seen.text
+                                        : next.text),
+                        seen.ts, seen.pending,
+                        seen.partial && next.partial,
+                        seen.id));
+            }
+        }
+        fetched = deduped;
         List<Message> out = new ArrayList<>();
         for (Message next : fetched) {
             if (next.partial && !next.id.isEmpty()) {
@@ -2399,13 +2554,26 @@ final class MuseChatViewer {
             Message best = next;
             if (!next.id.isEmpty()) {
                 for (Message prev : previous) {
-                    if (next.id.equals(prev.id)
-                            && prev.text.length()
+                    if (!next.id.equals(prev.id)) continue;
+                    if (prev.text.length()
                                 > best.text.length()
-                            && prev.text.startsWith(best.text)) {
-                        best = new Message(next.role, prev.text,
+                            && prev.text.startsWith(
+                                    ChatAttachments.parse(
+                                            best.text).text)) {
+                        best = new Message(next.role,
+                                preserveAttachmentRefs(
+                                        prev.text, best.text),
                                 next.ts, false,
                                 next.partial, next.id);
+                    } else {
+                        String union =
+                                preserveAttachmentRefs(
+                                        best.text, prev.text);
+                        if (!union.equals(best.text)) {
+                            best = new Message(next.role,
+                                    union, next.ts, false,
+                                    next.partial, next.id);
+                        }
                     }
                 }
             }

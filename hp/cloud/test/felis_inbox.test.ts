@@ -578,4 +578,42 @@ describe("felis inbox", () => {
       id: "s1", idx: -1, text: "x", voice_chunk: true,
     }), env)).status).toBe(400);
   });
+
+  it("unions attachment refs across same-id copies",
+      async () => {
+    // 2026-12-26: media vanished when a ref-only copy
+    // and a text final raced under one id.
+    const env = makeEnv();
+    await receiveFelisInbox(post({
+      id: "m1", text: "できたよ、見てね。長めの本文だよ。",
+    }), env);
+    const refOnly = await (await receiveFelisInbox(post({
+      id: "m1",
+      text: "![a.png](sandbox://workspace/a.png)",
+    }), env)).json() as { deduped?: boolean };
+    expect(refOnly.deduped).toBeUndefined();
+    let all = await (await readFelisInbox(get(0), env))
+      .json() as { messages: Array<{ text: string }> };
+    expect(all.messages).toHaveLength(1);
+    expect(all.messages[0]?.text).toContain("a.png");
+    expect(all.messages[0]?.text).toContain("できたよ");
+    // Reverse order: ref-only first, longer text after.
+    await receiveFelisInbox(post({
+      id: "m2",
+      text: "![b.mp4](sandbox://workspace/b.mp4)",
+    }), env);
+    await receiveFelisInbox(post({
+      id: "m2", text: "動画だよ、再生してみてね。",
+    }), env);
+    all = await (await readFelisInbox(get(0), env))
+      .json() as { messages: Array<{ text: string }> };
+    expect(all.messages).toHaveLength(2);
+    expect(all.messages[1]?.text).toContain("b.mp4");
+    expect(all.messages[1]?.text).toContain("動画だよ");
+    // Exact repost still dedupes.
+    const again = await (await receiveFelisInbox(post({
+      id: "m2", text: "動画だよ、再生してみてね。",
+    }), env)).json() as { deduped?: boolean };
+    expect(again.deduped).toBe(true);
+  });
 });

@@ -24,6 +24,12 @@ check() { # label, grep-pattern, file, want: present|absent
 check "bubble selectable" "setTextIsSelectable(true)" MuseChatViewer.java present
 check "long-press focus grant" "setOnLongClickListener" MuseChatViewer.java present
 check "no LinkMovementMethod" "method.LinkMovementMethod" MuseChatViewer.java absent
+# Attachment order/resolution (2026-12-26): segments in
+# appearance order, 2048px decode, ref-preserving merge.
+check "attachment segments" "Render segments in appearance order" MuseChatViewer.java present
+check "attachment 2048 decode" "ATTACH_IMAGE_MAX_PX = 2048" MuseChatViewer.java present
+check "attachment ref union" "preserveAttachmentRefs" MuseChatViewer.java present
+check "no 1080 sample collapse" "outWidth / sample > 1080" MuseChatViewer.java absent
 # TTS queue wedge: player must be rooted + watchdog.
 check "rooted voice player" "static MediaPlayer currentPlayer" FelisInbox.java present
 check "voice watchdog" "postDelayed(done" FelisInbox.java present
