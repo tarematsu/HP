@@ -500,6 +500,16 @@ final class MuseChatViewer {
     // recognition and drops the microphone FGS type.
     static final int REQUEST_MIC = 4211;
     static final long VOICE_SILENCE_SEND_MS = 1_200;
+    // Recognizer finalize wait. 700/400ms (1.8.278,
+    // softened to 900/600ms in 1.8.280) clipped
+    // utterance tails and split one phrase into
+    // fragments that each auto-sent (2026-12-27
+    // report). Back to 1500/1000ms; the adaptive
+    // auto-send cutoff below keeps the speed.
+    // Shared with the home screen recognizer.
+    static final long VOICE_COMPLETE_SILENCE_MS = 1_500;
+    static final long VOICE_POSSIBLY_COMPLETE_SILENCE_MS =
+            1_000;
     static final int VOICE_MIN_CHARS = 2;
     private android.speech.SpeechRecognizer recognizer;
     // On-device first; flipped on network/language
@@ -958,16 +968,16 @@ final class MuseChatViewer {
                     android.speech.RecognizerIntent
                             .FORMATTING_OPTIMIZE_QUALITY);
         }
-        // Faster reading (2026-12-27 user request):
-        // finalize after a short silence instead of the
-        // recognizer defaults. Honored by the on-device
+        // Finalize wait (see the constants): long
+        // enough that a natural pause does not split
+        // the utterance. Honored by the on-device
         // recognizer; ignored harmlessly elsewhere.
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                900L);
+                VOICE_COMPLETE_SILENCE_MS);
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                600L);
+                VOICE_POSSIBLY_COMPLETE_SILENCE_MS);
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
                 0L);

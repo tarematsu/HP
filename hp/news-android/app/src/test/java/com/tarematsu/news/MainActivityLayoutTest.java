@@ -8145,6 +8145,13 @@ public class MainActivityLayoutTest {
                         "ただいま"));
         assertEquals(1200L,
                 MuseChatViewer.voiceSilenceDelayMs(null));
+        // Finalize wait back up (2026-12-27): the
+        // 900/600ms speed-up split phrases into
+        // fragments; adaptive cutoff above is kept.
+        assertEquals(1500L, MuseChatViewer
+                .VOICE_COMPLETE_SILENCE_MS);
+        assertEquals(1000L, MuseChatViewer
+                .VOICE_POSSIBLY_COMPLETE_SILENCE_MS);
         assertEquals(150L,
                 MuseChatViewer.voiceRestartDelay(0));
         assertEquals(1200L,

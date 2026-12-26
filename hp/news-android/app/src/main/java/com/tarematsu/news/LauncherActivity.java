@@ -454,10 +454,11 @@ public class LauncherActivity extends Activity {
         }
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                900L);
+                MuseChatViewer.VOICE_COMPLETE_SILENCE_MS);
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                600L);
+                MuseChatViewer
+                        .VOICE_POSSIBLY_COMPLETE_SILENCE_MS);
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
                 0L);
