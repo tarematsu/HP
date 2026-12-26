@@ -355,8 +355,9 @@ public class MainActivity extends Activity {
         KakuyomuViewer.SOURCE, XXX_SOURCE,
     };
     static final String[] NEWS_SERVICES = {
-        YAHOO_SOURCE, "5chまとめ", "匿名はてな", "Qiita", "Zenn",
-        "Togetter", "Gigazine", "デイリーポータルZ", "NHK特集",
+        YAHOO_SOURCE, "AI", "5chまとめ", "匿名はてな", "Qiita",
+        "Zenn", "Togetter", "Gigazine", "デイリーポータルZ",
+        "NHK特集",
     };
     static final String DEFAULT_SOURCE = YAHOO_SOURCE;
     private String selectedSource = DEFAULT_SOURCE;

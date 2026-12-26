@@ -843,8 +843,9 @@ public class MainActivityLayoutTest {
         // ニュース; the bottom nav has seven tabs.
         assertEquals("ニュース", MainActivity.SOURCES[2]);
         assertEquals(7, MainActivity.SOURCES.length);
-        assertEquals("[Yahoo!, 5chまとめ, 匿名はてな, Qiita, Zenn,"
-                + " Togetter, Gigazine, デイリーポータルZ, NHK特集]",
+        assertEquals("[Yahoo!, AI, 5chまとめ, 匿名はてな, Qiita,"
+                + " Zenn, Togetter, Gigazine, デイリーポータルZ,"
+                + " NHK特集]",
                 java.util.Arrays.toString(
                         MainActivity.NEWS_SERVICES));
         TextView tab = null;
@@ -1023,7 +1024,7 @@ public class MainActivityLayoutTest {
         assertNotNull("list missing", list);
         layout(activity);
         long t = android.os.SystemClock.uptimeMillis();
-        // Swipe left: Yahoo! -> 5chまとめ (service movement only;
+        // Swipe left: Yahoo! -> AI (service movement only;
         // Yahoo! genres are sheet-only).
         dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
                 t, 500f, 500f);
@@ -1035,16 +1036,16 @@ public class MainActivityLayoutTest {
                 t + 32, 200f, 510f);
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        assertNotNull("swipe left should select 5chまとめ",
-                findText(activity, "5chまとめ"));
+        assertNotNull("swipe left should select AI",
+                findText(activity, "AI"));
         // Carousel: after the swipe the new selected tab has
         // shifted into the same screen center.
         shadowOf(Looper.getMainLooper()).idleFor(400,
                 java.util.concurrent.TimeUnit.MILLISECONDS);
-        assertTabCentered(activity, "5chまとめ");
+        assertTabCentered(activity, "AI");
         assertTrue("swipe must not open the article",
                 findContaining(activity, "十分な長さの本文です") == null);
-        // Swipe right on the new list: 5chまとめ -> Yahoo!.
+        // Swipe right on the new list: AI -> Yahoo!.
         list = findView(activity, android.widget.ListView.class);
         assertNotNull("list missing after swipe", list);
         layout(activity);
@@ -2215,11 +2216,11 @@ public class MainActivityLayoutTest {
         }
         assertEquals(8, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(1)));
-        assertEquals(5, NewsStore.backgroundBatchSize(
+        assertEquals(6, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(3)));
-        assertEquals(5, NewsStore.backgroundBatchSize(
+        assertEquals(6, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(6)));
-        assertEquals(5, NewsStore.backgroundBatchSize(
+        assertEquals(6, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(12)));
         assertEquals(0, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(0)));
@@ -3536,7 +3537,7 @@ public class MainActivityLayoutTest {
         // + 天気 1, no duplicates.
         // Removed genres/subcategories leave auto-refresh.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 15);
+                keys.size() == 16);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
@@ -5058,7 +5059,8 @@ public class MainActivityLayoutTest {
                 {"5chまとめ", "総合"}, {"Gigazine", "新着"},
                 {"Qiita", "人気"}, {"Zenn", "Tech"},
                 {"Togetter", "注目"}, {"匿名はてな", "人気＋注目"},
-                {"デイリーポータルZ", "新着"}, {"NHK特集", "深掘り"}};
+                {"デイリーポータルZ", "新着"}, {"NHK特集", "深掘り"},
+                {"AI", "まとめ"}};
         for (String[] entry : representative) {
             String source = entry[0];
             String[] labels = NewsStore.sourceCategoryLabels(source);
@@ -5080,12 +5082,14 @@ public class MainActivityLayoutTest {
                 NewsStore.sourceCategoryLabels("メール").length);
         // ニュース swipe always moves between services; Yahoo!
         // re-enters at 主要 (its only feed).
-        assertEquals("5chまとめ", MainActivity.newsSwipeTarget(
+        assertEquals("AI", MainActivity.newsSwipeTarget(
                 "Yahoo!", "主要", 1)[0]);
-        assertEquals("総合", MainActivity.newsSwipeTarget(
+        assertEquals("まとめ", MainActivity.newsSwipeTarget(
                 "Yahoo!", "主要", 1)[1]);
+        assertEquals("5chまとめ", MainActivity.newsSwipeTarget(
+                "AI", "まとめ", 1)[0]);
         String[] back = MainActivity.newsSwipeTarget(
-                "5chまとめ", "総合", -1);
+                "AI", "まとめ", -1);
         assertEquals("Yahoo!", back[0]);
         assertEquals("主要", back[1]);
         assertTrue("clamped at Yahoo! 主要",
@@ -7934,5 +7938,29 @@ public class MainActivityLayoutTest {
                 .renderWindow(all, true).size());
         assertEquals(3, MuseChatViewer.renderWindow(
                 all.subList(0, 3), false).size());
+    }
+
+    @Test
+    public void aiNewsDigestRows() throws Exception {
+        // AI category rows arrive complete: rank title,
+        // summary body with source links, no comments.
+        org.json.JSONObject payload = new org.json.JSONObject(
+                "{\"items\":[{\"rank\":1,\"title\":\"話題\","
+                + "\"summary\":\"要約本文\",\"outlets\":3,"
+                + "\"articles\":5,\"newest\":1766700000,"
+                + "\"sources\":[{\"outlet\":\"NHK\","
+                + "\"title\":\"元記事\","
+                + "\"url\":\"https://example.com/a\","
+                + "\"epoch\":1766700000}]}]}");
+        java.util.List<org.json.JSONObject> rows =
+                NewsStore.parseAiNewsDigest(payload);
+        assertEquals(1, rows.size());
+        assertEquals("1位 話題", rows.get(0).optString("title"));
+        assertEquals("AI", rows.get(0).optString("category"));
+        assertTrue(rows.get(0).optString("body")
+                .contains("要約本文"));
+        assertTrue(rows.get(0).optString("body")
+                .contains("https://example.com/a"));
+        assertTrue(rows.get(0).optBoolean("commentsDisabled"));
     }
 }

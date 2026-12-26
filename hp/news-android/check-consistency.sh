@@ -288,6 +288,11 @@ check "time right row" "bubbleRow.addView(meta" MuseChatViewer.java present
 check "time right content" "bubbleRow.addView(content" MuseChatViewer.java present
 check "time width reserve" "bubbleMaxWidthDp" MuseChatViewer.java present
 check "time not under bubble" "wrap.addView(meta" MuseChatViewer.java absent
+
+# AI news category (2026-12-26)
+check "ai news category" 'YAHOO_SOURCE, "AI"' MainActivity.java present
+check "ai news fetch" "fetchAiNewsItems" NewsStore.java present
+check "ai news route" "aiNewsUrl" Routes.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

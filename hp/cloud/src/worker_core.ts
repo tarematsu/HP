@@ -29,6 +29,7 @@ import {
 import { getDeviceSync } from "./device_sync";
 import { readCardUsage, receiveCardUsage } from "./card_usage";
 import { readTokenUsage, receiveTokenUsage } from "./token_usage";
+import { readAiNews, receiveAiNews } from "./ai_news";
 import { readOutfit } from "./outfit";
 import { kurashiUpdateApk, kurashiUpdateManifest } from "./kurashi_update";
 import { readAssets, receiveAssets } from "./assets";
@@ -516,6 +517,23 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return request.method === "POST"
       ? receiveTokenUsage(request, env)
       : readTokenUsage(request, env);
+  }
+
+  if (path === "/v1/ai-news") {
+    if (!["GET", "POST"].includes(request.method)) {
+      return methodNotAllowed(["GET", "POST"]);
+    }
+    // AI news digest for the kurashi ニュース AI category:
+    // the VM summariser job writes with ASSETS_TOKEN, the
+    // app reads as a paired device. R2 only, no D1 rows.
+    if (request.method === "POST"
+        ? !authorizedAssetsWrite(request, env)
+        : !await authorizedAssetsRead(request, env)) {
+      return unauthorized();
+    }
+    return request.method === "POST"
+      ? receiveAiNews(request, env)
+      : readAiNews(request, env);
   }
 
   if (path.startsWith("/v1/outfit/")) {

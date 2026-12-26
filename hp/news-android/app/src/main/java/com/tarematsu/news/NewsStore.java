@@ -71,7 +71,7 @@ final class NewsStore {
      */
     static final String[] EXTERNAL_SOURCES = {
         "5chまとめ", "Gigazine", "Qiita", "Zenn", "Togetter",
-        "匿名はてな", "デイリーポータルZ", "NHK特集",
+        "匿名はてな", "デイリーポータルZ", "NHK特集", "AI",
         "資産", "メール", "天気",
     };
 
@@ -98,6 +98,7 @@ final class NewsStore {
         {{"人気＋注目", ""}},
         {{"新着", ""}},
         {{"深掘り", ""}},
+        {{"まとめ", ""}},
         {{"資産", ""}, {"支出", "spent"},
          {"口座引き落とし", "payments"}, {"株価", "market"}},
         {{"受信トレイ", ""}},
@@ -3373,7 +3374,8 @@ final class NewsStore {
         // wholesale below so stale rows do not linger.
         boolean assetSnapshot = "資産".equals(sourceOfKey(category))
                 || "メール".equals(sourceOfKey(category))
-                || "天気".equals(sourceOfKey(category));
+                || "天気".equals(sourceOfKey(category))
+                || "AI".equals(sourceOfKey(category));
         if (!assetSnapshot && items.size() > EXTERNAL_FETCH_ARTICLES) {
             items = new ArrayList<>(
                     items.subList(0, EXTERNAL_FETCH_ARTICLES));
@@ -3458,7 +3460,8 @@ final class NewsStore {
             }
             if ("メール".equals(sourceOfKey(category))
                     || "資産".equals(sourceOfKey(category))
-                    || "天気".equals(sourceOfKey(category))) {
+                    || "天気".equals(sourceOfKey(category))
+                    || "AI".equals(sourceOfKey(category))) {
                 // Snapshot rows are complete at fetch time;
                 // enrichExternal is a no-op for them, and 100
                 // pool tasks per mail refresh was pure overhead.
@@ -3614,6 +3617,8 @@ final class NewsStore {
             items = fetchMailItems(context);
         } else if ("天気".equals(source)) {
             items = fetchWeatherItems(context);
+        } else if ("AI".equals(source)) {
+            items = fetchAiNewsItems(context);
         } else if ("Gigazine".equals(source)) {
             items = parseGigazineRss(fetchFeedText(context,
                     "https://gigazine.net/news/rss_2.0/"));
@@ -8272,6 +8277,101 @@ final class NewsStore {
         return items;
     }
 
+
+    /**
+     * AI news digest from the cloud (2026-12-26): a VM
+     * script clusters many headline RSS feeds and the
+     * gaming-PC local LLM summarises the top stories of
+     * the last week; rows arrive complete (summary +
+     * source links) and replace wholesale like 天気.
+     */
+    private static List<JSONObject> fetchAiNewsItems(
+            Context context) throws Exception {
+        String token = Pairing.bearer(context);
+        if (token.isEmpty()) {
+            throw new java.io.IOException(
+                    "AIまとめを取得できません"
+                            + "（設定の端末ペアリングを確認）");
+        }
+        HttpURLConnection conn = (HttpURLConnection)
+                new URL(Routes.aiNewsUrl()).openConnection();
+        conn.setInstanceFollowRedirects(false);
+        conn.setRequestProperty("User-Agent", UA);
+        conn.setRequestProperty("Authorization",
+                "Bearer " + token);
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(15000);
+        boolean read = false;
+        try {
+            int status = conn.getResponseCode();
+            if (status == 404) {
+                throw new java.io.IOException(
+                        "AIまとめはまだありません");
+            }
+            if (status < 200 || status >= 300) {
+                throw new java.io.IOException("HTTP " + status);
+            }
+            String json;
+            try (InputStream in = conn.getInputStream()) {
+                json = new String(readAll(in, 512 * 1024),
+                        StandardCharsets.UTF_8);
+            }
+            read = true;
+            return parseAiNewsDigest(new JSONObject(json));
+        } finally {
+            if (!read) conn.disconnect();
+        }
+    }
+
+    /** Cloud digest payload -> AI category rows. */
+    static List<JSONObject> parseAiNewsDigest(
+            JSONObject payload) throws Exception {
+        List<JSONObject> items = new ArrayList<>();
+        JSONArray rows = payload.optJSONArray("items");
+        if (rows == null) return items;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            String title = row.optString("title").trim();
+            String summary = row.optString("summary").trim();
+            JSONArray sources = row.optJSONArray("sources");
+            if (title.isEmpty() || summary.isEmpty()
+                    || sources == null
+                    || sources.length() == 0) continue;
+            String firstUrl = sources.optJSONObject(0) == null
+                    ? "" : sources.optJSONObject(0)
+                            .optString("url");
+            long newest = row.optLong("newest", 0);
+            JSONObject item = externalItem("AI",
+                    row.optInt("rank", i + 1) + "位 " + title,
+                    firstUrl, "AIまとめ",
+                    newest > 0 ? newest * 1000 : 0);
+            StringBuilder body = new StringBuilder(summary);
+            body.append("\n\n")
+                    .append(row.optInt("outlets", 0))
+                    .append("媒体・")
+                    .append(row.optInt("articles", 0))
+                    .append("本の記事からAIがまとめました。")
+                    .append("\n\n出典:");
+            for (int j = 0; j < sources.length(); j++) {
+                JSONObject source = sources.optJSONObject(j);
+                if (source == null) continue;
+                body.append("\n・")
+                        .append(source.optString("outlet"))
+                        .append(": ")
+                        .append(source.optString("title"))
+                        .append("\n")
+                        .append(source.optString("url"));
+            }
+            item.put("description", summary);
+            item.put("body", body.toString());
+            item.put("commentsDisabled", true);
+            item.put("commentsExhausted", true);
+            items.add(item);
+        }
+        return items;
+    }
+
     private static JSONObject externalItem(String category, String title,
             String url, String source, long pubEpoch) throws Exception {
         JSONObject item = new JSONObject();
@@ -9470,6 +9570,9 @@ final class NewsStore {
         // composited radar image); nothing to enrich.
         String source = sourceOfKey(category);
         if ("天気".equals(source)) return;
+        // AI digest rows are complete at fetch time
+        // (summary + source links); nothing to enrich.
+        if ("AI".equals(source)) return;
         if ("Qiita".equals(source)) {
             enrichQiita(item);
         } else if ("Gigazine".equals(source)
