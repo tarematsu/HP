@@ -38,6 +38,10 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -57,8 +61,9 @@ import java.util.Set;
 /**
  * Minimal home launcher (2026-12-26 user request, chosen
  * over a widget and over basing on AOSP Launcher3 /
- * Lawnchair): home screen is Sakura (left) + Felis
- * (right) with speech bubbles, like the tablet panel;
+ * Lawnchair): home screen is Felis large in the
+ * centre (mesh-avatar rig, 2026-12-27 request;
+ * Sakura hidden for now) with a speech bubble;
  * the app drawer has two categories, よく使う and
  * あまり使わない, and the rare category stays hidden
  * until its header is tapped. Long-press an app to move
@@ -76,6 +81,12 @@ public class LauncherActivity extends Activity {
     private static final int MUTED = 0xCCFFFFFF;
     private static final int FELIS_BUBBLE = 0xFFF7DCE4;
     private static final int SAKURA_BUBBLE = 0xFF2E2440;
+    // Sakura hidden on home for now (2026-12-27):
+    // Felis alone, large, mesh-rigged. Flip back by
+    // restoring the pair row in showHome().
+    static final boolean SAKURA_ON_HOME = false;
+    static final String MESH_HOME_URL =
+            "file:///android_asset/mesh-home/index.html";
 
     private final Handler handler =
             new Handler(Looper.getMainLooper());
@@ -91,6 +102,8 @@ public class LauncherActivity extends Activity {
     private String query = "";
     private ImageView sakuraAvatar;
     private ImageView felisAvatar;
+    private WebView meshView;
+    private boolean meshReady;
     private final java.util.List<ObjectAnimator>
             breathing = new ArrayList<>();
     private boolean resumed;
@@ -495,6 +508,7 @@ public class LauncherActivity extends Activity {
         handler.post(clockTick);
         startBreathing();
         scheduleBlink();
+        setMeshPaused(drawerOpen);
         if (!drawerOpen) startHomeVoice();
     }
 
@@ -504,6 +518,7 @@ public class LauncherActivity extends Activity {
         handler.removeCallbacks(clockTick);
         handler.removeCallbacks(blinkTick);
         stopBreathing();
+        setMeshPaused(true);
         super.onPause();
     }
 
@@ -558,8 +573,7 @@ public class LauncherActivity extends Activity {
     private final Runnable blinkTick = new Runnable() {
         @Override public void run() {
             if (!resumed || drawerOpen) return;
-            blink(Math.random() < 0.5
-                    ? sakuraAvatar : felisAvatar);
+            blink(sakuraAvatar);
             scheduleBlink();
         }
     };
@@ -625,6 +639,7 @@ public class LauncherActivity extends Activity {
         if (!drawerOpen || transitioning) return;
         transitioning = true;
         drawerOpen = false;
+        setMeshPaused(false);
         startHomeVoice();
         rareExpanded = false;
         query = "";
@@ -685,26 +700,18 @@ public class LauncherActivity extends Activity {
         root.addView(dateView);
         updateClock();
 
-        // Bubbles above the pair: Sakura left, Felis right
-        // (same arrangement as the tablet panel).
+        // One bubble, Felis alone and large below it
+        // (Sakura hidden for now, 2026-12-27 request).
         LinearLayout bubbles = row();
         bubbles.setPadding(0, dp(28), 0, dp(8));
-        sakuraBubble = bubble(SAKURA_BUBBLE, TEXT);
+        sakuraBubble = null;
         felisBubble = bubble(FELIS_BUBBLE, 0xFF4A2438);
-        bubbles.addView(sakuraBubble, weight());
-        bubbles.addView(spacer(dp(12)));
         bubbles.addView(felisBubble, weight());
         root.addView(bubbles);
         refreshBubbles();
 
-        LinearLayout pair = row();
-        sakuraAvatar = avatar(R.drawable.sakura_home,
-                "サクラ");
-        felisAvatar = avatar(R.drawable.felis_home,
-                "フェリス");
-        pair.addView(sakuraAvatar, weight());
-        pair.addView(felisAvatar, weight());
-        root.addView(pair, new LinearLayout.LayoutParams(
+        sakuraAvatar = null;
+        root.addView(meshStage(), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         TextView hint = text("上にスワイプでアプリ一覧",
@@ -725,10 +732,8 @@ public class LauncherActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT));
         loadHomeBackground(bgView);
         // Entrance: bubbles pop, pair rises gently.
-        popIn(sakuraBubble, 60);
         popIn(felisBubble, 180);
-        popIn(sakuraAvatar, 0);
-        popIn(felisAvatar, 120);
+        popIn(felisAvatar, 0);
         handler.postDelayed(this::startBreathing, 450);
         scheduleBlink();
     }
@@ -825,6 +830,97 @@ public class LauncherActivity extends Activity {
                 ? BitmapFactory.decodeFile(path, options)
                 : BitmapFactory.decodeByteArray(
                         bytes, 0, bytes.length, options);
+    }
+
+
+    /** Large mesh-rigged Felis (2026-12-27 request):
+     *  static bust shows instantly (cache-first, no
+     *  flicker), the WebView mesh fades in over it only
+     *  after the element reports load; on error the
+     *  static picture simply stays. Idle motion gives
+     *  blink / breathing / hair sway / head turns, and
+     *  the element pauses itself off-screen; we also
+     *  pause it on drawer cover and activity pause for
+     *  battery. Tap opens the Felis app as before. */
+    private FrameLayout meshStage() {
+        FrameLayout stageView = new FrameLayout(this);
+        felisAvatar = avatar(R.drawable.felis_mesh_fallback,
+                "フェリス");
+        stageView.addView(felisAvatar,
+                new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT));
+        meshReady = false;
+        WebView web = new WebView(this);
+        meshView = web;
+        web.setBackgroundColor(Color.TRANSPARENT);
+        web.setAlpha(0f);
+        web.setContentDescription("フェリス");
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(false);
+        settings.setAllowFileAccess(true);
+        settings.setAllowContentAccess(false);
+        settings.setMediaPlaybackRequiresUserGesture(true);
+        settings.setSupportZoom(false);
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean onRenderProcessGone(
+                    WebView view,
+                    android.webkit.RenderProcessGoneDetail d) {
+                // Renderer died: keep the static picture.
+                meshReady = false;
+                if (meshView == view) meshView = null;
+                android.view.ViewParent parent =
+                        view.getParent();
+                if (parent instanceof android.view.ViewGroup) {
+                    ((android.view.ViewGroup) parent)
+                            .removeView(view);
+                }
+                view.destroy();
+                return true;
+            }
+        });
+        web.addJavascriptInterface(new Object() {
+            @JavascriptInterface public void ready() {
+                handler.post(() -> {
+                    if (meshView != web) return;
+                    meshReady = true;
+                    web.animate().alpha(1f)
+                            .setDuration(350).start();
+                });
+            }
+            @JavascriptInterface public void failed() {
+                handler.post(() -> {
+                    if (meshView == web) meshReady = false;
+                });
+            }
+            @JavascriptInterface public void tapped() {
+                handler.post(() -> tapBounce(
+                        felisAvatar,
+                        LauncherActivity.this::openFelis));
+            }
+        }, "AndroidMesh");
+        web.loadUrl(MESH_HOME_URL);
+        stageView.addView(web, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        return stageView;
+    }
+
+    private void setMeshPaused(boolean paused) {
+        WebView web = meshView;
+        if (web == null) return;
+        if (paused) {
+            web.evaluateJavascript(
+                    "window.meshPause&&window.meshPause()",
+                    null);
+            web.onPause();
+        } else {
+            web.onResume();
+            web.evaluateJavascript(
+                    "window.meshResume&&window.meshResume()",
+                    null);
+        }
     }
 
     private ImageView avatar(int res, String name) {
@@ -1113,6 +1209,7 @@ public class LauncherActivity extends Activity {
         if (drawerOpen || transitioning) return;
         transitioning = true;
         drawerOpen = true;
+        setMeshPaused(true);
         stopHomeVoice();
         stopBreathing();
         handler.removeCallbacks(blinkTick);
