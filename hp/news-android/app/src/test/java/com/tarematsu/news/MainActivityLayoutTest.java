@@ -4366,6 +4366,12 @@ public class MainActivityLayoutTest {
                 MuseChatViewer.speakerNameForRole("llmjp"));
         assertEquals("フェリス",
                 MuseChatViewer.speakerNameForRole("felis"));
+        // Workers AI answers carry (W); Muse stays plain
+        // and Sakura keeps her plain name (2026-12-27).
+        assertEquals("フェリス（W）",
+                MuseChatViewer.speakerNameForRole("workers"));
+        assertEquals("サクラ",
+                MuseChatViewer.speakerNameForRole("sakura"));
         CharSequence out = MuseChatViewer.indentFirstLine(
                 "あいうえお", 42);
         assertEquals("あいうえお", out.toString());

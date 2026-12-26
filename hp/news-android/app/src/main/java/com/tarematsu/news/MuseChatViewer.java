@@ -2381,7 +2381,7 @@ final class MuseChatViewer {
             return "フェリス（LLM-jp）";
         }
         if ("workers".equals(role)) {
-            return "フェリス（Workers AI）";
+            return "フェリス（W）";
         }
         return "フェリス";
     }
