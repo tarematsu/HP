@@ -79,29 +79,61 @@ final class CrashLog {
                     .getSharedPreferences(PREFS,
                             Context.MODE_PRIVATE);
             long seen = prefs.getLong(KEY_EXIT_TS, 0);
+            long newest = seen;
+            String pkg = context.getPackageName();
             for (ApplicationExitInfo exit : exits) {
                 long ts = exit.getTimestamp();
                 if (ts <= seen) continue;
-                int reason = exit.getReason();
-                // Skip exits the user/system asked for:
-                // self, user-requested, user-stopped,
-                // package-updated (self-update restarts).
-                if (reason == 1 || reason == 10
-                        || reason == 11 || reason == 16) {
+                newest = Math.max(newest, ts);
+                // Only the main process counts: isolated
+                // secondary processes (on-device speech
+                // recognizer, WebView) are reaped with
+                // reason=other "isolated not needed" and
+                // looked like an abnormal exit in settings
+                // (2026-12-26 23:43 report; the felt
+                // restart was the self-update install).
+                if (!isReportableExit(exit.getReason(),
+                        exit.getProcessName(), pkg,
+                        exit.getDescription())) {
                     continue;
                 }
                 prefs.edit()
-                        .putLong(KEY_EXIT_TS, ts)
+                        .putLong(KEY_EXIT_TS, newest)
                         .putString(KEY_EXIT, formatExit(ts,
-                                reason, exit.getStatus(),
+                                exit.getReason(),
+                                exit.getStatus(),
                                 exit.getImportance(),
                                 exit.getDescription()))
                         .apply();
                 return;
             }
+            if (newest > seen) {
+                prefs.edit().putLong(KEY_EXIT_TS, newest)
+                        .apply();
+            }
         } catch (Throwable ignored) {
             // Diagnostics must never break startup.
         }
+    }
+
+    /** Pure gate (unit-tested): reportable only for the
+     *  main process and reasons the user/system did not
+     *  ask for (self, user-requested/stopped, package
+     *  updated/state change, isolated-process reaps). */
+    static boolean isReportableExit(int reason,
+            String processName, String packageName,
+            String description) {
+        if (processName == null || packageName == null
+                || !processName.equals(packageName)) {
+            return false;
+        }
+        if (reason == 1 || reason == 10 || reason == 11
+                || reason == 15 || reason == 16) {
+            return false;
+        }
+        return description == null || !description
+                .toLowerCase(Locale.ROOT)
+                .contains("isolated");
     }
 
     static String lastExit(Context context) {

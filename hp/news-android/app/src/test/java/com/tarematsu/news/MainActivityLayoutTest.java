@@ -8001,6 +8001,20 @@ public class MainActivityLayoutTest {
                 CrashLog.reasonName(5));
         assertEquals("reason-99",
                 CrashLog.reasonName(99));
+        // Isolated-process reaps are not abnormal exits
+        // (2026-12-26 23:43 "isolated not needed").
+        assertFalse(CrashLog.isReportableExit(13,
+                "com.tarematsu.news:isolated",
+                "com.tarematsu.news", "isolated not needed"));
+        assertFalse(CrashLog.isReportableExit(13,
+                "com.tarematsu.news", "com.tarematsu.news",
+                "isolated not needed"));
+        assertFalse(CrashLog.isReportableExit(16,
+                "com.tarematsu.news", "com.tarematsu.news",
+                null));
+        assertTrue(CrashLog.isReportableExit(3,
+                "com.tarematsu.news", "com.tarematsu.news",
+                "low memory"));
 
         // Render window: latest slice first so a
         // notification tap reaches the Felis screen
@@ -8075,5 +8089,11 @@ public class MainActivityLayoutTest {
         assertFalse(MuseChatViewer.voiceShouldSend("help"));
         assertFalse(MuseChatViewer.voiceShouldSend(""));
         assertFalse(MuseChatViewer.voiceShouldSend(null));
+        assertEquals(300L,
+                MuseChatViewer.voiceRestartDelay(0));
+        assertEquals(2400L,
+                MuseChatViewer.voiceRestartDelay(3));
+        assertEquals(4000L,
+                MuseChatViewer.voiceRestartDelay(9));
     }
 }

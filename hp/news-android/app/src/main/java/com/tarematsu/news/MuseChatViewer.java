@@ -499,6 +499,7 @@ final class MuseChatViewer {
     private android.speech.SpeechRecognizer recognizer;
     private boolean voiceListening;
     private boolean voicePaused;
+    private int voiceErrorStreak;
     private boolean voiceWanted;
     private final StringBuilder voiceBuffer =
             new StringBuilder();
@@ -619,7 +620,11 @@ final class MuseChatViewer {
             @Override public void onReadyForSpeech(
                     android.os.Bundle params) {}
             @Override public void onBeginningOfSpeech() {
-                handler.removeCallbacks(voiceSilenceSend);
+                // Do NOT cancel the silence-send timer:
+                // recognizer restarts fire this every cycle
+                // (<2s), so cancelling here meant auto-send
+                // never fired (2026-12-26 report). Only
+                // result updates re-arm the timer.
             }
             @Override public void onRmsChanged(float db) {}
             @Override public void onBufferReceived(
@@ -631,7 +636,8 @@ final class MuseChatViewer {
                 if (text.isEmpty()
                         || text.equals(voicePartial)) return;
                 voicePartial = text;
-                setStatus("🎙 " + voiceBuffer + text);
+                voiceErrorStreak = 0;
+                fillVoiceInput();
                 scheduleSilenceSend();
             }
             @Override public void onResults(
@@ -641,7 +647,8 @@ final class MuseChatViewer {
                 voicePartial = "";
                 if (!text.isEmpty()) {
                     voiceBuffer.append(text);
-                    setStatus("🎙 " + voiceBuffer);
+                    voiceErrorStreak = 0;
+                    fillVoiceInput();
                     scheduleSilenceSend();
                 }
                 renderMic();
@@ -664,7 +671,12 @@ final class MuseChatViewer {
                         if (voiceBuffer.length() > 0) {
                             scheduleSilenceSend();
                         }
-                        delay = 300;
+                        // Back off instead of churning the
+                        // recognizer service every 300ms in
+                        // a quiet room (battery / isolated
+                        // process churn); reset on results.
+                        delay = voiceRestartDelay(
+                                voiceErrorStreak++);
                         break;
                     case android.speech.SpeechRecognizer
                             .ERROR_RECOGNIZER_BUSY:
@@ -727,6 +739,23 @@ final class MuseChatViewer {
         renderMic();
     }
 
+    /** Recognized text auto-fills the chat input
+     *  (2026-12-26 user request), partial included. */
+    private void fillVoiceInput() {
+        if (input == null) return;
+        String text = voiceBuffer.toString() + voicePartial;
+        if (!text.equals(input.getText().toString())) {
+            input.setText(text);
+            input.setSelection(text.length());
+        }
+    }
+
+    /** Pure backoff (unit-tested): 300ms doubling to 4s. */
+    static long voiceRestartDelay(int streak) {
+        long delay = 300L << Math.min(Math.max(streak, 0), 4);
+        return Math.min(delay, 4_000L);
+    }
+
     private void scheduleSilenceSend() {
         handler.removeCallbacks(voiceSilenceSend);
         handler.postDelayed(voiceSilenceSend,
@@ -743,6 +772,7 @@ final class MuseChatViewer {
         if (!visible) return;
         if (voiceShouldSend(text)) {
             setStatus("");
+            if (input != null) input.setText("");
             // Reset the recognizer so a late final for
             // the same utterance cannot re-send it.
             if (recognizer != null) {
@@ -754,6 +784,7 @@ final class MuseChatViewer {
             sendText(text);
         } else if (!text.isEmpty()) {
             setStatus("");
+            if (input != null) input.setText("");
         }
     }
     // Picked attachments waiting for the send button
@@ -950,31 +981,6 @@ final class MuseChatViewer {
         // 100%-scale bar / reset date left-aligned to
         // the bar + percent right-aligned. Invisible
         // until data arrives.
-        micView = tv("🎙", 18, GRAY, false);
-        micView.setGravity(Gravity.CENTER);
-        micView.setAlpha(0.45f);
-        micView.setContentDescription(
-                "音声入力オン、タップで一時停止");
-        micView.setOnClickListener(v -> {
-            voicePaused = !voicePaused;
-            if (voicePaused) {
-                handler.removeCallbacks(voiceSilenceSend);
-                voiceBuffer.setLength(0);
-                voicePartial = "";
-                if (recognizer != null) {
-                    voiceListening = false;
-                    try { recognizer.cancel(); }
-                    catch (Exception ignored) {}
-                }
-                setStatus("音声入力を一時停止したよ");
-            } else {
-                setStatus("");
-                startVoiceInput();
-            }
-            renderMic();
-        });
-        bar.addView(micView, new LinearLayout.LayoutParams(
-                dp(40), ViewGroup.LayoutParams.MATCH_PARENT));
         tokenBox = col();
         tokenBox.setGravity(Gravity.CENTER_VERTICAL);
         tokenBox.setFocusable(false);
