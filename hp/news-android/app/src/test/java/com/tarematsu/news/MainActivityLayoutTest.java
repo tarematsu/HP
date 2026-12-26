@@ -4292,6 +4292,9 @@ public class MainActivityLayoutTest {
                 .workersAiPercentLabel(-1));
         assertEquals("", MuseChatViewer
                 .workersAiLabel(-1));
+        // UTC midnight reset = 9:00 JST, no date.
+        assertEquals("9:00リセット", MuseChatViewer
+                .workersAiResetLabel());
         assertEquals(1.234f, MuseChatViewer
                 .workersAiBarFillPercent(123.4), 0.001);
         assertEquals(100f, MuseChatViewer
