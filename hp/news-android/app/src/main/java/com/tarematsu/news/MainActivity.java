@@ -2067,6 +2067,22 @@ public class MainActivity extends Activity {
                         v.post(() -> v.destroy());
                         return true;
                     }
+
+                    @Override
+                    public boolean onRenderProcessGone(
+                            WebView v,
+                            RenderProcessGoneDetail detail) {
+                        // Default handling kills the whole
+                        // app process with no crash record;
+                        // the popup is disposable.
+                        CrashLog.recordNonFatal(
+                                MainActivity.this,
+                                "ai-search-popup-renderer",
+                                new IllegalStateException(
+                                        "renderer gone"));
+                        v.destroy();
+                        return true;
+                    }
                 });
                 WebView.WebViewTransport transport =
                         (WebView.WebViewTransport)
@@ -2648,6 +2664,19 @@ public class MainActivity extends Activity {
         crashLine.setPadding(0, dp(4), 0, 0);
         crashLine.setTextIsSelectable(true);
         panel.addView(crashLine);
+        // Exits bypassing the Java handler (native crash,
+        // ANR, low-memory kill) surface via
+        // ApplicationExitInfo on the next launch.
+        String lastExit = CrashLog.lastExit(this);
+        TextView exitLine = tv(
+                "直近の終了理由: " + (lastExit.isEmpty()
+                        ? "なし" : lastExit)
+                        + " (異常終了 "
+                        + CrashLog.crashCount(this) + "回)",
+                12, GRAY, false);
+        exitLine.setPadding(0, dp(4), 0, 0);
+        exitLine.setTextIsSelectable(true);
+        panel.addView(exitLine);
         // In-app reply (2026-12-25): notification RemoteInput
         // alone left no visible failure reason and no way to
         // send when the notification is gone.

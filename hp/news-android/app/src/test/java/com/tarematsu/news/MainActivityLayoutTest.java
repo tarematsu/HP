@@ -7919,6 +7919,19 @@ public class MainActivityLayoutTest {
         assertFalse(formatted.contains("secret"));
         assertTrue(formatted.length() <= 2000);
 
+        // Exit reasons bypassing the Java handler
+        // (2026-12-26): readable name, flattened capped
+        // system description.
+        String exit = CrashLog.formatExit(
+                1_800_000_000_000L, 3, 0, 400,
+                "low memory\n  killer");
+        assertTrue(exit.contains("low-memory"));
+        assertTrue(exit.contains("(low memory killer)"));
+        assertEquals("crash-native",
+                CrashLog.reasonName(5));
+        assertEquals("reason-99",
+                CrashLog.reasonName(99));
+
         // Render window: latest slice first so a
         // notification tap reaches the Felis screen
         // without building 400 bubbles; expanded = all.

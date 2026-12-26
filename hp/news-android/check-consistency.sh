@@ -310,6 +310,20 @@ if grep -q "permission.QUERY_ALL_PACKAGES" app/src/main/AndroidManifest.xml; the
 else
   echo "ok   launcher no QUERY_ALL_PACKAGES"
 fi
+
+# Crash-exit visibility (2026-12-26): exits bypassing the
+# Java handler must surface via ApplicationExitInfo, and
+# every WebView client handles renderer death.
+check "exit info capture" "getHistoricalProcessExitReasons" CrashLog.java present
+check "exit reason settings" "lastExit" MainActivity.java present
+check "popup renderer gone" "ai-search-popup-renderer" MainActivity.java present
+check "home bg sampled decode" "decodeSampled" LauncherActivity.java present
+# Home animations (2026-12-26): breathing foreground-only,
+# drawer slide, tap bounce; transform-only properties.
+check "home breathing" "startBreathing" LauncherActivity.java present
+check "home blink" "scheduleBlink" LauncherActivity.java present
+check "drawer slide" "Drawer slides up" LauncherActivity.java present
+check "tap bounce" "tapBounce" LauncherActivity.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

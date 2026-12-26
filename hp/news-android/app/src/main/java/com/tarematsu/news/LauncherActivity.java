@@ -1,5 +1,7 @@
 package com.tarematsu.news;
 
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
@@ -23,6 +25,8 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
@@ -82,6 +86,11 @@ public class LauncherActivity extends Activity {
     private boolean homeSwipeHandled;
     private boolean rareExpanded;
     private String query = "";
+    private ImageView sakuraAvatar;
+    private ImageView felisAvatar;
+    private final java.util.List<ObjectAnimator>
+            breathing = new ArrayList<>();
+    private boolean resumed;
 
     private final Runnable clockTick = new Runnable() {
         @Override public void run() {
@@ -113,13 +122,128 @@ public class LauncherActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         handler.removeCallbacks(clockTick);
         handler.post(clockTick);
+        startBreathing();
+        scheduleBlink();
     }
 
     @Override protected void onPause() {
+        resumed = false;
         handler.removeCallbacks(clockTick);
+        handler.removeCallbacks(blinkTick);
+        stopBreathing();
         super.onPause();
+    }
+
+    // ---- home animations (2026-12-26): transform-only,
+    // foreground-only, cancelled on pause / drawer ----
+
+    private void startBreathing() {
+        stopBreathing();
+        if (!resumed || drawerOpen) return;
+        breathe(sakuraAvatar, 0);
+        breathe(felisAvatar, 700);
+    }
+
+    private void breathe(View view, long delayMs) {
+        if (view == null) return;
+        view.setPivotY(view.getHeight() > 0
+                ? view.getHeight() : 1);
+        ObjectAnimator scale = ObjectAnimator.ofFloat(
+                view, View.SCALE_Y, 1f, 1.012f);
+        scale.setDuration(2600);
+        scale.setStartDelay(delayMs);
+        scale.setRepeatMode(ValueAnimator.REVERSE);
+        scale.setRepeatCount(ValueAnimator.INFINITE);
+        scale.start();
+        breathing.add(scale);
+        ObjectAnimator lift = ObjectAnimator.ofFloat(
+                view, View.TRANSLATION_Y, 0f, -dp(3));
+        lift.setDuration(2600);
+        lift.setStartDelay(delayMs);
+        lift.setRepeatMode(ValueAnimator.REVERSE);
+        lift.setRepeatCount(ValueAnimator.INFINITE);
+        lift.start();
+        breathing.add(lift);
+    }
+
+    private void stopBreathing() {
+        for (ObjectAnimator animator : breathing) {
+            animator.cancel();
+        }
+        breathing.clear();
+        for (View view : new View[]{
+                sakuraAvatar, felisAvatar}) {
+            if (view != null) {
+                view.setScaleY(1f);
+                view.setTranslationY(0f);
+            }
+        }
+    }
+
+    // Blink-like dip: a brief gentle squish, random
+    // 2.8-5.6s apart per girl, only while home is shown.
+    private final Runnable blinkTick = new Runnable() {
+        @Override public void run() {
+            if (!resumed || drawerOpen) return;
+            blink(Math.random() < 0.5
+                    ? sakuraAvatar : felisAvatar);
+            scheduleBlink();
+        }
+    };
+
+    private void scheduleBlink() {
+        handler.removeCallbacks(blinkTick);
+        if (resumed && !drawerOpen) {
+            handler.postDelayed(blinkTick,
+                    2800 + (long) (Math.random() * 2800));
+        }
+    }
+
+    private void blink(View view) {
+        if (view == null) return;
+        view.animate().scaleY(0.994f).setDuration(70)
+                .withEndAction(() -> view.animate()
+                        .scaleY(1f).setDuration(110)
+                        .start())
+                .start();
+    }
+
+    private void popIn(View view, long delayMs) {
+        if (view == null) return;
+        view.setAlpha(0f);
+        view.setTranslationY(dp(14));
+        view.setScaleX(0.92f);
+        view.setScaleY(0.92f);
+        view.animate().alpha(1f).translationY(0f)
+                .scaleX(1f).scaleY(1f)
+                .setStartDelay(delayMs)
+                .setDuration(320)
+                .setInterpolator(
+                        new OvershootInterpolator(1.4f))
+                .start();
+    }
+
+    private void tapBounce(View view, Runnable action) {
+        view.animate().scaleX(0.95f).scaleY(0.95f)
+                .setDuration(80)
+                .withEndAction(() -> view.animate()
+                        .scaleX(1f).scaleY(1f)
+                        .setDuration(180)
+                        .setInterpolator(
+                                new OvershootInterpolator(
+                                        2.2f))
+                        .start())
+                .start();
+        handler.postDelayed(action, 150);
+    }
+
+    /** Stagger delay for drawer cells, capped so a long
+     *  grid never feels slow (unit-tested). */
+    static long cellStaggerMs(int index) {
+        return Math.min(index, 20) * 14L;
     }
 
     @Override public void onBackPressed() {
@@ -174,10 +298,12 @@ public class LauncherActivity extends Activity {
         refreshBubbles();
 
         LinearLayout pair = row();
-        pair.addView(avatar(R.drawable.sakura_home,
-                "サクラ"), weight());
-        pair.addView(avatar(R.drawable.felis_home,
-                "フェリス"), weight());
+        sakuraAvatar = avatar(R.drawable.sakura_home,
+                "サクラ");
+        felisAvatar = avatar(R.drawable.felis_home,
+                "フェリス");
+        pair.addView(sakuraAvatar, weight());
+        pair.addView(felisAvatar, weight());
         root.addView(pair, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -194,6 +320,13 @@ public class LauncherActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(frame);
         loadHomeBackground(bgView);
+        // Entrance: bubbles pop, pair rises gently.
+        popIn(sakuraBubble, 60);
+        popIn(felisBubble, 180);
+        popIn(sakuraAvatar, 0);
+        popIn(felisAvatar, 120);
+        handler.postDelayed(this::startBreathing, 450);
+        scheduleBlink();
     }
 
     // Tablet daily background (2026-12-26): cached per JST
@@ -206,8 +339,8 @@ public class LauncherActivity extends Activity {
         SharedPreferences prefs = getSharedPreferences(
                 PREFS, MODE_PRIVATE);
         if (cache.exists()) {
-            Bitmap cached = BitmapFactory.decodeFile(
-                    cache.getAbsolutePath());
+            Bitmap cached = decodeSampled(
+                    cache.getAbsolutePath(), null);
             if (cached != null) bgView.setImageBitmap(cached);
             if (today.equals(
                     prefs.getString("homeBgDate", ""))) {
@@ -240,8 +373,7 @@ public class LauncherActivity extends Activity {
                     }
                 }
                 byte[] bytes = out.toByteArray();
-                Bitmap bitmap = BitmapFactory.decodeByteArray(
-                        bytes, 0, bytes.length);
+                Bitmap bitmap = decodeSampled(null, bytes);
                 if (bitmap == null) return;
                 try (FileOutputStream fos =
                         new FileOutputStream(cache)) {
@@ -263,12 +395,41 @@ public class LauncherActivity extends Activity {
         }).start();
     }
 
+    /** Sampled decode capped at 1080px wide: the daily
+     *  background is 1920x1080 (~8MB decoded) and the
+     *  cached copy decoded on the main thread, adding OOM
+     *  pressure on every home press. */
+    private static Bitmap decodeSampled(String path,
+            byte[] bytes) {
+        BitmapFactory.Options bounds =
+                new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        if (path != null) {
+            BitmapFactory.decodeFile(path, bounds);
+        } else {
+            BitmapFactory.decodeByteArray(
+                    bytes, 0, bytes.length, bounds);
+        }
+        BitmapFactory.Options options =
+                new BitmapFactory.Options();
+        int sample = 1;
+        while (bounds.outWidth / (sample * 2) >= 1080) {
+            sample *= 2;
+        }
+        options.inSampleSize = sample;
+        return path != null
+                ? BitmapFactory.decodeFile(path, options)
+                : BitmapFactory.decodeByteArray(
+                        bytes, 0, bytes.length, options);
+    }
+
     private ImageView avatar(int res, String name) {
         ImageView view = new ImageView(this);
         view.setImageResource(res);
         view.setScaleType(ImageView.ScaleType.FIT_CENTER);
         view.setContentDescription(name);
-        view.setOnClickListener(v -> openFelis());
+        view.setOnClickListener(
+                v -> tapBounce(v, this::openFelis));
         return view;
     }
 
@@ -350,7 +511,8 @@ public class LauncherActivity extends Activity {
         TextView view = text(label, 15, TEXT, true);
         view.setGravity(Gravity.CENTER);
         view.setPadding(0, dp(10), 0, dp(10));
-        view.setOnClickListener(listener);
+        view.setOnClickListener(
+                v -> tapBounce(v, () -> listener.onClick(v)));
         return view;
     }
 
@@ -419,6 +581,8 @@ public class LauncherActivity extends Activity {
 
     private void showDrawer() {
         drawerOpen = true;
+        stopBreathing();
+        handler.removeCallbacks(blinkTick);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackground(gradient());
@@ -458,6 +622,14 @@ public class LauncherActivity extends Activity {
             }
         });
         setContentView(root);
+        // Drawer slides up over the home screen.
+        root.setTranslationY(dp(56));
+        root.setAlpha(0f);
+        root.animate().translationY(0f).alpha(1f)
+                .setDuration(240)
+                .setInterpolator(
+                        new DecelerateInterpolator())
+                .start();
     }
 
     private void fillDrawer(LinearLayout body) {
@@ -504,8 +676,19 @@ public class LauncherActivity extends Activity {
     private GridLayout appGrid(List<AppEntry> apps) {
         GridLayout grid = new GridLayout(this);
         grid.setColumnCount(4);
+        int index = 0;
         for (AppEntry app : apps) {
-            grid.addView(appCell(app),
+            LinearLayout cell = appCell(app);
+            // Staggered fade-rise, capped (cellStaggerMs).
+            cell.setAlpha(0f);
+            cell.setTranslationY(dp(18));
+            cell.animate().alpha(1f).translationY(0f)
+                    .setStartDelay(cellStaggerMs(index++))
+                    .setDuration(220)
+                    .setInterpolator(
+                            new DecelerateInterpolator())
+                    .start();
+            grid.addView(cell,
                     new GridLayout.LayoutParams(
                             GridLayout.spec(
                                     GridLayout.UNDEFINED, 1f),
@@ -530,7 +713,8 @@ public class LauncherActivity extends Activity {
         label.setMaxLines(2);
         label.setPadding(0, dp(4), 0, 0);
         cell.addView(label);
-        cell.setOnClickListener(v -> launchApp(app));
+        cell.setOnClickListener(
+                v -> tapBounce(v, () -> launchApp(app)));
         cell.setOnLongClickListener(v -> {
             toggleRare(app);
             return true;

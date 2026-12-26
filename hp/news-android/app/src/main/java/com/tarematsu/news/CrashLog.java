@@ -1,7 +1,12 @@
 package com.tarematsu.news;
 
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
+
+import java.util.List;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -26,6 +31,8 @@ final class CrashLog {
     private static final String PREFS = "crash-log";
     private static final String KEY_LAST = "lastCrash";
     private static final String KEY_COUNT = "crashCount";
+    private static final String KEY_EXIT = "lastExit";
+    private static final String KEY_EXIT_TS = "lastExitTs";
     private static volatile boolean installed;
 
     private CrashLog() {}
@@ -50,6 +57,111 @@ final class CrashLog {
                         System.exit(2);
                     }
                 });
+        captureExitInfo(app);
+    }
+
+    /** Exits that bypass the Java handler (native crash,
+     *  ANR, low-memory kill, signal, FGS timeout) leave no
+     *  record above; Android keeps the reason in
+     *  ApplicationExitInfo, readable on the next launch
+     *  (2026-12-26 report: dies sometimes, log empty). */
+    private static void captureExitInfo(Context context) {
+        if (Build.VERSION.SDK_INT < 30) return;
+        try {
+            ActivityManager am = (ActivityManager) context
+                    .getSystemService(
+                            Context.ACTIVITY_SERVICE);
+            if (am == null) return;
+            List<ApplicationExitInfo> exits = am
+                    .getHistoricalProcessExitReasons(
+                            null, 0, 5);
+            SharedPreferences prefs = context
+                    .getSharedPreferences(PREFS,
+                            Context.MODE_PRIVATE);
+            long seen = prefs.getLong(KEY_EXIT_TS, 0);
+            for (ApplicationExitInfo exit : exits) {
+                long ts = exit.getTimestamp();
+                if (ts <= seen) continue;
+                int reason = exit.getReason();
+                // Skip exits the user/system asked for:
+                // self, user-requested, user-stopped,
+                // package-updated (self-update restarts).
+                if (reason == 1 || reason == 10
+                        || reason == 11 || reason == 16) {
+                    continue;
+                }
+                prefs.edit()
+                        .putLong(KEY_EXIT_TS, ts)
+                        .putString(KEY_EXIT, formatExit(ts,
+                                reason, exit.getStatus(),
+                                exit.getImportance(),
+                                exit.getDescription()))
+                        .apply();
+                return;
+            }
+        } catch (Throwable ignored) {
+            // Diagnostics must never break startup.
+        }
+    }
+
+    static String lastExit(Context context) {
+        return context.getSharedPreferences(PREFS,
+                Context.MODE_PRIVATE)
+                .getString(KEY_EXIT, "");
+    }
+
+    static int crashCount(Context context) {
+        return context.getSharedPreferences(PREFS,
+                Context.MODE_PRIVATE)
+                .getInt(KEY_COUNT, 0);
+    }
+
+    /** Pure formatter (unit-tested). Description is the
+     *  system's own short text, capped and flattened. */
+    static String formatExit(long tsMs, int reason,
+            int status, int importance, String description) {
+        SimpleDateFormat stamp = new SimpleDateFormat(
+                "M/d H:mm", Locale.JAPAN);
+        stamp.setTimeZone(
+                TimeZone.getTimeZone("Asia/Tokyo"));
+        StringBuilder out = new StringBuilder();
+        out.append(stamp.format(new Date(tsMs)))
+                .append(' ').append(reasonName(reason))
+                .append(" status=").append(status)
+                .append(" importance=").append(importance);
+        if (description != null
+                && !description.trim().isEmpty()) {
+            String flat = description.trim()
+                    .replaceAll("\\s+", " ");
+            if (flat.length() > 120) {
+                flat = flat.substring(0, 120);
+            }
+            out.append(" (").append(flat).append(')');
+        }
+        return out.toString();
+    }
+
+    static String reasonName(int reason) {
+        switch (reason) {
+            case 0: return "unknown";
+            case 1: return "exit-self";
+            case 2: return "signaled";
+            case 3: return "low-memory";
+            case 4: return "crash";
+            case 5: return "crash-native";
+            case 6: return "anr";
+            case 7: return "init-failure";
+            case 8: return "permission-change";
+            case 9: return "excessive-resource";
+            case 10: return "user-requested";
+            case 11: return "user-stopped";
+            case 12: return "dependency-died";
+            case 13: return "other";
+            case 14: return "freezer";
+            case 15: return "package-state-change";
+            case 16: return "package-updated";
+            default: return "reason-" + reason;
+        }
     }
 
     private static void record(Context context,
