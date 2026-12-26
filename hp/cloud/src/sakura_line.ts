@@ -5,8 +5,10 @@ import type { Env } from "./sources";
 // (2026-12-27 user request): the tablet bridge sends the
 // thick persona prompt it already builds; this endpoint
 // only runs the model. Job-token only (ASSETS_TOKEN, same
-// as felis-inbox writes), never public. No D1/R2/Queue
-// writes; CPU is just validation + one AI binding call.
+// as felis-inbox writes), never public. No D1/Queue
+// writes; R2 holds the day usage counter and, since
+// 2026-12-27, one log object per generation/decision
+// under workers-ai-log/ (see recordWorkersAiLog).
 //
 // Billing guard: Workers Paid bills neurons past the
 // 10,000/day free allocation, so generation must fail
@@ -119,6 +121,94 @@ async function recordWorkersAiUsage(
     return null;
   }
 }
+// Utterance log (2026-12-27 user request): one R2
+// object per generation / route decision, success and
+// failure, under workers-ai-log/<UTC day>/. Per-entry
+// objects avoid read-modify-write races; one put per
+// call. Best-effort, never fails generation. Privacy:
+// system/few-shot prompts are never stored; input text
+// only for prefiltered simple-lookup kinds (workers-
+// main*, route-clef) whose local block already screened
+// personal/secret topics; Sakura/chatter kinds store
+// the generated line only. Secret-looking text (random
+// alnum run, long digits, email/URL, password keywords)
+// is redacted wholesale.
+export const WORKERS_AI_LOG_PREFIX = "workers-ai-log/";
+
+export function redactLogText(text: string): string {
+  const t = text.slice(0, 600);
+  if (/パスワード|トークン|秘密|口座|カード番号/.test(t)
+      || /[\w.+-]+@[\w-]+\.[\w.]+/.test(t)
+      || /https?:\/\//.test(t)
+      || /\d{10,}/.test(t)) return "[redacted]";
+  for (const tok of t.match(/[A-Za-z0-9]{6,}/g) ?? []) {
+    const letters = /[A-Za-z]/.test(tok);
+    const digits = /\d/.test(tok);
+    if (letters && digits
+        && !/^[A-Za-z]{4,}\d{1,2}$/.test(tok)) {
+      return "[redacted]";
+    }
+    if (letters && !digits
+        && !/[aeiouy]/i.test(tok)) return "[redacted]";
+  }
+  return t;
+}
+
+export interface WorkersAiLogEntry {
+  kind: string;
+  model: string;
+  ok: boolean;
+  ms: number;
+  neurons: number;
+  input?: string;
+  output?: string;
+  route?: string;
+  confidence?: number;
+  error?: string;
+}
+
+export async function recordWorkersAiLog(
+  env: Env, entry: WorkersAiLogEntry,
+): Promise<string | null> {
+  if (!env.DATA_BUCKET) return null;
+  try {
+    const now = new Date();
+    const ts = now.toISOString();
+    const stamp = ts.replace(/[-:]/g, "")
+      .replace(".", "");
+    const rand = Math.random().toString(36).slice(2, 8);
+    const kind = /^[a-z0-9-]{1,40}$/.test(entry.kind)
+      ? entry.kind : "unknown";
+    const key = WORKERS_AI_LOG_PREFIX
+      + ts.slice(0, 10) + "/" + stamp + "-" + kind
+      + "-" + rand + ".json";
+    const body: Record<string, unknown> = {
+      ts, kind, model: entry.model, ok: entry.ok,
+      ms: entry.ms,
+      neurons_est: Math.round(entry.neurons * 100) / 100,
+    };
+    if (entry.input !== undefined) {
+      body.input = redactLogText(entry.input);
+    }
+    if (entry.output !== undefined) {
+      body.output = redactLogText(entry.output);
+    }
+    if (entry.route !== undefined) body.route = entry.route;
+    if (entry.confidence !== undefined) {
+      body.confidence = entry.confidence;
+    }
+    if (entry.error !== undefined) {
+      body.error = entry.error.slice(0, 120);
+    }
+    await env.DATA_BUCKET.put(key, JSON.stringify(body), {
+      httpMetadata: { contentType: "application/json" },
+    });
+    return key;
+  } catch {
+    return null;
+  }
+}
+
 const MAX_MESSAGES = 40;
 const MAX_CONTENT_CHARS = 8000;
 const MAX_TOTAL_CHARS = 24000;
@@ -126,6 +216,7 @@ const MAX_TOTAL_CHARS = 24000;
 interface ChatMessage { role: string; content: string; }
 
 export interface SakuraLineRequest {
+  logKind: string;
   clefRoute: string | null;
   model: SakuraModel;
   messages: ChatMessage[];
@@ -151,6 +242,7 @@ export function parseSakuraLine(
     if (typeof text !== "string" || !text.trim()
         || text.length > 200) return null;
     return {
+      logKind: "route-clef",
       clefRoute: text, model: SAKURA_DEFAULT_MODEL,
       messages: [], temperature: 0, maxTokens: 16,
       totalChars: text.length, full: false,
@@ -189,9 +281,13 @@ export function parseSakuraLine(
     ? 80 : Number(record.max_tokens);
   if (!Number.isFinite(maxTokensRaw)) return null;
   const full = record.full === true;
+  const logKind = typeof record.log_kind === "string"
+      && /^[a-z0-9-]{1,40}$/.test(record.log_kind)
+    ? record.log_kind : "unknown";
   const maxTokens = Math.min(full ? 512 : 160,
     Math.max(16, Math.round(maxTokensRaw)));
   return {
+    logKind,
     clefRoute: null,
     model: model as SakuraModel, messages, temperature,
     maxTokens, totalChars, full,
@@ -338,6 +434,12 @@ async function clefRoute(
   text: string, env: Env,
 ): Promise<Response> {
   if (!guardReserve(CLEF_ROUTE_NEURONS, new Date())) {
+    await recordWorkersAiLog(env, {
+      kind: "route-clef",
+      model: "@cf/cloudflare/clef-flash", ok: false,
+      ms: 0, neurons: 0, input: text,
+      error: "daily neuron budget",
+    });
     return json({ error: "daily neuron budget" },
       { status: 429 });
   }
@@ -367,6 +469,12 @@ async function clefRoute(
     } as never);
   } catch (error) {
     guardSettle(CLEF_ROUTE_NEURONS, 0);
+    await recordWorkersAiLog(env, {
+      kind: "route-clef",
+      model: "@cf/cloudflare/clef-flash", ok: false,
+      ms: Date.now() - started, neurons: 0, input: text,
+      error: "clef unavailable",
+    });
     return json({ error: "clef unavailable",
       detail: error instanceof Error
         ? error.message.slice(0, 200)
@@ -376,6 +484,12 @@ async function clefRoute(
   const decision = extractClefRoute(result);
   if (!decision) {
     guardSettle(CLEF_ROUTE_NEURONS, 0);
+    await recordWorkersAiLog(env, {
+      kind: "route-clef",
+      model: "@cf/cloudflare/clef-flash", ok: false,
+      ms: Date.now() - started, neurons: 0, input: text,
+      error: "clef bad answer",
+    });
     return json({ error: "clef bad answer" },
       { status: 502 });
   }
@@ -388,6 +502,13 @@ async function clefRoute(
   const usageDay = new Date().toISOString().slice(0, 10);
   const dayUsage = await recordWorkersAiUsage(
     env, usageDay, neurons);
+  await recordWorkersAiLog(env, {
+    kind: "route-clef",
+    model: "@cf/cloudflare/clef-flash", ok: true,
+    ms: Date.now() - started, neurons, input: text,
+    route: decision.route,
+    confidence: decision.confidence,
+  });
   return json({
     ok: true, route: decision.route,
     confidence: decision.confidence,
@@ -423,7 +544,16 @@ export async function generateSakuraLine(
   }
   const reserved = estimateNeurons(
     parsed.model, parsed.totalChars, parsed.maxTokens);
+  const logInput = parsed.logKind.startsWith("workers-main")
+    ? [...parsed.messages].reverse()
+        .find((m) => m.role === "user")?.content
+    : undefined;
   if (!guardReserve(reserved, new Date())) {
+    await recordWorkersAiLog(env, {
+      kind: parsed.logKind, model: parsed.model,
+      ok: false, ms: 0, neurons: 0, input: logInput,
+      error: "daily neuron budget",
+    });
     return json({ error: "daily neuron budget" },
       { status: 429 });
   }
@@ -451,6 +581,11 @@ export async function generateSakuraLine(
     console.error("sakura workers ai failed",
       error instanceof Error ? error.message.slice(0, 200)
         : String(error).slice(0, 200));
+    await recordWorkersAiLog(env, {
+      kind: parsed.logKind, model: parsed.model,
+      ok: false, ms: Date.now() - started, neurons: 0,
+      input: logInput, error: "workers ai unavailable",
+    });
     // Detail is for the job-token caller only (bridge
     // log / check script); endpoint is never public.
     return json({ error: "workers ai unavailable",
@@ -471,9 +606,19 @@ export async function generateSakuraLine(
   const line = parsed.full
     ? extractFullText(result) : extractLine(result);
   if (!line) {
+    await recordWorkersAiLog(env, {
+      kind: parsed.logKind, model: parsed.model,
+      ok: false, ms: Date.now() - started, neurons,
+      input: logInput, error: "empty generation",
+    });
     return json({ error: "empty generation",
       model: parsed.model }, { status: 502 });
   }
+  await recordWorkersAiLog(env, {
+    kind: parsed.logKind, model: parsed.model,
+    ok: true, ms: Date.now() - started, neurons,
+    input: logInput, output: line,
+  });
   return json({
     ok: true,
     line,

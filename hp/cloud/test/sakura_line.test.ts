@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   estimateNeurons, extractClefRoute, extractLine,
-  generateSakuraLine,
-  parseSakuraLine, readWorkersAiUsage,
-  validWorkersAiUsage,
+  generateSakuraLine, parseSakuraLine,
+  readWorkersAiUsage, redactLogText,
+  validWorkersAiUsage, WORKERS_AI_LOG_PREFIX,
 } from "../src/sakura_line";
 import type { Env } from "../src/sources";
 
@@ -158,6 +158,73 @@ describe("sakura line", () => {
     expect((seen[0] as { model: string }).model)
       .toBe("@cf/cloudflare/clef-flash");
   });
+
+  it("logs generation and route decision to R2",
+    async () => {
+      const store = new Map<string, string>();
+      const env = {
+        AI: {
+          run: async (model: string) => model.includes("clef")
+            ? { answers: { route: {
+                choice: "workers", confidence: 0.93,
+                probabilities: { workers: 0.97, muse: 0.03 },
+              } } }
+            : { response: "3776メートルだよ。",
+                usage: { prompt_tokens: 100,
+                  completion_tokens: 10 } },
+        },
+        DATA_BUCKET: {
+          get: async (key: string) => {
+            const value = store.get(key);
+            return value === undefined ? null
+              : { text: async () => value };
+          },
+          put: async (key: string, value: string) => {
+            store.set(key, value);
+          },
+        },
+      } as unknown as Env;
+      const gen = await generateSakuraLine(post({
+        messages: [
+          { role: "system", content: "あなたはフェリス。" },
+          { role: "user", content: "富士山の高さは？" },
+        ],
+        log_kind: "workers-main-felis", full: true,
+      }), env);
+      expect(gen.status).toBe(200);
+      const route = await generateSakuraLine(
+        post({ clef_route: "富士山の高さは？" }), env);
+      expect(route.status).toBe(200);
+      const logs = [...store.entries()]
+        .filter(([k]) => k.startsWith(WORKERS_AI_LOG_PREFIX))
+        .map(([, v]) => JSON.parse(v) as
+          Record<string, unknown>);
+      expect(logs).toHaveLength(2);
+      const main = logs.find(
+        (l) => l.kind === "workers-main-felis");
+      expect(main?.input).toBe("富士山の高さは？");
+      expect(main?.output).toBe("3776メートルだよ。");
+      const decision = logs.find(
+        (l) => l.kind === "route-clef");
+      expect(decision?.route).toBe("workers");
+      expect(decision?.confidence).toBe(0.93);
+      // Sakura kinds store output only, never the prompt.
+      await generateSakuraLine(post({
+        messages: MESSAGES, log_kind: "sakura-tsukkomi",
+      }), env);
+      const sakura = [...store.values()]
+        .map((v) => JSON.parse(v) as Record<string, unknown>)
+        .find((l) => l.kind === "sakura-tsukkomi");
+      expect(sakura?.output).toBe("3776メートルだよ。");
+      expect(sakura?.input).toBeUndefined();
+      expect(parseSakuraLine({
+        messages: MESSAGES, log_kind: "BAD KIND!",
+      })?.logKind).toBe("unknown");
+      expect(redactLogText("abc12345 を見て"))
+        .toBe("[redacted]");
+      expect(redactLogText("富士山の高さは？"))
+        .toBe("富士山の高さは？");
+    });
 
   it("503s without the AI binding, 502s on empty output",
     async () => {
