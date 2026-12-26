@@ -26,6 +26,14 @@
          only worked with the app open). -->
     <uses-permission
         android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- Chat voice input must keep working while another
+         app is in front (2026-12-27 user request): mic
+         access is while-in-use, so the resident service
+         runs with the microphone type while the chat tab
+         wants voice input. Started from the foreground
+         tab; type dropped on tab leave / XXX. -->
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Optional, user-tapped: keep IDLE alive through Doze. -->
     <uses-permission
@@ -47,8 +55,9 @@
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" />
     <!-- フェリス tab always-on voice input (2026-12-26
-         user request): requested on tab entry, mic runs
-         only while that tab is visible. -->
+         user request): requested on tab entry; keeps
+         running in the background via the microphone
+         foreground-service type (2026-12-27). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- XXX tab entry authentication only. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
@@ -140,7 +149,7 @@
         <service
             android:name=".MailIdleService"
             android:exported="false"
-            android:foregroundServiceType="remoteMessaging|location" />
+            android:foregroundServiceType="remoteMessaging|location|microphone" />
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

@@ -100,6 +100,10 @@ final class FelisInbox {
     // on XXX entry/exit; volatile, read on poll thread.
     private static volatile boolean xxxOpen;
 
+    static boolean isXxxOpen() {
+        return xxxOpen;
+    }
+
     static void setXxxOpen(boolean open) {
         xxxOpen = open;
         // Entering XXX also abandons whatever is

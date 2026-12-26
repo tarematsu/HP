@@ -8089,11 +8089,28 @@ public class MainActivityLayoutTest {
         assertFalse(MuseChatViewer.voiceShouldSend("help"));
         assertFalse(MuseChatViewer.voiceShouldSend(""));
         assertFalse(MuseChatViewer.voiceShouldSend(null));
-        assertEquals(300L,
+        assertEquals(150L,
                 MuseChatViewer.voiceRestartDelay(0));
-        assertEquals(2400L,
+        assertEquals(1200L,
                 MuseChatViewer.voiceRestartDelay(3));
-        assertEquals(4000L,
+        assertEquals(2000L,
                 MuseChatViewer.voiceRestartDelay(9));
+        // Yield to calls / video / own read-aloud.
+        assertTrue(MuseChatViewer.voiceShouldYield(
+                android.media.AudioManager.MODE_IN_CALL,
+                false, false));
+        assertTrue(MuseChatViewer.voiceShouldYield(
+                android.media.AudioManager
+                        .MODE_IN_COMMUNICATION,
+                false, false));
+        assertTrue(MuseChatViewer.voiceShouldYield(
+                android.media.AudioManager.MODE_NORMAL,
+                true, false));
+        assertTrue(MuseChatViewer.voiceShouldYield(
+                android.media.AudioManager.MODE_NORMAL,
+                false, true));
+        assertFalse(MuseChatViewer.voiceShouldYield(
+                android.media.AudioManager.MODE_NORMAL,
+                false, false));
     }
 }

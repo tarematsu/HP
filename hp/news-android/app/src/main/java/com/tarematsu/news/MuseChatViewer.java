@@ -491,10 +491,13 @@ final class MuseChatViewer {
     // while Felis/Sakura read-aloud plays so she does
     // not transcribe herself. Leaving the tab (hide)
     // stops everything; XXX never shows this tab, so
-    // the XXX no-voice rule is untouched. The 🎙 in
-    // the bar pauses/resumes by tap (privacy).
+    // the XXX no-voice rule is untouched. Opening
+    // another app does NOT stop it (2026-12-27 user
+    // request): voiceWanted is the gate, not tab
+    // visibility, and the resident service holds the
+    // microphone foreground-service type meanwhile.
     static final int REQUEST_MIC = 4211;
-    static final long VOICE_SILENCE_SEND_MS = 2_000;
+    static final long VOICE_SILENCE_SEND_MS = 1_200;
     static final int VOICE_MIN_CHARS = 2;
     private android.speech.SpeechRecognizer recognizer;
     private boolean voiceListening;
@@ -508,14 +511,20 @@ final class MuseChatViewer {
     private final Runnable voiceSilenceSend =
             this::flushVoiceBuffer;
     private final Runnable voiceRestart = () -> {
-        if (voiceWanted && visible && !voicePaused) {
+        if (voiceWanted && !voicePaused) {
             startListeningOnce();
         }
     };
     private final Runnable voiceGateTick = new Runnable() {
         @Override public void run() {
-            if (!voiceWanted || !visible) return;
-            if (FelisInbox.voiceBusy()) {
+            if (!voiceWanted) return;
+            // Keep the microphone FGS type promoted (it
+            // is what lets recognition survive another
+            // app in front); no-op once promoted.
+            MailIdleService.setVoiceInputWanted(
+                    activity, true);
+            if (audioYieldActive()
+                    || FelisInbox.isXxxOpen()) {
                 // She is speaking: drop the mic so her
                 // own voice is never recognized.
                 if (voiceListening && recognizer != null) {
@@ -528,7 +537,7 @@ final class MuseChatViewer {
             } else if (!voiceListening && !voicePaused) {
                 startListeningOnce();
             }
-            handler.postDelayed(this, 500);
+            handler.postDelayed(this, 250);
         }
     };
 
@@ -553,6 +562,34 @@ final class MuseChatViewer {
                 && !"help".equalsIgnoreCase(trimmed);
     }
 
+    /** Pure yield gate (unit-tested): recognition
+     *  pauses for phone/LINE calls (audio mode), other
+     *  apps' video/music playback, and our own
+     *  read-aloud, so it never competes for the mic or
+     *  transcribes them (2026-12-27 user request). */
+    static boolean voiceShouldYield(int audioMode,
+            boolean musicActive, boolean ownVoiceBusy) {
+        return ownVoiceBusy || musicActive
+                || audioMode == android.media.AudioManager
+                        .MODE_IN_CALL
+                || audioMode == android.media.AudioManager
+                        .MODE_IN_COMMUNICATION;
+    }
+
+    private boolean audioYieldActive() {
+        android.media.AudioManager am = activity
+                .getSystemService(
+                        android.media.AudioManager.class);
+        if (am == null) return FelisInbox.voiceBusy();
+        // isMusicActive covers other apps' video/music;
+        // our own read-aloud is voiceBusy. No audio
+        // focus is requested, so playback is never
+        // ducked or paused by recognition.
+        return voiceShouldYield(am.getMode(),
+                am.isMusicActive(),
+                FelisInbox.voiceBusy());
+    }
+
     private void renderMic() {
         if (micView == null) return;
         micView.setText(voicePaused ? "🔇" : "🎙");
@@ -575,6 +612,11 @@ final class MuseChatViewer {
                     REQUEST_MIC);
             return;
         }
+        // Arm the microphone foreground-service type
+        // now, while this tab is in the foreground:
+        // while-in-use mic access is only retained in
+        // the background if claimed from here.
+        MailIdleService.setVoiceInputWanted(activity, true);
         handler.removeCallbacks(voiceGateTick);
         handler.post(voiceGateTick);
     }
@@ -585,6 +627,9 @@ final class MuseChatViewer {
 
     private void stopVoiceInput() {
         voiceWanted = false;
+        // Drop the microphone FGS type with the tab.
+        MailIdleService.setVoiceInputWanted(
+                activity, false);
         voiceListening = false;
         voiceBuffer.setLength(0);
         voicePartial = "";
@@ -608,11 +653,13 @@ final class MuseChatViewer {
                         .isOnDeviceRecognitionAvailable(
                                 activity)) {
             recognizer = android.speech.SpeechRecognizer
-                    .createOnDeviceSpeechRecognizer(activity);
+                    .createOnDeviceSpeechRecognizer(
+                            activity.getApplicationContext());
         } else if (android.speech.SpeechRecognizer
                 .isRecognitionAvailable(activity)) {
             recognizer = android.speech.SpeechRecognizer
-                    .createSpeechRecognizer(activity);
+                    .createSpeechRecognizer(
+                            activity.getApplicationContext());
         }
         if (recognizer == null) return;
         recognizer.setRecognitionListener(
@@ -652,13 +699,12 @@ final class MuseChatViewer {
                     scheduleSilenceSend();
                 }
                 renderMic();
-                handler.postDelayed(voiceRestart, 250);
+                handler.postDelayed(voiceRestart, 100);
             }
             @Override public void onError(int error) {
                 voiceListening = false;
                 renderMic();
-                if (!voiceWanted || !visible
-                        || voicePaused) return;
+                if (!voiceWanted || voicePaused) return;
                 long delay;
                 switch (error) {
                     case android.speech.SpeechRecognizer
@@ -684,8 +730,23 @@ final class MuseChatViewer {
                         break;
                     case android.speech.SpeechRecognizer
                             .ERROR_INSUFFICIENT_PERMISSIONS:
-                        setStatus("音声入力にはマイクの許可がいるよ");
-                        return;
+                        // Backgrounding used to land here
+                        // and kill the loop for good
+                        // (2026-12-27 report). With the
+                        // mic FGS type it is transient;
+                        // only a truly revoked grant
+                        // stops, anything else retries.
+                        if (activity.checkSelfPermission(
+                                android.Manifest.permission
+                                        .RECORD_AUDIO)
+                                != android.content.pm
+                                        .PackageManager
+                                        .PERMISSION_GRANTED) {
+                            setStatus("音声入力にはマイクの許可がいるよ");
+                            return;
+                        }
+                        delay = 1_500;
+                        break;
                     default:
                         delay = 3_000;
                         break;
@@ -708,9 +769,10 @@ final class MuseChatViewer {
     }
 
     private void startListeningOnce() {
-        if (!voiceWanted || !visible || voicePaused
+        if (!voiceWanted || voicePaused
                 || voiceListening) return;
-        if (FelisInbox.voiceBusy()) return;
+        if (audioYieldActive()
+                || FelisInbox.isXxxOpen()) return;
         ensureRecognizer();
         if (recognizer == null) {
             setStatus("音声入力を使えるサービスがないよ");
@@ -729,6 +791,19 @@ final class MuseChatViewer {
                 .EXTRA_MAX_RESULTS, 1);
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_PREFER_OFFLINE, true);
+        // Faster reading (2026-12-27 user request):
+        // finalize after a short silence instead of the
+        // recognizer defaults. Honored by the on-device
+        // recognizer; ignored harmlessly elsewhere.
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                700L);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                400L);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                0L);
         try {
             recognizer.startListening(intent);
             voiceListening = true;
@@ -750,10 +825,12 @@ final class MuseChatViewer {
         }
     }
 
-    /** Pure backoff (unit-tested): 300ms doubling to 4s. */
+    /** Pure backoff (unit-tested): 150ms doubling to 2s
+     *  (tightened 2026-12-27 for faster reading; the
+     *  recognizer service churn stays bounded). */
     static long voiceRestartDelay(int streak) {
-        long delay = 300L << Math.min(Math.max(streak, 0), 4);
-        return Math.min(delay, 4_000L);
+        long delay = 150L << Math.min(Math.max(streak, 0), 4);
+        return Math.min(delay, 2_000L);
     }
 
     private void scheduleSilenceSend() {
@@ -769,7 +846,9 @@ final class MuseChatViewer {
                 + voicePartial).trim();
         voiceBuffer.setLength(0);
         voicePartial = "";
-        if (!visible) return;
+        // Background sends too (another app in front);
+        // hide()/XXX clear voiceWanted and the buffer.
+        if (!voiceWanted) return;
         if (voiceShouldSend(text)) {
             setStatus("");
             if (input != null) input.setText("");
@@ -779,7 +858,7 @@ final class MuseChatViewer {
                 voiceListening = false;
                 try { recognizer.cancel(); }
                 catch (Exception ignored) {}
-                handler.postDelayed(voiceRestart, 250);
+                handler.postDelayed(voiceRestart, 100);
             }
             sendText(text);
         } else if (!text.isEmpty()) {
