@@ -1,0 +1,247 @@
+import { json } from "./http";
+import type { Env } from "./sources";
+
+// Sakura / Felis-comeback one-liners via Workers AI
+// (2026-12-27 user request): the tablet bridge sends the
+// thick persona prompt it already builds; this endpoint
+// only runs the model. Job-token only (ASSETS_TOKEN, same
+// as felis-inbox writes), never public. No D1/R2/Queue
+// writes; CPU is just validation + one AI binding call.
+//
+// Billing guard: Workers Paid bills neurons past the
+// 10,000/day free allocation, so generation must fail
+// (bridge falls back to the Muse side chat, then the
+// template bank) instead of spending. Two layers:
+// (1) the bridge keeps a persistent per-UTC-day neuron
+// estimate and stops calling near the cap; (2) this
+// isolate-local counter below caps runaway loops even
+// if the bridge state is lost. Rates are neurons per
+// 1M tokens from the Workers AI pricing page
+// (checked 2026-12-27).
+
+export const SAKURA_MODELS = {
+  "@cf/qwen/qwen3-30b-a3b-fp8": { input: 4625, output: 30475 },
+  "@cf/google/gemma-4-26b-a4b-it": { input: 9091, output: 27273 },
+  "@cf/openai/gpt-oss-20b": { input: 18182, output: 27273 },
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast": {
+    input: 26668, output: 204805,
+  },
+} as const;
+
+export type SakuraModel = keyof typeof SAKURA_MODELS;
+
+// Default until the 2026-12-27 comparison lands; the
+// bridge may pin a model from the allowlist above.
+export const SAKURA_DEFAULT_MODEL: SakuraModel =
+  "@cf/qwen/qwen3-30b-a3b-fp8";
+
+const DAILY_NEURON_BUDGET = 9500;
+const MAX_MESSAGES = 40;
+const MAX_CONTENT_CHARS = 8000;
+const MAX_TOTAL_CHARS = 24000;
+
+interface ChatMessage { role: string; content: string; }
+
+export interface SakuraLineRequest {
+  model: SakuraModel;
+  messages: ChatMessage[];
+  temperature: number;
+  maxTokens: number;
+  totalChars: number;
+}
+
+export function parseSakuraLine(
+  body: unknown,
+): SakuraLineRequest | null {
+  if (!body || typeof body !== "object"
+      || Array.isArray(body)) return null;
+  const record = body as Record<string, unknown>;
+  const model = record.model === undefined
+    ? SAKURA_DEFAULT_MODEL
+    : record.model;
+  if (typeof model !== "string"
+      || !(model in SAKURA_MODELS)) return null;
+  if (!Array.isArray(record.messages)
+      || record.messages.length === 0
+      || record.messages.length > MAX_MESSAGES) return null;
+  const messages: ChatMessage[] = [];
+  let totalChars = 0;
+  for (const raw of record.messages) {
+    if (!raw || typeof raw !== "object"
+        || Array.isArray(raw)) return null;
+    const item = raw as Record<string, unknown>;
+    if (item.role !== "system" && item.role !== "user"
+        && item.role !== "assistant") return null;
+    if (typeof item.content !== "string"
+        || !item.content.trim()
+        || item.content.length > MAX_CONTENT_CHARS) {
+      return null;
+    }
+    totalChars += item.content.length;
+    if (totalChars > MAX_TOTAL_CHARS) return null;
+    messages.push({ role: item.role, content: item.content });
+  }
+  const temperature = record.temperature === undefined
+    ? 0.9 : Number(record.temperature);
+  if (!Number.isFinite(temperature)
+      || temperature < 0 || temperature > 1.5) return null;
+  const maxTokensRaw = record.max_tokens === undefined
+    ? 80 : Number(record.max_tokens);
+  if (!Number.isFinite(maxTokensRaw)) return null;
+  const maxTokens = Math.min(160,
+    Math.max(16, Math.round(maxTokensRaw)));
+  return {
+    model: model as SakuraModel, messages, temperature,
+    maxTokens, totalChars,
+  };
+}
+
+export function estimateNeurons(
+  model: SakuraModel,
+  promptTokens: number,
+  completionTokens: number,
+): number {
+  const rate = SAKURA_MODELS[model];
+  return (promptTokens * rate.input
+    + completionTokens * rate.output) / 1_000_000;
+}
+
+// Isolate-local daily guard (layer 2, see header). The
+// pre-call estimate treats 1 char as 1 prompt token
+// (conservative for Japanese) and reserves the full
+// max_tokens of output; after the call it is replaced
+// by the usage-based estimate when the model reports
+// token counts.
+const guard = { day: "", neurons: 0 };
+
+function guardReserve(
+  estimate: number, now: Date,
+): boolean {
+  const day = now.toISOString().slice(0, 10);
+  if (guard.day !== day) {
+    guard.day = day;
+    guard.neurons = 0;
+  }
+  if (guard.neurons + estimate > DAILY_NEURON_BUDGET) {
+    return false;
+  }
+  guard.neurons += estimate;
+  return true;
+}
+
+function guardSettle(reserved: number, actual: number): void {
+  guard.neurons = Math.max(0,
+    guard.neurons - reserved + actual);
+}
+
+export function extractLine(result: unknown): string {
+  if (!result || typeof result !== "object") return "";
+  const record = result as Record<string, unknown>;
+  let text = "";
+  if (typeof record.response === "string") {
+    text = record.response;
+  } else if (Array.isArray(record.choices)) {
+    const first = record.choices[0] as
+      Record<string, unknown> | undefined;
+    const message = first?.message as
+      Record<string, unknown> | undefined;
+    if (typeof message?.content === "string") {
+      text = message.content;
+    } else if (typeof first?.text === "string") {
+      text = first.text;
+    }
+  }
+  text = text.replace(/<think>[\s\S]*?<\/think>/g, "");
+  const harmony = text.lastIndexOf("<|message|>");
+  if (harmony >= 0) text = text.slice(harmony + 11);
+  return text.trim().split("\n")[0]?.trim() ?? "";
+}
+
+function usageTokens(result: unknown): {
+  prompt: number; completion: number;
+} | null {
+  if (!result || typeof result !== "object") return null;
+  const usage = (result as Record<string, unknown>).usage as
+    Record<string, unknown> | undefined;
+  const prompt = Number(usage?.prompt_tokens);
+  const completion = Number(usage?.completion_tokens);
+  if (!Number.isFinite(prompt) || !Number.isFinite(completion)
+      || prompt < 0 || completion < 0) return null;
+  return { prompt, completion };
+}
+
+export async function generateSakuraLine(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "invalid json" }, { status: 400 });
+  }
+  const parsed = parseSakuraLine(body);
+  if (!parsed) {
+    return json({ error: "invalid sakura line payload" },
+      { status: 400 });
+  }
+  if (!env.AI) {
+    return json({ error: "workers ai unavailable" },
+      { status: 503 });
+  }
+  const reserved = estimateNeurons(
+    parsed.model, parsed.totalChars, parsed.maxTokens);
+  if (!guardReserve(reserved, new Date())) {
+    return json({ error: "daily neuron budget" },
+      { status: 429 });
+  }
+  const started = Date.now();
+  // Reasoning models must not burn the small output
+  // budget on chain-of-thought: thinking off where the
+  // template supports it, low effort for gpt-oss.
+  const inputs: Record<string, unknown> = {
+    messages: parsed.messages,
+    max_tokens: parsed.maxTokens,
+    temperature: parsed.temperature,
+  };
+  if (parsed.model.includes("qwen3")
+      || parsed.model.includes("gemma-4")) {
+    inputs.chat_template_kwargs = { enable_thinking: false };
+  } else if (parsed.model.includes("gpt-oss")) {
+    inputs.reasoning_effort = "low";
+  }
+  let result: unknown;
+  try {
+    result = await env.AI.run(
+      parsed.model as never, inputs as never);
+  } catch (error) {
+    guardSettle(reserved, 0);
+    console.error("sakura workers ai failed",
+      error instanceof Error ? error.message.slice(0, 200)
+        : String(error).slice(0, 200));
+    return json({ error: "workers ai unavailable" },
+      { status: 502 });
+  }
+  const usage = usageTokens(result);
+  const neurons = usage
+    ? estimateNeurons(parsed.model,
+        usage.prompt, usage.completion)
+    : reserved;
+  guardSettle(reserved, neurons);
+  const line = extractLine(result);
+  if (!line) {
+    return json({ error: "empty generation",
+      model: parsed.model }, { status: 502 });
+  }
+  return json({
+    ok: true,
+    line,
+    model: parsed.model,
+    ms: Date.now() - started,
+    usage: usage
+      ? { prompt_tokens: usage.prompt,
+          completion_tokens: usage.completion }
+      : null,
+    neurons_est: Math.round(neurons * 100) / 100,
+  });
+}

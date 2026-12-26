@@ -1,4 +1,5 @@
 export interface Env {
+  AI?: Ai;
   BROWSER?: Fetcher;
   DB: D1Database;
   DATA_BUCKET?: R2Bucket;

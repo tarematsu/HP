@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import {
+  estimateNeurons, extractLine, generateSakuraLine,
+  parseSakuraLine,
+} from "../src/sakura_line";
+import type { Env } from "../src/sources";
+
+// Sakura/Felis one-liners via Workers AI (2026-12-27):
+// allowlisted models only, bounded prompt, thinking off,
+// usage-based neuron estimate for the daily budget.
+
+const MESSAGES = [
+  { role: "system", content: "あなたはサクラ。" },
+  { role: "user", content: "フェリスの発話: 大好きだよ。" },
+];
+
+function fakeEnv(result: unknown, seen: unknown[]): Env {
+  return {
+    AI: {
+      run: async (model: string, inputs: unknown) => {
+        seen.push({ model, inputs });
+        return result;
+      },
+    },
+  } as unknown as Env;
+}
+
+function post(body: unknown): Request {
+  return new Request("https://example.com/v1/sakura-line", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+describe("sakura line", () => {
+  it("parses defaults and clamps max_tokens", () => {
+    const parsed = parseSakuraLine({
+      messages: MESSAGES, max_tokens: 9999,
+    });
+    expect(parsed?.model).toBe("@cf/qwen/qwen3-30b-a3b-fp8");
+    expect(parsed?.maxTokens).toBe(160);
+    expect(parseSakuraLine({
+      messages: MESSAGES, model: "@cf/evil/model",
+    })).toBeNull();
+    expect(parseSakuraLine({ messages: [] })).toBeNull();
+    expect(parseSakuraLine({
+      messages: [{ role: "tool", content: "x" }],
+    })).toBeNull();
+  });
+
+  it("estimates neurons from the pricing rates", () => {
+    // 1500 in / 50 out on qwen3-30b-a3b-fp8.
+    expect(estimateNeurons(
+      "@cf/qwen/qwen3-30b-a3b-fp8", 1500, 50))
+      .toBeCloseTo(8.46, 2);
+    expect(estimateNeurons(
+      "@cf/meta/llama-3.3-70b-instruct-fp8-fast", 1500, 50))
+      .toBeGreaterThan(50);
+  });
+
+  it("extracts response and choices shapes, strips think", () => {
+    expect(extractLine({ response: "まあ、悪くないね。\n次" }))
+      .toBe("まあ、悪くないね。");
+    expect(extractLine({ choices: [{ message: {
+      content: "<think>考え中</think>あら、速いじゃない。",
+    } }] })).toBe("あら、速いじゃない。");
+    expect(extractLine({})).toBe("");
+  });
+
+  it("runs the model with thinking off and reports usage",
+    async () => {
+      const seen: unknown[] = [];
+      const env = fakeEnv({
+        response: "まあ、二人の空気、悪くないね。",
+        usage: { prompt_tokens: 1500, completion_tokens: 20 },
+      }, seen);
+      const res = await generateSakuraLine(
+        post({ messages: MESSAGES, temperature: 0.9 }), env);
+      expect(res.status).toBe(200);
+      const body = await res.json() as Record<string, unknown>;
+      expect(body.line).toBe("まあ、二人の空気、悪くないね。");
+      expect(body.neurons_est).toBeCloseTo(7.55, 2);
+      const call = seen[0] as {
+        model: string;
+        inputs: Record<string, unknown>;
+      };
+      expect(call.model).toBe("@cf/qwen/qwen3-30b-a3b-fp8");
+      expect(call.inputs.chat_template_kwargs)
+        .toEqual({ enable_thinking: false });
+      expect(call.inputs.max_tokens).toBe(80);
+    });
+
+  it("503s without the AI binding, 502s on empty output",
+    async () => {
+      const noAi = await generateSakuraLine(
+        post({ messages: MESSAGES }), {} as Env);
+      expect(noAi.status).toBe(503);
+      const empty = await generateSakuraLine(
+        post({ messages: MESSAGES }),
+        fakeEnv({ response: "" }, []));
+      expect(empty.status).toBe(502);
+    });
+});

@@ -31,6 +31,7 @@ import { readCardUsage, receiveCardUsage } from "./card_usage";
 import { readTokenUsage, receiveTokenUsage } from "./token_usage";
 import { readAiNews, receiveAiNews } from "./ai_news";
 import { readHomeBg, receiveHomeBg } from "./home_bg";
+import { generateSakuraLine } from "./sakura_line";
 import { readOutfit } from "./outfit";
 import { kurashiUpdateApk, kurashiUpdateManifest } from "./kurashi_update";
 import { readAssets, receiveAssets } from "./assets";
@@ -553,6 +554,19 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return request.method === "POST"
       ? receiveHomeBg(request, env)
       : readHomeBg(request, env);
+  }
+
+  if (path === "/v1/sakura-line") {
+    if (request.method !== "POST") {
+      return methodNotAllowed(["POST"]);
+    }
+    // Sakura/Felis one-liners via Workers AI: the tablet
+    // bridge calls with the job-only ASSETS_TOKEN (same
+    // as felis-inbox writes); never public, no D1/R2.
+    if (!authorizedAssetsWrite(request, env)) {
+      return unauthorized();
+    }
+    return generateSakuraLine(request, env);
   }
 
   if (path.startsWith("/v1/outfit/")) {
