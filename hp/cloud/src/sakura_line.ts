@@ -219,7 +219,12 @@ export async function generateSakuraLine(
     console.error("sakura workers ai failed",
       error instanceof Error ? error.message.slice(0, 200)
         : String(error).slice(0, 200));
-    return json({ error: "workers ai unavailable" },
+    // Detail is for the job-token caller only (bridge
+    // log / check script); endpoint is never public.
+    return json({ error: "workers ai unavailable",
+      detail: error instanceof Error
+        ? error.message.slice(0, 200)
+        : String(error).slice(0, 200) },
       { status: 502 });
   }
   const usage = usageTokens(result);
