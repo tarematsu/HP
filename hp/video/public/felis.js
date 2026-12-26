@@ -54,9 +54,13 @@
 // unknown). Returns ms to wait, or null = re-check
 // later (more Felis sentences still ahead of her).
 export const SAKURA_OVERLAP_MS = 400;
-// Playback gains: Felis normal, Sakura -5% (2026-12-26).
-export const FELIS_GAIN = 1;
-export const SAKURA_GAIN = 0.95;
+// Tablet muted (2026-12-26 user request): display and
+// bubbles stay, voice comes from the phone only. Silent
+// playback keeps speaking/combo timing identical. Unmute:
+// TABLET_MUTED=false, FELIS_GAIN=1, SAKURA_GAIN=0.95.
+export const TABLET_MUTED = true;
+export const FELIS_GAIN = 0;
+export const SAKURA_GAIN = 0;
 export function sakuraStartDelayMs(queue, remainingMs) {
   if (queue <= 0) return 0;
   if (queue === 1 && remainingMs != null
@@ -1599,7 +1603,7 @@ function initFelis() {
     const source = audioContext.createBufferSource();
     source.buffer = buffer;
     const gain = audioContext.createGain();
-    // Felis gain (2026-12-26, back to 1.0), capped by the
+    // Felis gain (0 while tablet muted), capped by the
     // buffer peak so playback never clips past 0.99.
     let peak = 0;
     for (const s of audio) {
@@ -2154,7 +2158,7 @@ function initFelis() {
     }
   }
   async function humNow() {
-    if (humNodes) return false;
+    if (TABLET_MUTED || humNodes) return false;
     if (!shouldHum({
       hour: new Date().getHours(),
       state: conversationState,
@@ -2257,7 +2261,7 @@ function initFelis() {
   let lastCuteSoundAt = 0;
   function cuteSound(kind) {
     const now = Date.now();
-    if (humNodes || !shouldCuteSound({
+    if (TABLET_MUTED || humNodes || !shouldCuteSound({
       hour: new Date().getHours(),
       state: conversationState,
       hidden: document.hidden,
@@ -2380,7 +2384,8 @@ function initFelis() {
     const side = Math.random() < 0.5 ? -1 : 1;
     figureApi.gesture(kind, side);
     let soundMs = 0;
-    if (kind === 'sneeze' || kind === 'cough') {
+    if (!TABLET_MUTED
+        && (kind === 'sneeze' || kind === 'cough')) {
       audioContext ??= new (window.AudioContext
         || window.webkitAudioContext)();
       audioContext.resume().catch(() => {});
