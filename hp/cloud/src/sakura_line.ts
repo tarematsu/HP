@@ -126,7 +126,7 @@ const MAX_TOTAL_CHARS = 24000;
 interface ChatMessage { role: string; content: string; }
 
 export interface SakuraLineRequest {
-  jevRoute: string | null;
+  clefRoute: string | null;
   model: SakuraModel;
   messages: ChatMessage[];
   temperature: number;
@@ -141,15 +141,17 @@ export function parseSakuraLine(
   if (!body || typeof body !== "object"
       || Array.isArray(body)) return null;
   const record = body as Record<string, unknown>;
-  // Jev routing mode: {jev_route: "<candidate text>"}.
+  // Clef-flash routing mode: {clef_route: "<candidate>"}.
   // Only bridge-prefiltered simple-lookup candidates are
   // ever sent; the choice answer decides workers vs muse.
-  if (record.jev_route !== undefined) {
-    const text = record.jev_route;
+  // Legacy jev_route key accepted during the switch.
+  if (record.clef_route !== undefined
+      || record.jev_route !== undefined) {
+    const text = record.clef_route ?? record.jev_route;
     if (typeof text !== "string" || !text.trim()
         || text.length > 200) return null;
     return {
-      jevRoute: text, model: SAKURA_DEFAULT_MODEL,
+      clefRoute: text, model: SAKURA_DEFAULT_MODEL,
       messages: [], temperature: 0, maxTokens: 16,
       totalChars: text.length, full: false,
     };
@@ -190,7 +192,7 @@ export function parseSakuraLine(
   const maxTokens = Math.min(full ? 512 : 160,
     Math.max(16, Math.round(maxTokensRaw)));
   return {
-    jevRoute: null,
+    clefRoute: null,
     model: model as SakuraModel, messages, temperature,
     maxTokens, totalChars, full,
   };
@@ -294,14 +296,14 @@ function usageTokens(result: unknown): {
   return { prompt, completion };
 }
 
-// Jev (typesafe/jev) route decision. Billed through
-// prepaid AI Gateway credits, not the free neuron
-// allowance; without credits the call fails and the
-// bridge hands the message to Muse. A fixed neuron
-// reserve in the shared guard bounds daily volume.
-export const JEV_ROUTE_NEURONS = 5;
+// Clef-flash (@cf/cloudflare/clef-flash) route decision,
+// inside the Workers AI free neuron allowance at 3,455
+// neurons/M input tokens (output free). Reserve 5 in the
+// shared guard, settle by reported/estimated input size.
+export const CLEF_ROUTE_NEURONS = 5;
+export const CLEF_FLASH_NEURONS_PER_M = 3455;
 
-export function extractJevRoute(result: unknown): {
+export function extractClefRoute(result: unknown): {
   route: string; confidence: number;
   probabilities: Record<string, number>;
 } | null {
@@ -332,17 +334,19 @@ export function extractJevRoute(result: unknown): {
   };
 }
 
-async function jevRoute(
+async function clefRoute(
   text: string, env: Env,
 ): Promise<Response> {
-  if (!guardReserve(JEV_ROUTE_NEURONS, new Date())) {
+  if (!guardReserve(CLEF_ROUTE_NEURONS, new Date())) {
     return json({ error: "daily neuron budget" },
       { status: 429 });
   }
   const started = Date.now();
   let result: unknown;
   try {
-    result = await env.AI!.run("typesafe/jev" as never, {
+    result = await env.AI!.run(
+      "@cf/cloudflare/clef-flash" as never, {
+      model: "clef-flash",
       state: text,
       questions: {
         route: {
@@ -362,29 +366,35 @@ async function jevRoute(
       },
     } as never);
   } catch (error) {
-    guardSettle(JEV_ROUTE_NEURONS, 0);
-    return json({ error: "jev unavailable",
+    guardSettle(CLEF_ROUTE_NEURONS, 0);
+    return json({ error: "clef unavailable",
       detail: error instanceof Error
         ? error.message.slice(0, 200)
         : String(error).slice(0, 200) },
       { status: 502 });
   }
-  const decision = extractJevRoute(result);
+  const decision = extractClefRoute(result);
   if (!decision) {
-    guardSettle(JEV_ROUTE_NEURONS, 0);
-    return json({ error: "jev bad answer" },
+    guardSettle(CLEF_ROUTE_NEURONS, 0);
+    return json({ error: "clef bad answer" },
       { status: 502 });
   }
+  const usage = usageTokens(result);
+  const inputTokens = usage?.prompt
+    ?? (text.length + 320);
+  const neurons = Math.max(0.01,
+    inputTokens * CLEF_FLASH_NEURONS_PER_M / 1_000_000);
+  guardSettle(CLEF_ROUTE_NEURONS, neurons);
   const usageDay = new Date().toISOString().slice(0, 10);
   const dayUsage = await recordWorkersAiUsage(
-    env, usageDay, JEV_ROUTE_NEURONS);
+    env, usageDay, neurons);
   return json({
     ok: true, route: decision.route,
     confidence: decision.confidence,
     probabilities: decision.probabilities,
-    model: "typesafe/jev",
+    model: "@cf/cloudflare/clef-flash",
     ms: Date.now() - started,
-    neurons_est: JEV_ROUTE_NEURONS,
+    neurons_est: CLEF_ROUTE_NEURONS,
     workers_ai_day_neurons: dayUsage?.neurons ?? null,
   });
 }
@@ -408,8 +418,8 @@ export async function generateSakuraLine(
     return json({ error: "workers ai unavailable" },
       { status: 503 });
   }
-  if (parsed.jevRoute !== null) {
-    return jevRoute(parsed.jevRoute, env);
+  if (parsed.clefRoute !== null) {
+    return clefRoute(parsed.clefRoute, env);
   }
   const reserved = estimateNeurons(
     parsed.model, parsed.totalChars, parsed.maxTokens);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  estimateNeurons, extractJevRoute, extractLine,
+  estimateNeurons, extractClefRoute, extractLine,
   generateSakuraLine,
   parseSakuraLine, readWorkersAiUsage,
   validWorkersAiUsage,
@@ -131,32 +131,32 @@ describe("sakura line", () => {
       })).toBeNull();
     });
 
-  it("jev route mode decides workers vs muse", async () => {
-    expect(parseSakuraLine({ jev_route: "富士山の高さは？" })
-      ?.jevRoute).toBe("富士山の高さは？");
-    expect(parseSakuraLine({ jev_route: "" })).toBeNull();
-    expect(extractJevRoute({ answers: { route: {
+  it("clef route mode decides workers vs muse", async () => {
+    expect(parseSakuraLine({ clef_route: "富士山の高さは？" })
+      ?.clefRoute).toBe("富士山の高さは？");
+    expect(parseSakuraLine({ clef_route: "" })).toBeNull();
+    expect(extractClefRoute({ answers: { route: {
       choice: "workers", confidence: 0.93,
       probabilities: { workers: 0.97, muse: 0.03 },
     } } })?.route).toBe("workers");
-    expect(extractJevRoute({ result: { answers: { route: {
+    expect(extractClefRoute({ result: { answers: { route: {
       choice: "muse", confidence: 0.6,
       probabilities: { workers: 0.4, muse: 0.6 },
     } } } })?.confidence).toBe(0.6);
-    expect(extractJevRoute({})).toBeNull();
+    expect(extractClefRoute({})).toBeNull();
     const seen: unknown[] = [];
     const env = fakeEnv({ answers: { route: {
       choice: "workers", confidence: 0.93,
       probabilities: { workers: 0.97, muse: 0.03 },
     } } }, seen);
     const res = await generateSakuraLine(
-      post({ jev_route: "富士山の高さは？" }), env);
+      post({ clef_route: "富士山の高さは？" }), env);
     expect(res.status).toBe(200);
     const body = await res.json() as Record<string, unknown>;
     expect(body.route).toBe("workers");
     expect(body.confidence).toBe(0.93);
     expect((seen[0] as { model: string }).model)
-      .toBe("typesafe/jev");
+      .toBe("@cf/cloudflare/clef-flash");
   });
 
   it("503s without the AI binding, 502s on empty output",
