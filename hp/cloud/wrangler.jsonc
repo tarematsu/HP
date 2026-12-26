@@ -13,7 +13,7 @@
     "mode": "smart"
   },
   "triggers": {
-    "crons": []
+    "crons": ["5 12 * * 1", "5 13 * * 1"]
   },
   "vars": {
     "WEATHERNEWS_URL": "https://weathernews.jp/onebox/35.8524/139.4852/",

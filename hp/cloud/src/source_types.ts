@@ -32,6 +32,10 @@ export interface Env {
   STATIONHEAD_HEALTH_STALE_MS?: string;
   STATIONHEAD_ALERT_TO?: string;
   STATIONHEAD_ALERT_FROM?: string;
+  STATIONHEAD_EMAIL?: string;
+  STATIONHEAD_PASSWORD?: string;
+  LEADERBOARD_MANUAL_TOKEN?: string;
+  ADMIN_TOKEN?: string;
   RESEND_API_KEY?: string;
   RADAR_CENTER_LAT?: string;
   RADAR_CENTER_LON?: string;

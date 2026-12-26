@@ -2,6 +2,7 @@ import homePanelWorker from './worker_core.ts';
 import { queueSchedulerWatchdog } from './scheduler_coordinator.ts';
 import { spotifyArtistChartHistoryResponse } from './spotify_artist_chart_read.ts';
 import { stationheadLeaderboardProbeStatusResponse } from './stationhead_leaderboard_probe_status.ts';
+import { shouldCollectStationheadLeaderboard, collectStationheadLeaderboard, stationheadLeaderboardCollectResponse } from './stationhead_leaderboard_collect.ts';
 import { requestFamily } from './unified_routes.js';
 import { authorizedDevice, deviceIdFromRequest } from './auth';
 import { authorizedPairedDevice } from './pairing';
@@ -24,6 +25,7 @@ const TVER_FEED_PATH = '/v1/native/tver-feed';
 const YOUTUBE_START_PATH = '/v1/native/youtube-start';
 const TVER_FEED_HEALTH_PATH = '/api/health/tver-feed';
 const STATIONHEAD_LEADERBOARD_PROBE_HEALTH_PATH = '/api/health/stationhead-leaderboard-probe';
+const STATIONHEAD_LEADERBOARD_COLLECT_PATH = '/api/admin/stationhead-leaderboard-collect';
 const SPOTIFY_ARTIST_CHART_PATH = '/api/spotify-artist-chart';
 const RADAR_FRAME_KEY = 'radar/frames/representative/latest.png';
 const RADAR_STALE_AFTER_MS = 90 * 60 * 1000;
@@ -452,6 +454,10 @@ export default {
       return stationheadLeaderboardProbeStatusResponse(env);
     }
 
+    if (pathname === STATIONHEAD_LEADERBOARD_COLLECT_PATH) {
+      return stationheadLeaderboardCollectResponse(request, env);
+    }
+
     if (pathname === SPOTIFY_ARTIST_CHART_PATH) {
       if (request.method !== 'GET') {
         return new Response(null, {
@@ -514,6 +520,15 @@ export default {
         error: String(error?.message || error)
       });
     }));
+    if (shouldCollectStationheadLeaderboard(controller?.scheduledTime)) {
+      ctx.waitUntil(collectStationheadLeaderboard(env).then((result) => {
+        console.log(JSON.stringify({ event: 'stationhead-leaderboard-collected', status: result.status, accounts: result.accounts }));
+      }).catch((error) => {
+        console.error('stationhead-leaderboard-collect-failed', {
+          error: String(error?.message || error).slice(0, 300)
+        });
+      }));
+    }
     if (shouldRefreshTverFeed(controller?.scheduledTime)) {
       ctx.waitUntil(dispatchTverFeedRefresh(env).catch((error) => {
         console.error('tver-feed-refresh-dispatch-failed', {
