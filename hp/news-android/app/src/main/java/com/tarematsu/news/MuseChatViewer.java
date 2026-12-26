@@ -690,7 +690,8 @@ final class MuseChatViewer {
             @Override public void onResults(
                     android.os.Bundle results) {
                 voiceListening = false;
-                String text = firstResult(results);
+                String text = voiceCorrect(
+                        bestResult(results));
                 voicePartial = "";
                 if (!text.isEmpty()) {
                     voiceBuffer.append(text);
@@ -758,6 +759,73 @@ final class MuseChatViewer {
         });
     }
 
+    // Words this chat actually uses; fed to the
+    // recognizer as biasing strings (API 33+) and
+    // used to re-rank candidates / correct finals
+    // (2026-12-27 ASR accuracy request).
+    static final String[] VOICE_BIAS_WORDS = {
+            "フェリス", "サクラ", "ゆうき",
+            "タブレット", "ホームランチャー",
+            "音声認識", "マネーフォワード",
+    };
+
+    /** Best final candidate: confidence (or rank
+     *  decay when scores are absent) plus a bonus
+     *  per biased word present. Pure, unit-tested. */
+    static String voicePickBest(
+            java.util.List<String> candidates,
+            float[] confidences) {
+        if (candidates == null) return "";
+        String best = "";
+        double bestScore = -1;
+        for (int i = 0; i < candidates.size(); i++) {
+            String c = candidates.get(i);
+            if (c == null || c.trim().isEmpty()) continue;
+            c = c.trim();
+            double score = confidences != null
+                    && i < confidences.length
+                    && confidences[i] >= 0
+                    ? confidences[i]
+                    : 1.0 - 0.1 * i;
+            for (String w : VOICE_BIAS_WORDS) {
+                if (c.contains(w)) score += 0.15;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = c;
+            }
+        }
+        return best;
+    }
+
+    /** Frequent misrecognitions, fixed
+     *  deterministically. Pure, unit-tested. */
+    static String voiceCorrect(String text) {
+        if (text == null) return "";
+        String s = text.trim();
+        // Spaces the recognizer inserts between
+        // Japanese characters.
+        s = s.replaceAll(
+                "(?<=[^\\x00-\\x7F])\\s+(?=[^\\x00-\\x7F])",
+                "");
+        s = s.replace("フェリ ス", "フェリス")
+                .replace("ペリス", "フェリス")
+                .replace("フェリ子", "フェリス")
+                .replace("さくら", "サクラ");
+        return s;
+    }
+
+    private String bestResult(android.os.Bundle bundle) {
+        if (bundle == null) return "";
+        return voicePickBest(
+                bundle.getStringArrayList(android.speech
+                        .SpeechRecognizer
+                        .RESULTS_RECOGNITION),
+                bundle.getFloatArray(android.speech
+                        .SpeechRecognizer
+                        .CONFIDENCE_SCORES));
+    }
+
     private String firstResult(android.os.Bundle bundle) {
         if (bundle == null) return "";
         java.util.ArrayList<String> list = bundle
@@ -788,19 +856,30 @@ final class MuseChatViewer {
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_PARTIAL_RESULTS, true);
         intent.putExtra(android.speech.RecognizerIntent
-                .EXTRA_MAX_RESULTS, 1);
+                .EXTRA_MAX_RESULTS, 5);
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_PREFER_OFFLINE, true);
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            intent.putExtra(android.speech
+                    .RecognizerIntent
+                    .EXTRA_BIASING_STRINGS,
+                    VOICE_BIAS_WORDS);
+            intent.putExtra(android.speech
+                    .RecognizerIntent
+                    .EXTRA_ENABLE_FORMATTING,
+                    android.speech.RecognizerIntent
+                            .FORMATTING_OPTIMIZE_QUALITY);
+        }
         // Faster reading (2026-12-27 user request):
         // finalize after a short silence instead of the
         // recognizer defaults. Honored by the on-device
         // recognizer; ignored harmlessly elsewhere.
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                700L);
+                900L);
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                400L);
+                600L);
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
                 0L);

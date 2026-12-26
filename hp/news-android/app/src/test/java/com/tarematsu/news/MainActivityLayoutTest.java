@@ -8089,6 +8089,29 @@ public class MainActivityLayoutTest {
         assertFalse(MuseChatViewer.voiceShouldSend("help"));
         assertFalse(MuseChatViewer.voiceShouldSend(""));
         assertFalse(MuseChatViewer.voiceShouldSend(null));
+        // ASR accuracy (2026-12-27): candidate
+        // re-ranking prefers the biased-word
+        // candidate, corrections fix the frequent
+        // misrecognitions.
+        assertEquals("フェリス、ただいま",
+                MuseChatViewer.voicePickBest(
+                        java.util.Arrays.asList(
+                                "ペリス、ただいま",
+                                "フェリス、ただいま"),
+                        new float[]{0.80f, 0.75f}));
+        assertEquals("ただいま",
+                MuseChatViewer.voicePickBest(
+                        java.util.Arrays.asList(
+                                "ただいま", "ただ今"),
+                        null));
+        assertEquals("",
+                MuseChatViewer.voicePickBest(null, null));
+        assertEquals("フェリス、サクラ",
+                MuseChatViewer.voiceCorrect(
+                        "ペリス、さくら"));
+        assertEquals("音声認識の精度",
+                MuseChatViewer.voiceCorrect(
+                        "音声 認識 の 精度"));
         assertEquals(150L,
                 MuseChatViewer.voiceRestartDelay(0));
         assertEquals(1200L,
