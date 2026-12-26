@@ -1360,25 +1360,6 @@ final class FelisInbox {
      *  short failure detail (HTTP code / exception) so the
      *  UI can show why (2026-12-25 reply failure report:
      *  queue stayed empty with no visible reason). */
-    /** Responder mode: false = Museモード
-     *  (default), true = LLM-jpモード. Read at send
-     *  time, so chat tab, voice input, launcher and
-     *  notification replies all follow the toggle. */
-    static boolean llmjpMode(Context context) {
-        return prefs(context).getBoolean(
-                "llmjp-mode", false);
-    }
-
-    static void setLlmjpMode(Context context,
-            boolean on) {
-        prefs(context).edit()
-                .putBoolean("llmjp-mode", on).apply();
-    }
-
-    static String modeLabel(boolean llmjp) {
-        return llmjp ? "LLM-jpモード" : "Museモード";
-    }
-
     static String postReplyStatus(Context context, String text) {
         return postReplyStatus(context,
                 "reply-" + System.currentTimeMillis()
@@ -1393,12 +1374,6 @@ final class FelisInbox {
             JSONObject body = new JSONObject();
             body.put("id", id);
             body.put("text", text);
-            // LLM-jpモード (2026-12-27): bridge answers
-            // with local LLM-jp instead of forwarding
-            // to the Muse main chat. History shared.
-            if (llmjpMode(context)) {
-                body.put("mode", "llmjp");
-            }
             HttpURLConnection conn = (HttpURLConnection)
                     new URL(Routes.felisInboxUrl() + "/reply")
                             .openConnection();

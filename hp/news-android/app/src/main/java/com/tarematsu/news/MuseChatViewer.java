@@ -182,7 +182,8 @@ final class MuseChatViewer {
     // dialogue bar uses the same split.
     private static final int FELIS_BG = Color.rgb(74, 38, 52);
     private static final int SAKURA_BG = Color.rgb(38, 28, 52);
-    // LLM-jpモード replies: teal bubble, same Felis.
+    // Past LLM-jp replies (history compat only,
+    // mode toggle removed 2026-12-27): teal bubble.
     private static final int LLMJ_BG = Color.rgb(24, 58, 54);
     private static final int FELIS_NAME =
             Color.rgb(240, 168, 188);
@@ -1276,38 +1277,6 @@ final class MuseChatViewer {
         title.addView(titleSub);
         bar.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        // Responder mode toggle (2026-12-27):
-        // Museモード <-> LLM-jpモード.
-        boolean llmjpNow = FelisInbox.llmjpMode(activity);
-        titleSub.setText("メインチャット（"
-                + FelisInbox.modeLabel(llmjpNow) + "）");
-        TextView modeBtn = tv(llmjpNow ? "LLM-jp" : "Muse",
-                12, llmjpNow ? Color.rgb(94, 234, 212)
-                        : GRAY, true);
-        modeBtn.setGravity(Gravity.CENTER);
-        modeBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
-        modeBtn.setBackground(bubbleBg(BG2));
-        modeBtn.setContentDescription(
-                "応答モード切替: "
-                        + FelisInbox.modeLabel(llmjpNow));
-        modeBtn.setOnClickListener(v -> {
-            boolean next = !FelisInbox.llmjpMode(activity);
-            FelisInbox.setLlmjpMode(activity, next);
-            modeBtn.setText(next ? "LLM-jp" : "Muse");
-            modeBtn.setTextColor(next
-                    ? Color.rgb(94, 234, 212) : GRAY);
-            modeBtn.setContentDescription(
-                    "応答モード切替: "
-                            + FelisInbox.modeLabel(next));
-            titleSub.setText("メインチャット（"
-                    + FelisInbox.modeLabel(next) + "）");
-        });
-        LinearLayout.LayoutParams modeParams =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        modeParams.gravity = Gravity.CENTER_VERTICAL;
-        bar.addView(modeBtn, modeParams);
         // Token usage at the top right, three rows
         // (2026-12-26 user request): title / horizontal
         // 100%-scale bar / reset date left-aligned to
