@@ -302,6 +302,7 @@ public class LauncherActivity extends Activity {
                 cancelHomeExpected();
                 scheduleHomeRestart(350);
             }
+            MuseChatViewer.voiceMarkSent(text);
             showHomeVoice(text);
             new Thread(() -> {
                 String detail = FelisInbox
@@ -395,6 +396,10 @@ public class LauncherActivity extends Activity {
                             || list.isEmpty()
                             || list.get(0) == null
                             ? "" : list.get(0).trim();
+                    if (homeBuffer.length() == 0) {
+                        text = MuseChatViewer
+                                .voiceDedupIncoming(text);
+                    }
                     if (text.isEmpty()
                             || text.equals(homePartial)) {
                         return;
@@ -428,8 +433,17 @@ public class LauncherActivity extends Activity {
                                                                             .SpeechRecognizer
                                                                             .CONFIDENCE_SCORES)));
                     homePartial = "";
+                    if (homeBuffer.length() == 0) {
+                        text = MuseChatViewer
+                                .voiceDedupIncoming(text);
+                    }
                     if (!text.isEmpty()) {
-                        homeBuffer.append(text);
+                        String merged = MuseChatViewer
+                                .voiceMergeBuffer(
+                                        homeBuffer.toString(),
+                                        text);
+                        homeBuffer.setLength(0);
+                        homeBuffer.append(merged);
                         homeErrorStreak = 0;
                         showHomeVoice(
                                 homeBuffer.toString());

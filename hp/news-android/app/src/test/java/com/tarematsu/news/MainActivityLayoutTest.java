@@ -8207,6 +8207,32 @@ public class MainActivityLayoutTest {
                         "ただいま"));
         assertEquals(1200L,
                 MuseChatViewer.voiceSilenceDelayMs(null));
+        // Double-registration guard (2026-12-27): a
+        // late final for the just-sent utterance is
+        // dropped; only a genuinely new tail survives.
+        assertEquals("", MuseChatViewer
+                .voiceStripSentDuplicate(
+                        "声が二重に登録される",
+                        "声が二重に登録される。"));
+        assertEquals("", MuseChatViewer
+                .voiceStripSentDuplicate(
+                        "二重に登録", "声が二重に登録される"));
+        assertEquals("直してほしい", MuseChatViewer
+                .voiceStripSentDuplicate(
+                        "声が二重に登録される直してほしい",
+                        "声が二重に登録される"));
+        assertEquals("ただいま", MuseChatViewer
+                .voiceStripSentDuplicate(
+                        "ただいま", "おかえり"));
+        // Repeated / cumulative finals never double
+        // the buffer; distinct finals append.
+        assertEquals("今日はね", MuseChatViewer
+                .voiceMergeBuffer("今日はね", "今日はね"));
+        assertEquals("今日はね、寒い", MuseChatViewer
+                .voiceMergeBuffer(
+                        "今日はね", "今日はね、寒い"));
+        assertEquals("今日はね寒い", MuseChatViewer
+                .voiceMergeBuffer("今日はね", "寒い"));
         // Finalize wait back up (2026-12-27): the
         // 900/600ms speed-up split phrases into
         // fragments; adaptive cutoff above is kept.

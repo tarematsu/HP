@@ -919,6 +919,9 @@ final class MuseChatViewer {
                 voiceLastCallbackAt =
                         System.currentTimeMillis();
                 String text = firstResult(partial);
+                if (voiceBuffer.length() == 0) {
+                    text = voiceDedupIncoming(text);
+                }
                 if (text.isEmpty()
                         || text.equals(voicePartial)) return;
                 voicePartial = text;
@@ -934,8 +937,14 @@ final class MuseChatViewer {
                 String text = voiceCorrect(
                         bestResult(results));
                 voicePartial = "";
+                if (voiceBuffer.length() == 0) {
+                    text = voiceDedupIncoming(text);
+                }
                 if (!text.isEmpty()) {
-                    voiceBuffer.append(text);
+                    String merged = voiceMergeBuffer(
+                            voiceBuffer.toString(), text);
+                    voiceBuffer.setLength(0);
+                    voiceBuffer.append(merged);
                     voiceErrorStreak = 0;
                     fillVoiceInput();
                     scheduleSilenceSend();
@@ -1218,6 +1227,80 @@ final class MuseChatViewer {
         return Math.min(delay, 3_200L);
     }
 
+    // Double-registration guard (2026-12-27 report:
+    // same utterance registered twice). The silence
+    // timer flushes on the partial before the final
+    // arrives, and cancel() does not stop a late
+    // onResults, so the final re-sent the utterance.
+    // Shared static state also covers chat<->home
+    // loop handover (flush-on-pause + tail pickup).
+    static final long VOICE_DEDUP_WINDOW_MS = 5_000;
+    private static String lastVoiceSentText = "";
+    private static long lastVoiceSentAt;
+
+    static void voiceMarkSent(String text) {
+        lastVoiceSentText = text == null ? "" : text;
+        lastVoiceSentAt = System.currentTimeMillis();
+    }
+
+    /** Normalize for duplicate comparison: drop
+     *  whitespace and trailing sentence punctuation
+     *  (partial vs final often differ only there). */
+    static String voiceNormalize(String text) {
+        if (text == null) return "";
+        String s = text.replaceAll("\\s+", "");
+        while (!s.isEmpty() && "。！？!?、,"
+                .indexOf(s.charAt(s.length() - 1)) >= 0) {
+            s = s.substring(0, s.length() - 1);
+        }
+        return s;
+    }
+
+    /** What of `incoming` is genuinely new versus the
+     *  just-sent utterance: "" when it is the same
+     *  utterance again (equal / contained / prefix),
+     *  else the new tail after the sent prefix, else
+     *  the incoming text unchanged. Pure, tested. */
+    static String voiceStripSentDuplicate(
+            String incoming, String sent) {
+        String in = voiceNormalize(incoming);
+        String done = voiceNormalize(sent);
+        if (in.isEmpty() || done.isEmpty()) {
+            return incoming == null ? "" : incoming;
+        }
+        if (done.contains(in)) return "";
+        if (in.startsWith(done)) {
+            String tail = in.substring(done.length());
+            return voiceShouldSend(tail) ? tail : "";
+        }
+        return incoming;
+    }
+
+    /** Incoming result filtered against the shared
+     *  last-sent record inside the dedup window. */
+    static String voiceDedupIncoming(String incoming) {
+        if (System.currentTimeMillis() - lastVoiceSentAt
+                > VOICE_DEDUP_WINDOW_MS) {
+            return incoming == null ? "" : incoming;
+        }
+        return voiceStripSentDuplicate(
+                incoming, lastVoiceSentText);
+    }
+
+    /** Merge a final into the buffer without doubling:
+     *  a repeated final is dropped, a cumulative final
+     *  (starts with the buffer) replaces it. Pure. */
+    static String voiceMergeBuffer(
+            String buffer, String text) {
+        String buf = buffer == null ? "" : buffer;
+        String add = text == null ? "" : text;
+        if (add.isEmpty()) return buf;
+        if (buf.isEmpty()) return add;
+        if (buf.endsWith(add)) return buf;
+        if (add.startsWith(buf)) return add;
+        return buf + add;
+    }
+
     /** Adaptive cutoff (2026-12-27): the silence
      *  auto-send delay depends on how the utterance
      *  ends. Sentence-final punctuation cuts off
@@ -1269,6 +1352,7 @@ final class MuseChatViewer {
                 cancelRecognizerExpected();
                 scheduleVoiceRestart(350);
             }
+            voiceMarkSent(text);
             sendText(text);
         } else if (!text.isEmpty()) {
             setStatus("");
