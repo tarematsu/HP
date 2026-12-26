@@ -62,7 +62,8 @@ import java.util.Set;
  * Minimal home launcher (2026-12-26 user request, chosen
  * over a widget and over basing on AOSP Launcher3 /
  * Lawnchair): home screen is Felis large in the
- * centre (mesh-avatar rig, 2026-12-27 request;
+ * centre (Iki Live2D-style rig from user-supplied parts,
+ * 2026-12-27 request;
  * Sakura hidden for now) with a speech bubble;
  * the app drawer has two categories, よく使う and
  * あまり使わない, and the rare category stays hidden
@@ -82,11 +83,11 @@ public class LauncherActivity extends Activity {
     private static final int FELIS_BUBBLE = 0xFFF7DCE4;
     private static final int SAKURA_BUBBLE = 0xFF2E2440;
     // Sakura hidden on home for now (2026-12-27):
-    // Felis alone, large, mesh-rigged. Flip back by
+    // Felis alone, large, Iki-rigged. Flip back by
     // restoring the pair row in showHome().
     static final boolean SAKURA_ON_HOME = false;
     static final String MESH_HOME_URL =
-            "file:///android_asset/mesh-home/index.html";
+            "file:///android_asset/iki-home/index.html";
 
     private final Handler handler =
             new Handler(Looper.getMainLooper());
@@ -558,9 +559,9 @@ public class LauncherActivity extends Activity {
     }
 
 
-    /** Large mesh-rigged Felis (2026-12-27 request):
+    /** Large Iki-rigged Felis (2026-12-27 request):
      *  static bust shows instantly (cache-first, no
-     *  flicker), the WebView mesh fades in over it only
+     *  flicker), the WebView rig fades in over it only
      *  after the element reports load; on error the
      *  static picture simply stays. Idle motion gives
      *  blink / breathing / hair sway / head turns, and

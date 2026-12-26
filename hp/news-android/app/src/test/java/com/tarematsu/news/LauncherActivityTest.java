@@ -77,7 +77,7 @@ public class LauncherActivityTest {
         assertTrue(LauncherActivity.MESH_HOME_URL
                 .startsWith("file:///android_asset/"));
         assertTrue(LauncherActivity.MESH_HOME_URL
-                .endsWith("mesh-home/index.html"));
+                .endsWith("iki-home/index.html"));
     }
 
     @Test public void bgSampleSizeCapsPixels() {
