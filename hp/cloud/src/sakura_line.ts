@@ -160,11 +160,11 @@ export interface WorkersAiLogEntry {
   ok: boolean;
   ms: number;
   neurons: number;
-  input?: string;
-  output?: string;
-  route?: string;
-  confidence?: number;
-  error?: string;
+  input?: string | undefined;
+  output?: string | undefined;
+  route?: string | undefined;
+  confidence?: number | undefined;
+  error?: string | undefined;
 }
 
 export async function recordWorkersAiLog(
