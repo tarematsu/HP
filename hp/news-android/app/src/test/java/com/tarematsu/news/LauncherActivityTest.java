@@ -51,6 +51,13 @@ public class LauncherActivityTest {
                 LauncherActivity.cellStaggerMs(99));
     }
 
+    @Test public void dockValueDefaults5() {
+        org.junit.Assert.assertEquals(5,
+                LauncherActivity.DOCK_SLOTS);
+        org.junit.Assert.assertEquals("action:mail",
+                LauncherActivity.dockValue("", 4));
+    }
+
     @Test public void dockValueDefaults() {
         assertEquals("action:dial",
                 LauncherActivity.dockValue("", 0));

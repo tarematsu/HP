@@ -105,11 +105,17 @@ public class LauncherActivity extends Activity {
     private LinearLayout drawerBody;
     private LinearLayout dockRow;
     private boolean transitioning;
+    // 5 dock slots, icons only, no app names shown
+    // (2026-12-26 user request). Labels remain for the
+    // long-press picker and accessibility description.
+    static final int DOCK_SLOTS = 5;
     static final String[] DOCK_ACTIONS = {
             "action:dial", "action:camera",
-            "action:browser", "action:felis"};
+            "action:browser", "action:felis",
+            "action:mail"};
     static final String[] DOCK_LABELS = {
-            "電話", "カメラ", "ブラウザ", "フェリス"};
+            "電話", "カメラ", "ブラウザ", "フェリス",
+            "メール"};
 
     /** Stored dock value for a slot, defaulting per slot. */
     static String dockValue(String stored, int slot) {
@@ -575,7 +581,7 @@ public class LauncherActivity extends Activity {
     private void fillDock() {
         if (dockRow == null) return;
         dockRow.removeAllViews();
-        for (int slot = 0; slot < 4; slot++) {
+        for (int slot = 0; slot < DOCK_SLOTS; slot++) {
             String value = dockValue(prefs().getString(
                     "dock_" + slot, ""), slot);
             dockRow.addView(dockCell(slot, value), weight());
@@ -601,17 +607,15 @@ public class LauncherActivity extends Activity {
                 label = value;
             }
         }
-        TextView view = text(label, 14, TEXT, true);
+        if (icon == null) icon = dockActionIcon(value);
+        TextView view = text("", 14, TEXT, true);
+        view.setContentDescription(label);
         view.setGravity(Gravity.CENTER);
-        view.setMaxLines(1);
-        view.setEllipsize(
-                android.text.TextUtils.TruncateAt.END);
         view.setPadding(dp(2), dp(6), dp(2), dp(6));
         if (icon != null) {
-            icon.setBounds(0, 0, dp(34), dp(34));
+            icon.setBounds(0, 0, dp(40), dp(40));
             view.setCompoundDrawables(
                     null, icon, null, null);
-            view.setCompoundDrawablePadding(dp(2));
         }
         view.setOnClickListener(
                 v -> tapBounce(v, () -> launchDock(value)));
@@ -620,6 +624,28 @@ public class LauncherActivity extends Activity {
             return true;
         });
         return view;
+    }
+
+    private Drawable dockActionIcon(String value) {
+        int res;
+        if ("action:dial".equals(value)) {
+            res = android.R.drawable.sym_action_call;
+        } else if ("action:camera".equals(value)) {
+            res = android.R.drawable.ic_menu_camera;
+        } else if ("action:browser".equals(value)) {
+            res = android.R.drawable.ic_menu_compass;
+        } else if ("action:mail".equals(value)) {
+            res = android.R.drawable.ic_menu_send;
+        } else if ("action:felis".equals(value)) {
+            res = R.drawable.felis_face;
+        } else {
+            return null;
+        }
+        try {
+            return getDrawable(res);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private void launchDock(String value) {
@@ -633,6 +659,9 @@ public class LauncherActivity extends Activity {
                     Uri.parse("https://")));
         } else if ("action:felis".equals(value)) {
             openFelis();
+        } else if ("action:mail".equals(value)) {
+            launch(new Intent(Intent.ACTION_SENDTO,
+                    Uri.parse("mailto:")));
         } else {
             Intent intent = getPackageManager()
                     .getLaunchIntentForPackage(value);
