@@ -131,6 +131,7 @@ export interface SakuraLineRequest {
   temperature: number;
   maxTokens: number;
   totalChars: number;
+  full: boolean;
 }
 
 export function parseSakuraLine(
@@ -171,11 +172,12 @@ export function parseSakuraLine(
   const maxTokensRaw = record.max_tokens === undefined
     ? 80 : Number(record.max_tokens);
   if (!Number.isFinite(maxTokensRaw)) return null;
-  const maxTokens = Math.min(160,
+  const full = record.full === true;
+  const maxTokens = Math.min(full ? 512 : 160,
     Math.max(16, Math.round(maxTokensRaw)));
   return {
     model: model as SakuraModel, messages, temperature,
-    maxTokens, totalChars,
+    maxTokens, totalChars, full,
   };
 }
 
@@ -238,6 +240,30 @@ export function extractLine(result: unknown): string {
   const harmony = text.lastIndexOf("<|message|>");
   if (harmony >= 0) text = text.slice(harmony + 11);
   return text.trim().split("\n")[0]?.trim() ?? "";
+}
+
+// Multi-line variant for Workers AI main-chat replies.
+export function extractFullText(result: unknown): string {
+  if (!result || typeof result !== "object") return "";
+  const record = result as Record<string, unknown>;
+  let text = "";
+  if (typeof record.response === "string") {
+    text = record.response;
+  } else if (Array.isArray(record.choices)) {
+    const first = record.choices[0] as
+      Record<string, unknown> | undefined;
+    const message = first?.message as
+      Record<string, unknown> | undefined;
+    if (typeof message?.content === "string") {
+      text = message.content;
+    } else if (typeof first?.text === "string") {
+      text = first.text;
+    }
+  }
+  text = text.replace(/<think>[\s\S]*?<\/think>/g, "");
+  const harmony = text.lastIndexOf("<|message|>");
+  if (harmony >= 0) text = text.slice(harmony + 11);
+  return text.trim();
 }
 
 function usageTokens(result: unknown): {
@@ -319,7 +345,8 @@ export async function generateSakuraLine(
   const usageDay = new Date().toISOString().slice(0, 10);
   const dayUsage = await recordWorkersAiUsage(
     env, usageDay, neurons);
-  const line = extractLine(result);
+  const line = parsed.full
+    ? extractFullText(result) : extractLine(result);
   if (!line) {
     return json({ error: "empty generation",
       model: parsed.model }, { status: 502 });

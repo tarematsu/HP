@@ -2380,6 +2380,9 @@ final class MuseChatViewer {
         if ("llmjp".equals(role)) {
             return "フェリス（LLM-jp）";
         }
+        if ("workers".equals(role)) {
+            return "フェリス（Workers AI）";
+        }
         return "フェリス";
     }
 
@@ -2414,7 +2417,8 @@ final class MuseChatViewer {
     private View bubble(Message message) {
         boolean user = "user".equals(message.role);
         boolean sakura = "sakura".equals(message.role);
-        boolean llmjp = "llmjp".equals(message.role);
+        boolean llmjp = "llmjp".equals(message.role)
+                || "workers".equals(message.role);
         LinearLayout wrap = col();
         // Full width, or the wrap shrinks to the bubble and
         // sits at the left edge: the user's bubble and its

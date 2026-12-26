@@ -533,7 +533,8 @@ export async function receiveFelisInbox(
   const state = await loadState(env);
   const speaker = body.speaker === "sakura"
     ? "sakura"
-    : body.speaker === "llmjp" ? "llmjp" : "";
+    : body.speaker === "llmjp" ? "llmjp"
+    : body.speaker === "workers" ? "workers" : "";
   const voiceChunks = typeof body.voice_chunks === "number"
     && Number.isInteger(body.voice_chunks)
     && body.voice_chunks > 0
@@ -905,7 +906,9 @@ export async function readFelisHistory(
           .map(m => ({
             role: m.speaker === "sakura"
               ? "sakura"
-              : m.speaker === "llmjp" ? "llmjp" : "felis",
+              : m.speaker === "llmjp" ? "llmjp"
+              : m.speaker === "workers" ? "workers"
+              : "felis",
             seq: m.seq, id: m.id,
             text: m.text, ts: m.ts,
           })),
