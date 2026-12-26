@@ -4295,6 +4295,15 @@ public class MainActivityLayoutTest {
                 MuseChatViewer.speakerName(false));
         assertEquals("サクラ",
                 MuseChatViewer.speakerName(true));
+        // LLM-jpモード / Museモード (2026-12-27)
+        assertEquals("フェリス（LLM-jp）",
+                MuseChatViewer.speakerNameForRole("llmjp"));
+        assertEquals("フェリス",
+                MuseChatViewer.speakerNameForRole("felis"));
+        assertEquals("LLM-jpモード",
+                FelisInbox.modeLabel(true));
+        assertEquals("Museモード",
+                FelisInbox.modeLabel(false));
         CharSequence out = MuseChatViewer.indentFirstLine(
                 "あいうえお", 42);
         assertEquals("あいうえお", out.toString());

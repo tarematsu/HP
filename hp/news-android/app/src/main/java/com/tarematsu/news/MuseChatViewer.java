@@ -182,6 +182,8 @@ final class MuseChatViewer {
     // dialogue bar uses the same split.
     private static final int FELIS_BG = Color.rgb(74, 38, 52);
     private static final int SAKURA_BG = Color.rgb(38, 28, 52);
+    // LLM-jpモード replies: teal bubble, same Felis.
+    private static final int LLMJ_BG = Color.rgb(24, 58, 54);
     private static final int FELIS_NAME =
             Color.rgb(240, 168, 188);
     private static final int SAKURA_NAME =
@@ -1246,6 +1248,38 @@ final class MuseChatViewer {
         title.addView(titleSub);
         bar.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // Responder mode toggle (2026-12-27):
+        // Museモード <-> LLM-jpモード.
+        boolean llmjpNow = FelisInbox.llmjpMode(activity);
+        titleSub.setText("メインチャット（"
+                + FelisInbox.modeLabel(llmjpNow) + "）");
+        TextView modeBtn = tv(llmjpNow ? "LLM-jp" : "Muse",
+                12, llmjpNow ? Color.rgb(94, 234, 212)
+                        : GRAY, true);
+        modeBtn.setGravity(Gravity.CENTER);
+        modeBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        modeBtn.setBackground(bubbleBg(BG2));
+        modeBtn.setContentDescription(
+                "応答モード切替: "
+                        + FelisInbox.modeLabel(llmjpNow));
+        modeBtn.setOnClickListener(v -> {
+            boolean next = !FelisInbox.llmjpMode(activity);
+            FelisInbox.setLlmjpMode(activity, next);
+            modeBtn.setText(next ? "LLM-jp" : "Muse");
+            modeBtn.setTextColor(next
+                    ? Color.rgb(94, 234, 212) : GRAY);
+            modeBtn.setContentDescription(
+                    "応答モード切替: "
+                            + FelisInbox.modeLabel(next));
+            titleSub.setText("メインチャット（"
+                    + FelisInbox.modeLabel(next) + "）");
+        });
+        LinearLayout.LayoutParams modeParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        modeParams.gravity = Gravity.CENTER_VERTICAL;
+        bar.addView(modeBtn, modeParams);
         // Token usage at the top right, three rows
         // (2026-12-26 user request): title / horizontal
         // 100%-scale bar / reset date left-aligned to
@@ -1999,6 +2033,14 @@ final class MuseChatViewer {
         return sakura ? "サクラ" : "フェリス";
     }
 
+    static String speakerNameForRole(String role) {
+        if ("sakura".equals(role)) return "サクラ";
+        if ("llmjp".equals(role)) {
+            return "フェリス（LLM-jp）";
+        }
+        return "フェリス";
+    }
+
     /** One-character first-line indent for Felis/Sakura
      *  bubbles: the opening words would otherwise run
      *  under the face overlapping the top-left corner
@@ -2030,6 +2072,7 @@ final class MuseChatViewer {
     private View bubble(Message message) {
         boolean user = "user".equals(message.role);
         boolean sakura = "sakura".equals(message.role);
+        boolean llmjp = "llmjp".equals(message.role);
         LinearLayout wrap = col();
         // Full width, or the wrap shrinks to the bubble and
         // sits at the left edge: the user's bubble and its
@@ -2077,7 +2120,8 @@ final class MuseChatViewer {
                         dp(14), dp(10));
                 textView.setBackground(bubbleBg(user
                         ? USER_BG
-                        : sakura ? SAKURA_BG : FELIS_BG));
+                        : sakura ? SAKURA_BG
+                        : llmjp ? LLMJ_BG : FELIS_BG));
                 textView.setMaxWidth(dp(bubbleMaxWidthDp(
                         screenWidthDp(), user)));
                 view = textView;
@@ -2298,7 +2342,8 @@ final class MuseChatViewer {
             // Name in a mini white bubble right of the
             // face, overlapping the bubble's top edge
             // (2026-12-26 user request).
-            TextView name = tv(speakerName(sakura), 11,
+            TextView name = tv(
+                    speakerNameForRole(message.role), 11,
                     sakura ? SAKURA_NAME : FELIS_NAME,
                     true);
             name.setPadding(dp(8), dp(1), dp(8), dp(1));
@@ -2308,7 +2353,7 @@ final class MuseChatViewer {
             plate.setStroke(dp(1), BORDER);
             name.setBackground(plate);
             name.setContentDescription(
-                    speakerName(sakura));
+                    speakerNameForRole(message.role));
             FrameLayout.LayoutParams nameParams =
                     new FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,

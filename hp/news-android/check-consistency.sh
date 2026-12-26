@@ -291,7 +291,8 @@ check "ssid tracking resident" "ensureSsidTracking" MailIdleService.java present
 check "own time left" "timeBeforeBubble(user)" MuseChatViewer.java present
 check "face overlay" "faceIconRes(sakura)" MuseChatViewer.java present
 check "first line indent" "indentFirstLine(" MuseChatViewer.java present
-check "name mini bubble" "speakerName(sakura)" MuseChatViewer.java present
+check "name mini bubble" "speakerNameForRole(message.role)" MuseChatViewer.java present
+check "llmjp mode toggle" "LLM-jpモード" MuseChatViewer.java present
 # Old name label above bubble removed (2026-12-26 report: duplicated name); mini bubble only.
 check "no old name label" 'tv(sakura ? "サクラ" : "フェリス"' MuseChatViewer.java absent
 # Used choice group disabled whole + persisted

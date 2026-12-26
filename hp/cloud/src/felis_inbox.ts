@@ -112,6 +112,10 @@ export interface FelisInboxMessage {
   // the bridge (history only, never forwarded); absent =
   // typed on the phone, to be forwarded into the main chat.
   origin?: string;
+  // Reply-queue only: "llmjp" = LLM-jpモード; bridge
+  // answers with local LLM-jp, never forwards to Muse
+  // main chat (2026-12-27). Absent = Museモード.
+  mode?: string;
   // Reply-queue only: VM relay claimed this phone message
   // while the tablet bridge heartbeat was stale
   // (2026-12-26 tablet-off relay). The bridge skips a
@@ -523,7 +527,8 @@ export async function receiveFelisInbox(
   }
   const state = await loadState(env);
   const speaker = body.speaker === "sakura"
-    ? "sakura" : "";
+    ? "sakura"
+    : body.speaker === "llmjp" ? "llmjp" : "";
   const voiceChunks = typeof body.voice_chunks === "number"
     && Number.isInteger(body.voice_chunks)
     && body.voice_chunks > 0
@@ -746,6 +751,7 @@ export async function receiveFelisReply(
     ? body.text.trim().slice(0, MAX_TEXT_CHARS) : "";
   if (!id || !text) return json({ error: "id/text required" }, { status: 400 });
   const origin = body.origin === "main" ? "main" : "";
+  const mode = body.mode === "llmjp" ? "llmjp" : "";
   // Only the bridge (origin:"main") may stamp the observed
   // time; phone-typed replies are stamped here.
   const ts = origin === "main"
@@ -770,6 +776,7 @@ export async function receiveFelisReply(
   state.messages.push({
     seq: state.seq, id, text, ts,
     ...(origin ? { origin } : {}),
+    ...(mode ? { mode } : {}),
   });
   state.messages = state.messages.slice(-MAX_MESSAGES);
   if (env.DATA_BUCKET) {
@@ -892,7 +899,8 @@ export async function readFelisHistory(
             && m.id === partialFinal.id))
           .map(m => ({
             role: m.speaker === "sakura"
-              ? "sakura" : "felis",
+              ? "sakura"
+              : m.speaker === "llmjp" ? "llmjp" : "felis",
             seq: m.seq, id: m.id,
             text: m.text, ts: m.ts,
           })),
