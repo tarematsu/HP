@@ -217,7 +217,7 @@ function attachmentRefs(text: string): string[] {
       /sandbox:\/\/[^\s<>")\]]+/g)) add(m[0]);
   for (const m of text.matchAll(
       /\[(?:image|video|audio|file|document):[^\s\]]+\s+([^\]]+)\]/g)) {
-    add(m[1].trim());
+    add((m[1] ?? "").trim());
   }
   return refs;
 }
@@ -418,29 +418,6 @@ export async function receiveFelisInbox(
       }
     }
     return json({ ok: true, activity: true, items: items.length });
-  }
-  if (typeof body.claimSeq === "number") {
-    // VM relay claim (job token only): mark one queued
-    // phone message as taken so a revived bridge skips it.
-    if (!options.jobToken) {
-      return json({ error: "job token required" },
-        { status: 403 });
-    }
-    const claimState = await loadState(env, REPLY_KEY);
-    const target = claimState.messages.find(
-      m => m.seq === body.claimSeq);
-    if (!target) {
-      return json({ error: "not found" }, { status: 404 });
-    }
-    target.claimedBy = "relay";
-    target.claimTs = Date.now();
-    if (env.DATA_BUCKET) {
-      await env.DATA_BUCKET.put(REPLY_KEY,
-        JSON.stringify(claimState), {
-          httpMetadata: { contentType: "application/json" },
-        });
-    }
-    return json({ ok: true, claimed: target.seq });
   }
   const id = typeof body.id === "string"
     ? body.id.slice(0, MAX_ID_CHARS) : "";
@@ -739,6 +716,29 @@ export async function receiveFelisReply(
     body = await request.json() as Record<string, unknown>;
   } catch {
     return json({ error: "invalid json" }, { status: 400 });
+  }
+  if (typeof body.claimSeq === "number") {
+    // VM relay claim (job token only): mark one queued
+    // phone message as taken so a revived bridge skips it.
+    if (!options.jobToken) {
+      return json({ error: "job token required" },
+        { status: 403 });
+    }
+    const claimState = await loadState(env, REPLY_KEY);
+    const target = claimState.messages.find(
+      m => m.seq === body.claimSeq);
+    if (!target) {
+      return json({ error: "not found" }, { status: 404 });
+    }
+    target.claimedBy = "relay";
+    target.claimTs = Date.now();
+    if (env.DATA_BUCKET) {
+      await env.DATA_BUCKET.put(REPLY_KEY,
+        JSON.stringify(claimState), {
+          httpMetadata: { contentType: "application/json" },
+        });
+    }
+    return json({ ok: true, claimed: target.seq });
   }
   const id = typeof body.id === "string"
     ? body.id.slice(0, MAX_ID_CHARS) : "";
