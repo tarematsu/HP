@@ -295,6 +295,8 @@ check "ssid tracking resident" "ensureSsidTracking" MailIdleService.java present
 # width cap reserves the time column.
 check "own time left" "timeBeforeBubble(user)" MuseChatViewer.java present
 check "face beside size" "FACE_BESIDE_DP = 72" MuseChatViewer.java present
+check "bubble flush on face" "FACE_BUBBLE_GAP_DP = 0" MuseChatViewer.java present
+check "bubble centered on face" "faceBubbleGravity" MuseChatViewer.java present
 check "defer render typing" "shouldDeferRender" MuseChatViewer.java present
 check "face rounded clip" "setClipToOutline" MuseChatViewer.java present
 check "chat trim cache" "museChatViewer.onTrimMemory" MainActivity.java present

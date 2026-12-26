@@ -604,6 +604,13 @@ public class FelisPathsTest {
         assertTrue(MuseChatViewer.faceBesideBubble(false));
         assertFalse(MuseChatViewer.faceBesideBubble(true));
         assertEquals(72, MuseChatViewer.FACE_BESIDE_DP);
+        // Bubble flush against the face, centered
+        // vertically on it (2026-12-27).
+        assertEquals(0,
+                MuseChatViewer.FACE_BUBBLE_GAP_DP);
+        assertEquals(android.view.Gravity.CENTER_VERTICAL
+                        | android.view.Gravity.START,
+                MuseChatViewer.faceBubbleGravity());
         assertEquals(MuseChatViewer.expressionRes(
                         false, "love"),
                 MuseChatViewer.faceResForMessage(

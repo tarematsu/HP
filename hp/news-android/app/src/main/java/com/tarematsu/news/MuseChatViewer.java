@@ -1687,8 +1687,18 @@ final class MuseChatViewer {
     }
 
     /** Face beside the bubble: 72dp (2x the old 36dp
-     *  overlay) + 8dp gap (2026-12-27 user request). */
+     *  overlay), flush against it with no gap, bubble
+     *  centered vertically on the face
+     *  (2026-12-27 user request). */
     static final int FACE_BESIDE_DP = 72;
+    static final int FACE_BUBBLE_GAP_DP = 0;
+
+    /** Row gravity for face + bubble: vertically
+     *  centered, so a short bubble sits at the face's
+     *  middle height. */
+    static int faceBubbleGravity() {
+        return Gravity.CENTER_VERTICAL | Gravity.START;
+    }
 
     static boolean faceBesideBubble(boolean user) {
         return !user;
@@ -1701,7 +1711,8 @@ final class MuseChatViewer {
         if (user) return bubbleMaxWidthDp(screenWidthDp);
         return Math.max(160,
                 Math.min(320, screenWidthDp - 16 - 42
-                        - FACE_BESIDE_DP - 6));
+                        - FACE_BESIDE_DP
+                        - FACE_BUBBLE_GAP_DP));
     }
 
     static int faceIconRes(boolean sakura) {
@@ -2093,12 +2104,11 @@ final class MuseChatViewer {
             wrap.addView(bubbleRow, rowParams);
         } else {
             // Face beside the bubble (2026-12-27 user
-            // request): 72dp, top-aligned, expression
-            // follows this message's content. Name in a
-            // mini white bubble above the bubble.
+            // request): 72dp, bubble flush against it
+            // and centered vertically on it, expression
+            // follows this message's content.
             LinearLayout faceRow = row();
-            faceRow.setGravity(Gravity.TOP
-                    | Gravity.START);
+            faceRow.setGravity(faceBubbleGravity());
             ImageView face = new ImageView(activity);
             face.setScaleType(
                     ImageView.ScaleType.CENTER_CROP);
@@ -2142,7 +2152,9 @@ final class MuseChatViewer {
                     new LinearLayout.LayoutParams(
                             dp(FACE_BESIDE_DP),
                             dp(FACE_BESIDE_DP));
-            faceParams.rightMargin = dp(6);
+            faceParams.rightMargin =
+                    dp(FACE_BUBBLE_GAP_DP);
+            faceParams.gravity = Gravity.CENTER_VERTICAL;
             faceRow.addView(face, faceParams);
             lastFaceView = face;
             lastFaceSakura = sakura;
@@ -2157,10 +2169,14 @@ final class MuseChatViewer {
             contentParams.width = 0;
             contentParams.weight = 1f;
             nameAndBubble.addView(bubbleRow);
-            faceRow.addView(nameAndBubble,
+            LinearLayout.LayoutParams bubbleColParams =
                     new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams
-                                    .WRAP_CONTENT, 1f));
+                                    .WRAP_CONTENT, 1f);
+            bubbleColParams.gravity =
+                    Gravity.CENTER_VERTICAL;
+            faceRow.addView(nameAndBubble,
+                    bubbleColParams);
             LinearLayout.LayoutParams faceRowParams =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams
