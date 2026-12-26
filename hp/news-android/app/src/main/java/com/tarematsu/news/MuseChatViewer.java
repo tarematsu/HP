@@ -299,9 +299,12 @@ final class MuseChatViewer {
         int shown = Math.min(items.size(), 4);
         for (int i = 0; i < shown; i++) {
             WorkItem item = items.get(i);
+            // Bridge titles already carry Muse{n} /
+            // LLM-jp{n} (2026-12-27); legacy bare labels
+            // map to the same scheme.
             String title = switch (item.title) {
-                case "フェリス" -> "チャット";
-                case "サブ作業" -> "調査・実装";
+                case "フェリス" -> "Muse";
+                case "サブ作業" -> "Muse1";
                 default -> item.title;
             };
             out.append("\n").append(title);

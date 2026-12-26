@@ -4161,8 +4161,8 @@ public class MainActivityLayoutTest {
                         now - 135 * 60_000, now));
         assertEquals("2時間経過", MuseChatViewer.elapsedLabel(
                 now - 120 * 60_000, now));
-        // Fallback labels: フェリス→チャット,
-        // サブ作業→調査・実装 (2026-12-25).
+        // Fallback labels: フェリス→Muse,
+        // サブ作業→Muse1 (2026-12-27 numbered panel).
         org.json.JSONArray labels = new org.json.JSONArray(
                 "[{\"id\":\"root\",\"title\":\"フェリス\","
                 + "\"state\":\"返答中\",\"started\":" + now + "},"
@@ -4170,8 +4170,19 @@ public class MainActivityLayoutTest {
                 + "\"state\":\"作業中\",\"started\":" + now + "}]");
         String labelText = MuseChatViewer.activityPanelText(
                 MuseChatViewer.parseActivity(labels), now);
-        assertTrue(labelText.contains("チャット（0秒経過）"));
-        assertTrue(labelText.contains("調査・実装（0秒経過）"));
+        assertTrue(labelText.contains("Muse（0秒経過）"));
+        assertTrue(labelText.contains("Muse1（0秒経過）"));
+        // Numbered bridge titles pass through as-is.
+        org.json.JSONArray numbered = new org.json.JSONArray(
+                "[{\"id\":\"a\",\"title\":\"Muse2：修正\","
+                + "\"started\":" + now + "},"
+                + "{\"id\":\"b\",\"title\":\"LLM-jp1：サクラ\","
+                + "\"started\":" + now + "}]");
+        String numberedText = MuseChatViewer.activityPanelText(
+                MuseChatViewer.parseActivity(numbered), now);
+        assertTrue(numberedText.contains("Muse2：修正（0秒経過）"));
+        assertTrue(numberedText.contains(
+                "LLM-jp1：サクラ（0秒経過）"));
         assertFalse(labelText.contains("フェリス"));
         assertFalse(labelText.contains("サブ作業"));
     }
