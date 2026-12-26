@@ -247,13 +247,15 @@ public class LauncherActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (drawerOpen) {
-            drawerOpen = false;
-            rareExpanded = false;
-            query = "";
-            showHome();
-        }
+        if (drawerOpen) closeDrawer();
         // On the home screen back does nothing (launcher).
+    }
+
+    private void closeDrawer() {
+        drawerOpen = false;
+        rareExpanded = false;
+        query = "";
+        showHome();
     }
 
     // ---- home screen ----
@@ -537,35 +539,43 @@ public class LauncherActivity extends Activity {
     // screen and consume touches, so a listener on the root
     // layout alone never saw the gesture (2026-12-26 fix).
     // Plain taps still reach the avatars/dock unchanged.
+    // In the drawer swipe-down returns home
+    // (2026-12-26 request); its threshold is larger so
+    // short drags can still scroll the app list. One
+    // gesture toggles at most once via homeSwipeHandled.
     @Override public boolean dispatchTouchEvent(
             MotionEvent event) {
-        if (!drawerOpen) {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    homeDownX = event.getX();
-                    homeDownY = event.getY();
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                homeDownX = event.getX();
+                homeDownY = event.getY();
+                homeSwipeHandled = false;
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (!homeSwipeHandled && (drawerOpen
+                        ? isSwipeDown(
+                                event.getX() - homeDownX,
+                                event.getY() - homeDownY,
+                                dp(80))
+                        : isSwipeUp(
+                                event.getX() - homeDownX,
+                                homeDownY - event.getY(),
+                                dp(56)))) {
+                    homeSwipeHandled = true;
+                    if (drawerOpen) closeDrawer();
+                    else showDrawer();
+                    return true;
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (homeSwipeHandled) {
                     homeSwipeHandled = false;
-                    break;
-                case MotionEvent.ACTION_MOVE:
-                    if (!homeSwipeHandled && isSwipeUp(
-                            event.getX() - homeDownX,
-                            homeDownY - event.getY(),
-                            dp(56))) {
-                        homeSwipeHandled = true;
-                        showDrawer();
-                        return true;
-                    }
-                    break;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    if (homeSwipeHandled) {
-                        homeSwipeHandled = false;
-                        return true;
-                    }
-                    break;
-                default:
-                    break;
-            }
+                    return true;
+                }
+                break;
+            default:
+                break;
         }
         return super.dispatchTouchEvent(event);
     }
@@ -575,6 +585,12 @@ public class LauncherActivity extends Activity {
             float thresholdPx) {
         return dyUp > thresholdPx
                 && dyUp > Math.abs(dx) * 1.5f;
+    }
+
+    /** Downward travel past threshold, mostly vertical. */
+    static boolean isSwipeDown(float dx, float dyDown,
+            float thresholdPx) {
+        return isSwipeUp(dx, dyDown, thresholdPx);
     }
 
     // ---- app drawer: two categories ----

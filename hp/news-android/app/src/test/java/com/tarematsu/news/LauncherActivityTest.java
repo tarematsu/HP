@@ -37,6 +37,12 @@ public class LauncherActivityTest {
         assertFalse(LauncherActivity.isSwipeUp(200, 200, 150));
     }
 
+    @Test public void swipeDownDetection() {
+        assertTrue(LauncherActivity.isSwipeDown(0, 200, 150));
+        assertFalse(LauncherActivity.isSwipeDown(0, -200, 150));
+        assertFalse(LauncherActivity.isSwipeDown(200, 200, 150));
+    }
+
     @Test public void cellStaggerCaps() {
         assertEquals(0, LauncherActivity.cellStaggerMs(0));
         assertEquals(140,
