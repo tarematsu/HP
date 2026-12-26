@@ -5024,6 +5024,18 @@ public class MainActivityLayoutTest {
         assertFalse(TrustedWifi.speechAllowedCached(
                 none, java.util.Collections.<Long>emptyList(),
                 -1L, null, none));
+        // Active network is cellular (4G) while a trusted
+        // Wi-Fi is connected: silent (2026-12-27). Same
+        // for the unregistered any-Wi-Fi case and the
+        // verified-handle cache.
+        assertFalse(TrustedWifi.speechAllowedCached(
+                true, home, handles, 42L, "HomeWifi", home));
+        assertFalse(TrustedWifi.speechAllowedCached(
+                true, home, handles, -1L, null, none));
+        assertFalse(TrustedWifi.speechAllowedCached(
+                true, none, handles, 42L, "HomeWifi", home));
+        assertTrue(TrustedWifi.speechAllowedCached(
+                false, home, handles, 42L, "HomeWifi", home));
         // Store round-trip and the settings panel.
         seedCache();
         MainActivity activity = Robolectric

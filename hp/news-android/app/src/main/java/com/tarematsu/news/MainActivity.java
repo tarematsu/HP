@@ -2494,7 +2494,8 @@ public class MainActivity extends Activity {
                 "登録したWi-Fiでのみ自動更新と発話"
                         + "（登録外はモバイル扱い・無音）。"
                         + "未登録の間はWi-Fi接続時のみ発話"
-                        + "（4Gでは無音）。",
+                        + "（4Gでは無音）。"
+                        + "Wi-Fi接続中でも通信が4Gなら無音。",
                 13, GRAY, false);
         note.setPadding(0, 0, 0, dp(8));
         panel.addView(note);

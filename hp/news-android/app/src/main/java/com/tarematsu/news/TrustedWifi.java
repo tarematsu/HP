@@ -455,6 +455,24 @@ final class TrustedWifi {
             List<String> connected,
             List<Long> presentHandles, long cachedHandle,
             String cachedSsid, List<String> trusted) {
+        return speechAllowedCached(false, connected,
+                presentHandles, cachedHandle, cachedSsid,
+                trusted);
+    }
+
+    /**
+     * Pure decision, unit-tested: like the above, but when
+     * the active/default network is cellular (4G) speech
+     * stays silent even while a trusted Wi-Fi is connected
+     * (2026-12-27 instruction: Wi-Fi without internet falls
+     * back to mobile data, and that counts as being out).
+     */
+    static boolean speechAllowedCached(
+            boolean activeCellular,
+            List<String> connected,
+            List<Long> presentHandles, long cachedHandle,
+            String cachedSsid, List<String> trusted) {
+        if (activeCellular) return false;
         if (trusted == null || trusted.isEmpty()) {
             // Unregistered: Wi-Fi only. A present Wi-Fi
             // handle counts even when its SSID is redacted;
@@ -472,10 +490,33 @@ final class TrustedWifi {
                 && presentHandles.contains(cachedHandle);
     }
 
+    /** True when the active/default network (the one
+     *  traffic actually uses) is cellular. A connected
+     *  Wi-Fi without internet is not active -- mobile
+     *  data is -- so this is the "communication is on 4G"
+     *  signal, distinct from mere Wi-Fi association. */
+    static boolean isActiveCellular(Context context) {
+        ConnectivityManager cm = context.getSystemService(
+                ConnectivityManager.class);
+        if (cm == null) return false;
+        try {
+            Network network = cm.getActiveNetwork();
+            if (network == null) return false;
+            NetworkCapabilities caps =
+                    cm.getNetworkCapabilities(network);
+            return caps != null && caps.hasTransport(
+                    NetworkCapabilities.TRANSPORT_CELLULAR);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
     static boolean speechAllowed(Context context) {
         List<String> trusted = trustedSsids(context);
         ensureSsidTracking(context);
-        return speechAllowedCached(wifiSsids(context),
+        return speechAllowedCached(
+                isActiveCellular(context),
+                wifiSsids(context),
                 wifiHandles(context),
                 prefs(context).getLong(PREF_LAST_HANDLE, -1),
                 normalizeSsid(prefs(context).getString(
