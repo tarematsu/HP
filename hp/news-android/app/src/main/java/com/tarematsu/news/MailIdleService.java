@@ -119,6 +119,11 @@ public class MailIdleService extends Service {
      */
     static void setVoiceInputWanted(Context context,
             boolean wanted) {
+        // Background voice input was dropped 2026-12-27,
+        // so turning off when it was never on (every chat
+        // pause / tab leave) must be a no-op instead of
+        // re-promoting the FGS / risking stopSelf churn.
+        if (!wanted && !voiceInputWanted) return;
         voiceInputWanted = wanted;
         MailIdleService service = instance;
         if (wanted) {

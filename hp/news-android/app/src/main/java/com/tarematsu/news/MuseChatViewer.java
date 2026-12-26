@@ -585,6 +585,20 @@ final class MuseChatViewer {
     private boolean recognizerOnDevice;
     private boolean voiceListening;
     private boolean voicePaused;
+    // Flapping guards (2026-12-27 report: recognition
+    // toggled on/off rapidly and the app seemed to fall).
+    // The gate tick must respect the error backoff instead
+    // of restarting at its own 250ms cadence, yield must
+    // stay clear a while before restarting (TTS chunk gaps
+    // otherwise cancel/restart repeatedly), and an
+    // intentional cancel must not schedule a second restart
+    // via its onError.
+    static final long VOICE_YIELD_STABLE_MS = 900;
+    static final long VOICE_WATCHDOG_MS = 20_000;
+    private long voiceNextRestartAt;
+    private long voiceYieldClearSince;
+    private long voiceLastCallbackAt;
+    private boolean voiceCancelExpected;
     private int voiceErrorStreak;
     private boolean voiceWanted;
     private boolean voiceForeground = true;
@@ -602,23 +616,76 @@ final class MuseChatViewer {
     private final Runnable voiceGateTick = new Runnable() {
         @Override public void run() {
             if (!voiceWanted || !voiceForeground) return;
+            long now = System.currentTimeMillis();
             if (audioYieldActive()
                     || FelisInbox.isXxxOpen()) {
+                voiceYieldClearSince = 0;
                 // She is speaking: drop the mic so her
                 // own voice is never recognized.
-                if (voiceListening && recognizer != null) {
-                    voiceListening = false;
+                if (voiceListening) {
                     voicePartial = "";
-                    try { recognizer.cancel(); }
-                    catch (Exception ignored) {}
+                    cancelRecognizerExpected();
                     renderMic();
                 }
-            } else if (!voiceListening && !voicePaused) {
-                startListeningOnce();
+            } else {
+                if (voiceYieldClearSince == 0) {
+                    voiceYieldClearSince = now;
+                }
+                if (voiceListening
+                        && voiceLastCallbackAt > 0
+                        && now - voiceLastCallbackAt
+                                > VOICE_WATCHDOG_MS) {
+                    // Session never called back (dead
+                    // recognizer service): reset instead
+                    // of staying stuck "listening" (or
+                    // churning) forever.
+                    cancelRecognizerExpected();
+                    scheduleVoiceRestart(1_500);
+                    renderMic();
+                } else if (!voiceListening && !voicePaused
+                        && voiceGateMayStart(now,
+                                voiceNextRestartAt,
+                                voiceYieldClearSince)) {
+                    startListeningOnce();
+                }
             }
             handler.postDelayed(this, 250);
         }
     };
+
+    /** Pure gate, unit-tested: the gate tick may start
+     *  recognition only after the error backoff has
+     *  elapsed AND yield has stayed clear for
+     *  VOICE_YIELD_STABLE_MS (hysteresis against TTS
+     *  chunk gaps). yieldClearSince=0 means yield is
+     *  active or has not been observed clear yet. */
+    static boolean voiceGateMayStart(long now,
+            long nextRestartAt, long yieldClearSince) {
+        return now >= nextRestartAt
+                && yieldClearSince > 0
+                && now - yieldClearSince
+                        >= VOICE_YIELD_STABLE_MS;
+    }
+
+    /** Single restart scheduler: dedupes pending restarts
+     *  and records the backoff deadline the gate respects. */
+    private void scheduleVoiceRestart(long delayMs) {
+        handler.removeCallbacks(voiceRestart);
+        voiceNextRestartAt = System.currentTimeMillis()
+                + delayMs;
+        handler.postDelayed(voiceRestart, delayMs);
+    }
+
+    /** Intentional cancel: its onError is expected and
+     *  must not schedule another restart. */
+    private void cancelRecognizerExpected() {
+        voiceListening = false;
+        if (recognizer != null) {
+            voiceCancelExpected = true;
+            try { recognizer.cancel(); }
+            catch (Throwable ignored) {}
+        }
+    }
 
     /** Counted characters for the auto-send gate:
      *  punctuation/space do not count (tablet rule). */
@@ -711,6 +778,12 @@ final class MuseChatViewer {
             return;
         }
         voiceForeground = true;
+        voiceNextRestartAt = 0;
+        voiceCancelExpected = false;
+        // First start is immediate; hysteresis applies
+        // after a yield episode, not on tab entry.
+        voiceYieldClearSince = System.currentTimeMillis()
+                - VOICE_YIELD_STABLE_MS;
         handler.removeCallbacks(voiceGateTick);
         handler.post(voiceGateTick);
     }
@@ -726,14 +799,15 @@ final class MuseChatViewer {
         if (!voiceWanted) return;
         flushVoiceBuffer();
         voiceForeground = false;
-        voiceListening = false;
         handler.removeCallbacks(voiceGateTick);
         handler.removeCallbacks(voiceRestart);
         handler.removeCallbacks(voiceSilenceSend);
-        if (recognizer != null) {
-            try { recognizer.cancel(); }
-            catch (Exception ignored) {}
-        }
+        voiceNextRestartAt = 0;
+        voiceYieldClearSince = 0;
+        // Keep cancelExpected set: the onError lands
+        // after pause and must not schedule a restart
+        // in the background.
+        cancelRecognizerExpected();
         MailIdleService.setVoiceInputWanted(
                 activity, false);
         renderMic();
@@ -741,6 +815,8 @@ final class MuseChatViewer {
 
     void onActivityResume() {
         voiceForeground = true;
+        voiceYieldClearSince = System.currentTimeMillis()
+                - VOICE_YIELD_STABLE_MS;
         if (visible && voiceWanted) {
             handler.removeCallbacks(voiceGateTick);
             handler.post(voiceGateTick);
@@ -755,12 +831,15 @@ final class MuseChatViewer {
         voiceListening = false;
         voiceBuffer.setLength(0);
         voicePartial = "";
+        voiceNextRestartAt = 0;
+        voiceYieldClearSince = 0;
+        voiceCancelExpected = false;
         handler.removeCallbacks(voiceGateTick);
         handler.removeCallbacks(voiceRestart);
         handler.removeCallbacks(voiceSilenceSend);
         if (recognizer != null) {
             try { recognizer.destroy(); }
-            catch (Exception ignored) {}
+            catch (Throwable ignored) {}
             recognizer = null;
         }
         renderMic();
@@ -799,10 +878,14 @@ final class MuseChatViewer {
             recognizerOnDevice = true;
         }
         if (recognizer == null) return;
-        recognizer.setRecognitionListener(
+        try {
+            recognizer.setRecognitionListener(
                 new android.speech.RecognitionListener() {
             @Override public void onReadyForSpeech(
-                    android.os.Bundle params) {}
+                    android.os.Bundle params) {
+                voiceLastCallbackAt =
+                        System.currentTimeMillis();
+            }
             @Override public void onBeginningOfSpeech() {
                 // Do NOT cancel the silence-send timer:
                 // recognizer restarts fire this every cycle
@@ -816,6 +899,8 @@ final class MuseChatViewer {
             @Override public void onEndOfSpeech() {}
             @Override public void onPartialResults(
                     android.os.Bundle partial) {
+                voiceLastCallbackAt =
+                        System.currentTimeMillis();
                 String text = firstResult(partial);
                 if (text.isEmpty()
                         || text.equals(voicePartial)) return;
@@ -826,6 +911,8 @@ final class MuseChatViewer {
             }
             @Override public void onResults(
                     android.os.Bundle results) {
+                voiceLastCallbackAt =
+                        System.currentTimeMillis();
                 voiceListening = false;
                 String text = voiceCorrect(
                         bestResult(results));
@@ -837,9 +924,18 @@ final class MuseChatViewer {
                     scheduleSilenceSend();
                 }
                 renderMic();
-                handler.postDelayed(voiceRestart, 100);
+                scheduleVoiceRestart(100);
             }
             @Override public void onError(int error) {
+                voiceLastCallbackAt =
+                        System.currentTimeMillis();
+                if (voiceCancelExpected) {
+                    // Our own cancel (yield / flush /
+                    // pause): the restart is already
+                    // scheduled or the gate owns it.
+                    voiceCancelExpected = false;
+                    return;
+                }
                 voiceListening = false;
                 renderMic();
                 if (!voiceWanted || voicePaused) return;
@@ -898,7 +994,7 @@ final class MuseChatViewer {
                             if (recognizer != null) {
                                 try {
                                     recognizer.destroy();
-                                } catch (Exception ignored) {
+                                } catch (Throwable ignored) {
                                 }
                                 recognizer = null;
                             }
@@ -910,11 +1006,19 @@ final class MuseChatViewer {
                         }
                         break;
                 }
-                handler.postDelayed(voiceRestart, delay);
+                scheduleVoiceRestart(delay);
             }
             @Override public void onEvent(int type,
                     android.os.Bundle params) {}
-        });
+            });
+        } catch (Throwable e) {
+            // Dead recognizer service must not crash the
+            // app; back off and let the gate retry.
+            try { recognizer.destroy(); }
+            catch (Throwable ignored) {}
+            recognizer = null;
+            scheduleVoiceRestart(3_000);
+        }
     }
 
     // Words this chat actually uses; fed to the
@@ -999,8 +1103,27 @@ final class MuseChatViewer {
                 || !voiceForeground
                 || voiceListening) return;
         if (audioYieldActive()
-                || FelisInbox.isXxxOpen()) return;
-        ensureRecognizer();
+                || FelisInbox.isXxxOpen()) {
+            voiceYieldClearSince = 0;
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (voiceYieldClearSince == 0) {
+            voiceYieldClearSince = now;
+        }
+        if (!voiceGateMayStart(now, voiceNextRestartAt,
+                voiceYieldClearSince)) {
+            // Backoff / yield hysteresis still running;
+            // the gate tick starts it when both clear.
+            return;
+        }
+        try {
+            ensureRecognizer();
+        } catch (Throwable e) {
+            recognizer = null;
+            scheduleVoiceRestart(3_000);
+            return;
+        }
         if (recognizer == null) {
             setStatus("音声入力を使えるサービスがないよ");
             return;
@@ -1049,9 +1172,11 @@ final class MuseChatViewer {
         try {
             recognizer.startListening(intent);
             voiceListening = true;
-        } catch (Exception e) {
+            voiceLastCallbackAt =
+                    System.currentTimeMillis();
+        } catch (Throwable e) {
             voiceListening = false;
-            handler.postDelayed(voiceRestart, 1_500);
+            scheduleVoiceRestart(1_500);
         }
         renderMic();
     }
@@ -1067,12 +1192,13 @@ final class MuseChatViewer {
         }
     }
 
-    /** Pure backoff (unit-tested): 150ms doubling to 2s
-     *  (tightened 2026-12-27 for faster reading; the
-     *  recognizer service churn stays bounded). */
+    /** Pure backoff (unit-tested): 400ms doubling to
+     *  3.2s. The old 150ms base, combined with the gate
+     *  tick bypassing it entirely, churned the recognizer
+     *  in a quiet room (2026-12-27 flapping report). */
     static long voiceRestartDelay(int streak) {
-        long delay = 150L << Math.min(Math.max(streak, 0), 4);
-        return Math.min(delay, 2_000L);
+        long delay = 400L << Math.min(Math.max(streak, 0), 3);
+        return Math.min(delay, 3_200L);
     }
 
     /** Adaptive cutoff (2026-12-27): the silence
@@ -1123,10 +1249,8 @@ final class MuseChatViewer {
             // Reset the recognizer so a late final for
             // the same utterance cannot re-send it.
             if (recognizer != null) {
-                voiceListening = false;
-                try { recognizer.cancel(); }
-                catch (Exception ignored) {}
-                handler.postDelayed(voiceRestart, 100);
+                cancelRecognizerExpected();
+                scheduleVoiceRestart(350);
             }
             sendText(text);
         } else if (!text.isEmpty()) {

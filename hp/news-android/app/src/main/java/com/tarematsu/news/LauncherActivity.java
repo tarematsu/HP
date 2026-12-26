@@ -163,6 +163,13 @@ public class LauncherActivity extends Activity {
     private boolean homePreferOnDevice = true;
     private boolean homeRecognizerOnDevice;
     private boolean homeListening;
+    // Same flapping guards as the chat tab (2026-12-27):
+    // gate respects backoff, yield hysteresis, intentional
+    // cancel suppresses its onError, watchdog reset.
+    private long homeNextRestartAt;
+    private long homeYieldClearSince;
+    private long homeLastCallbackAt;
+    private boolean homeCancelExpected;
     private boolean homeVoiceShowing;
     private int homeErrorStreak;
     private static boolean homeMicAsked;
@@ -177,21 +184,51 @@ public class LauncherActivity extends Activity {
     private final Runnable homeGateTick = new Runnable() {
         @Override public void run() {
             if (!resumed || drawerOpen) return;
+            long now = System.currentTimeMillis();
             if (homeYieldActive()
                     || FelisInbox.isXxxOpen()) {
-                if (homeListening
-                        && homeRecognizer != null) {
-                    homeListening = false;
+                homeYieldClearSince = 0;
+                if (homeListening) {
                     homePartial = "";
-                    try { homeRecognizer.cancel(); }
-                    catch (Exception ignored) {}
+                    cancelHomeExpected();
                 }
-            } else if (!homeListening) {
-                startHomeListening();
+            } else {
+                if (homeYieldClearSince == 0) {
+                    homeYieldClearSince = now;
+                }
+                if (homeListening
+                        && homeLastCallbackAt > 0
+                        && now - homeLastCallbackAt
+                                > MuseChatViewer
+                                        .VOICE_WATCHDOG_MS) {
+                    cancelHomeExpected();
+                    scheduleHomeRestart(1_500);
+                } else if (!homeListening
+                        && MuseChatViewer.voiceGateMayStart(
+                                now, homeNextRestartAt,
+                                homeYieldClearSince)) {
+                    startHomeListening();
+                }
             }
             handler.postDelayed(this, 250);
         }
     };
+
+    private void scheduleHomeRestart(long delayMs) {
+        handler.removeCallbacks(homeRestart);
+        homeNextRestartAt = System.currentTimeMillis()
+                + delayMs;
+        handler.postDelayed(homeRestart, delayMs);
+    }
+
+    private void cancelHomeExpected() {
+        homeListening = false;
+        if (homeRecognizer != null) {
+            homeCancelExpected = true;
+            try { homeRecognizer.cancel(); }
+            catch (Throwable ignored) {}
+        }
+    }
 
     private boolean homeYieldActive() {
         android.media.AudioManager am = getSystemService(
@@ -215,6 +252,10 @@ public class LauncherActivity extends Activity {
             }
             return;
         }
+        homeNextRestartAt = 0;
+        homeCancelExpected = false;
+        homeYieldClearSince = System.currentTimeMillis()
+                - MuseChatViewer.VOICE_YIELD_STABLE_MS;
         handler.removeCallbacks(homeGateTick);
         handler.post(homeGateTick);
     }
@@ -226,9 +267,12 @@ public class LauncherActivity extends Activity {
         homeListening = false;
         homeBuffer.setLength(0);
         homePartial = "";
+        homeNextRestartAt = 0;
+        homeYieldClearSince = 0;
+        homeCancelExpected = false;
         if (homeRecognizer != null) {
             try { homeRecognizer.destroy(); }
-            catch (Exception ignored) {}
+            catch (Throwable ignored) {}
             homeRecognizer = null;
         }
     }
@@ -255,10 +299,8 @@ public class LauncherActivity extends Activity {
         if (!resumed || drawerOpen) return;
         if (MuseChatViewer.voiceShouldSend(text)) {
             if (homeRecognizer != null) {
-                homeListening = false;
-                try { homeRecognizer.cancel(); }
-                catch (Exception ignored) {}
-                handler.postDelayed(homeRestart, 100);
+                cancelHomeExpected();
+                scheduleHomeRestart(350);
             }
             showHomeVoice(text);
             new Thread(() -> {
@@ -281,10 +323,22 @@ public class LauncherActivity extends Activity {
     }
 
     private void startHomeListening() {
-        if (!resumed || drawerOpen || homeListening
-                || homeYieldActive()
-                || FelisInbox.isXxxOpen()) return;
+        if (!resumed || drawerOpen || homeListening) return;
+        if (homeYieldActive()
+                || FelisInbox.isXxxOpen()) {
+            homeYieldClearSince = 0;
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (homeYieldClearSince == 0) {
+            homeYieldClearSince = now;
+        }
+        if (!MuseChatViewer.voiceGateMayStart(now,
+                homeNextRestartAt, homeYieldClearSince)) {
+            return;
+        }
         if (homeRecognizer == null) {
+          try {
             boolean onDeviceAvailable =
                     android.os.Build.VERSION.SDK_INT >= 31
                     && android.speech.SpeechRecognizer
@@ -317,7 +371,10 @@ public class LauncherActivity extends Activity {
                     new android.speech
                             .RecognitionListener() {
                 @Override public void onReadyForSpeech(
-                        Bundle params) {}
+                        Bundle params) {
+                    homeLastCallbackAt =
+                            System.currentTimeMillis();
+                }
                 @Override public void onBeginningOfSpeech() {}
                 @Override public void onRmsChanged(
                         float db) {}
@@ -326,6 +383,8 @@ public class LauncherActivity extends Activity {
                 @Override public void onEndOfSpeech() {}
                 @Override public void onPartialResults(
                         Bundle partial) {
+                    homeLastCallbackAt =
+                            System.currentTimeMillis();
                     java.util.ArrayList<String> list =
                             partial == null ? null
                             : partial.getStringArrayList(
@@ -348,6 +407,8 @@ public class LauncherActivity extends Activity {
                 }
                 @Override public void onResults(
                         Bundle results) {
+                    homeLastCallbackAt =
+                            System.currentTimeMillis();
                     homeListening = false;
                     String text = MuseChatViewer
                             .voiceCorrect(MuseChatViewer
@@ -374,9 +435,15 @@ public class LauncherActivity extends Activity {
                                 homeBuffer.toString());
                         scheduleHomeSilenceSend();
                     }
-                    handler.postDelayed(homeRestart, 100);
+                    scheduleHomeRestart(100);
                 }
                 @Override public void onError(int error) {
+                    homeLastCallbackAt =
+                            System.currentTimeMillis();
+                    if (homeCancelExpected) {
+                        homeCancelExpected = false;
+                        return;
+                    }
                     homeListening = false;
                     if (!resumed || drawerOpen) return;
                     long delay;
@@ -409,7 +476,7 @@ public class LauncherActivity extends Activity {
                                     try {
                                         homeRecognizer
                                                 .destroy();
-                                    } catch (Exception ignored) {
+                                    } catch (Throwable ignored) {
                                     }
                                     homeRecognizer = null;
                                 }
@@ -421,12 +488,23 @@ public class LauncherActivity extends Activity {
                             }
                             break;
                     }
-                    handler.postDelayed(homeRestart, delay);
+                    scheduleHomeRestart(delay);
                 }
                 @Override public void onEvent(int type,
                         Bundle params) {}
             });
+          } catch (Throwable e) {
+            // Dead recognizer service: back off, no crash.
+            if (homeRecognizer != null) {
+                try { homeRecognizer.destroy(); }
+                catch (Throwable ignored) {}
+                homeRecognizer = null;
+            }
+            scheduleHomeRestart(3_000);
+            return;
+          }
         }
+        if (homeRecognizer == null) return;
         Intent intent = new Intent(android.speech
                 .RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(android.speech.RecognizerIntent
@@ -465,9 +543,11 @@ public class LauncherActivity extends Activity {
         try {
             homeRecognizer.startListening(intent);
             homeListening = true;
-        } catch (Exception e) {
+            homeLastCallbackAt =
+                    System.currentTimeMillis();
+        } catch (Throwable e) {
             homeListening = false;
-            handler.postDelayed(homeRestart, 1_500);
+            scheduleHomeRestart(1_500);
         }
     }
 

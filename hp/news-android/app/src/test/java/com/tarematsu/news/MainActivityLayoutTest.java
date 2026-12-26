@@ -8207,12 +8207,26 @@ public class MainActivityLayoutTest {
                 .VOICE_COMPLETE_SILENCE_MS);
         assertEquals(1000L, MuseChatViewer
                 .VOICE_POSSIBLY_COMPLETE_SILENCE_MS);
-        assertEquals(150L,
+        // Silence backoff gentled 2026-12-27 (flapping
+        // report): 400ms doubling to a 3.2s cap, and the
+        // gate tick now respects it instead of restarting
+        // at its own 250ms cadence.
+        assertEquals(400L,
                 MuseChatViewer.voiceRestartDelay(0));
-        assertEquals(1200L,
+        assertEquals(3200L,
                 MuseChatViewer.voiceRestartDelay(3));
-        assertEquals(2000L,
+        assertEquals(3200L,
                 MuseChatViewer.voiceRestartDelay(9));
+        // Gate hysteresis: backoff deadline and 900ms of
+        // continuously-clear yield both required.
+        assertFalse(MuseChatViewer.voiceGateMayStart(
+                10_000L, 10_500L, 0L));
+        assertFalse(MuseChatViewer.voiceGateMayStart(
+                10_000L, 9_000L, 9_500L));
+        assertFalse(MuseChatViewer.voiceGateMayStart(
+                10_000L, 0L, 0L));
+        assertTrue(MuseChatViewer.voiceGateMayStart(
+                10_000L, 9_000L, 9_000L));
         // Yield to calls / video / own read-aloud.
         assertTrue(MuseChatViewer.voiceShouldYield(
                 android.media.AudioManager.MODE_IN_CALL,
