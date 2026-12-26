@@ -41,6 +41,8 @@ import android.widget.Toast;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebViewClient;
 
 import java.io.ByteArrayOutputStream;
@@ -86,8 +88,37 @@ public class LauncherActivity extends Activity {
     // Felis alone, large, Iki-rigged. Flip back by
     // restoring the pair row in showHome().
     static final boolean SAKURA_ON_HOME = false;
+    // Served from assets over a fake https origin:
+    // file:///android_asset blocks ES modules + fetch
+    // in WebView (CORS), so the rig never loaded and
+    // the static fallback stayed (2026-12-27 report).
+    static final String MESH_HOME_HOST = "iki-home.local";
     static final String MESH_HOME_URL =
-            "file:///android_asset/iki-home/index.html";
+            "https://" + MESH_HOME_HOST
+                    + "/iki-home/index.html";
+
+    /** Pure (unit-tested): asset path for a rig-page
+     *  request, or null for anything off-host / unsafe. */
+    static String ikiAssetPath(String host, String path) {
+        if (!MESH_HOME_HOST.equals(host) || path == null
+                || !path.startsWith("/iki-home/")
+                || path.contains("..")) {
+            return null;
+        }
+        return path.substring(1);
+    }
+
+    static String ikiMimeType(String assetPath) {
+        if (assetPath.endsWith(".html")) return "text/html";
+        if (assetPath.endsWith(".mjs")
+                || assetPath.endsWith(".js")) {
+            return "text/javascript";
+        }
+        if (assetPath.endsWith(".iki")) {
+            return "application/json";
+        }
+        return "text/plain";
+    }
 
     private final Handler handler =
             new Handler(Looper.getMainLooper());
@@ -586,11 +617,31 @@ public class LauncherActivity extends Activity {
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(false);
-        settings.setAllowFileAccess(true);
+        settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMediaPlaybackRequiresUserGesture(true);
         settings.setSupportZoom(false);
         web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse
+                    shouldInterceptRequest(
+                            WebView view,
+                            WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                String asset = ikiAssetPath(
+                        uri.getHost(), uri.getPath());
+                if (asset == null) return null;
+                try {
+                    return new WebResourceResponse(
+                            ikiMimeType(asset), "utf-8",
+                            getAssets().open(asset));
+                } catch (Exception e) {
+                    return new WebResourceResponse(
+                            "text/plain", "utf-8", 404,
+                            "Not Found", null,
+                            new java.io.ByteArrayInputStream(
+                                    new byte[0]));
+                }
+            }
             @Override public boolean onRenderProcessGone(
                     WebView view,
                     android.webkit.RenderProcessGoneDetail d) {

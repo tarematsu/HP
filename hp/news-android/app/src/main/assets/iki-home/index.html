@@ -24,16 +24,29 @@ try {
   player.start();
   idle = new IdleMotion(player.setParameter.bind(player),
                         { parameters: model.parameters });
+  let touchX=0, touchY=0, touching=false;
   const loop = now => {
-    if (!paused) idle.update(now);
+    if (!paused) {
+      idle.update(now);
+      if (touching) {
+        // Model has no ParamEyeBallX/Y: drive the head
+        // directly, after idle so it is not overwritten.
+        player.setParameter("ParamAngleX", touchX*22);
+        player.setParameter("ParamAngleY", touchY*14);
+        player.setParameter("ParamBodyAngleX", touchX*8);
+      }
+    }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
   // Touch follow: gaze + head follow the finger; tap = mouth flap.
-  let touching=false, downT=0;
+  let downT=0;
   const follow = e => {
-    idle.setGazeTarget((e.clientX/innerWidth-0.5)*2,
-                       (0.5-e.clientY/innerHeight)*2);
+    touchX = Math.max(-1, Math.min(1,
+      (e.clientX/innerWidth-0.5)*2));
+    touchY = Math.max(-1, Math.min(1,
+      (0.5-e.clientY/innerHeight)*2));
+    idle.setGazeTarget(touchX, touchY);
   };
   addEventListener("pointerdown", e=>{touching=true;downT=Date.now();follow(e);});
   addEventListener("pointermove", e=>{if(touching)follow(e);});
