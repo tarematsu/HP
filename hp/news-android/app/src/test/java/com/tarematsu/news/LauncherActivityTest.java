@@ -29,6 +29,14 @@ public class LauncherActivityTest {
         }
     }
 
+    @Test public void swipeUpDetection() {
+        assertTrue(LauncherActivity.isSwipeUp(0, 200, 150));
+        assertTrue(LauncherActivity.isSwipeUp(40, 200, 150));
+        assertFalse(LauncherActivity.isSwipeUp(0, 100, 150));
+        assertFalse(LauncherActivity.isSwipeUp(0, -200, 150));
+        assertFalse(LauncherActivity.isSwipeUp(200, 200, 150));
+    }
+
     @Test public void queryMatching() {
         assertTrue(LauncherActivity
                 .matchesQuery("カメラ", ""));

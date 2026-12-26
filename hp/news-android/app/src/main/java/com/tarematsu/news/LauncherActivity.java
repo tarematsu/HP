@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -17,12 +19,12 @@ import android.os.Looper;
 import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.TextWatcher;
-import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -30,6 +32,12 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -69,6 +77,9 @@ public class LauncherActivity extends Activity {
     private TextView felisBubble;
     private TextView sakuraBubble;
     private boolean drawerOpen;
+    private float homeDownX;
+    private float homeDownY;
+    private boolean homeSwipeHandled;
     private boolean rareExpanded;
     private String query = "";
 
@@ -125,9 +136,21 @@ public class LauncherActivity extends Activity {
 
     private void showHome() {
         drawerOpen = false;
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackground(gradient());
+        ImageView bgView = new ImageView(this);
+        bgView.setScaleType(
+                ImageView.ScaleType.CENTER_CROP);
+        frame.addView(bgView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        View scrim = new View(this);
+        scrim.setBackgroundColor(0x33000000);
+        frame.addView(scrim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(gradient());
         root.setPadding(dp(20), dp(56), dp(20), dp(16));
 
         clockView = text("", 56, TEXT, true);
@@ -162,11 +185,82 @@ public class LauncherActivity extends Activity {
                 13, MUTED, false);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(0, dp(6), 0, dp(10));
+        hint.setOnClickListener(v -> showDrawer());
         root.addView(hint);
 
         root.addView(dock());
-        attachSwipeUp(root);
-        setContentView(root);
+        frame.addView(root, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(frame);
+        loadHomeBackground(bgView);
+    }
+
+    // Tablet daily background (2026-12-26): cached per JST
+    // day, fetched as a paired device; gradient fallback
+    // when unpaired / offline / not yet synced.
+    private void loadHomeBackground(ImageView bgView) {
+        String today = new SimpleDateFormat("yyyy-MM-dd",
+                Locale.JAPAN).format(new java.util.Date());
+        File cache = new File(getFilesDir(), "home-bg.img");
+        SharedPreferences prefs = getSharedPreferences(
+                PREFS, MODE_PRIVATE);
+        if (cache.exists()) {
+            Bitmap cached = BitmapFactory.decodeFile(
+                    cache.getAbsolutePath());
+            if (cached != null) bgView.setImageBitmap(cached);
+            if (today.equals(
+                    prefs.getString("homeBgDate", ""))) {
+                return;
+            }
+        }
+        new Thread(() -> {
+            try {
+                String token = Pairing.bearer(this);
+                if (token.isEmpty()) return;
+                HttpURLConnection conn = (HttpURLConnection)
+                        new URL(Routes.homeBgUrl())
+                                .openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("Authorization",
+                        "Bearer " + token);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                if (conn.getResponseCode() != 200) return;
+                ByteArrayOutputStream out =
+                        new ByteArrayOutputStream();
+                try (InputStream in = conn.getInputStream()) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        if (out.size() > 4 * 1024 * 1024) {
+                            return;
+                        }
+                    }
+                }
+                byte[] bytes = out.toByteArray();
+                Bitmap bitmap = BitmapFactory.decodeByteArray(
+                        bytes, 0, bytes.length);
+                if (bitmap == null) return;
+                try (FileOutputStream fos =
+                        new FileOutputStream(cache)) {
+                    fos.write(bytes);
+                }
+                String date = conn.getHeaderField(
+                        "X-Home-Bg-Date");
+                prefs.edit().putString("homeBgDate",
+                        date != null && !date.isEmpty()
+                                ? date : today).apply();
+                handler.post(() -> {
+                    if (!drawerOpen) {
+                        bgView.setImageBitmap(bitmap);
+                    }
+                });
+            } catch (Exception e) {
+                // Offline / unpaired: keep gradient or cache.
+            }
+        }).start();
     }
 
     private ImageView avatar(int res, String name) {
@@ -276,23 +370,49 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    private void attachSwipeUp(View root) {
-        GestureDetector detector = new GestureDetector(this,
-                new GestureDetector.SimpleOnGestureListener() {
-                    @Override public boolean onFling(
-                            MotionEvent a, MotionEvent b,
-                            float vx, float vy) {
-                        if (a != null && b != null
-                                && a.getY() - b.getY() > dp(80)
-                                && vy < 0) {
-                            showDrawer();
-                            return true;
-                        }
-                        return false;
+    // Swipe-up is detected at the window level, before
+    // children: the avatars and dock cover most of the home
+    // screen and consume touches, so a listener on the root
+    // layout alone never saw the gesture (2026-12-26 fix).
+    // Plain taps still reach the avatars/dock unchanged.
+    @Override public boolean dispatchTouchEvent(
+            MotionEvent event) {
+        if (!drawerOpen) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    homeDownX = event.getX();
+                    homeDownY = event.getY();
+                    homeSwipeHandled = false;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!homeSwipeHandled && isSwipeUp(
+                            event.getX() - homeDownX,
+                            homeDownY - event.getY(),
+                            dp(56))) {
+                        homeSwipeHandled = true;
+                        showDrawer();
+                        return true;
                     }
-                });
-        root.setOnTouchListener((v, event) ->
-                detector.onTouchEvent(event));
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (homeSwipeHandled) {
+                        homeSwipeHandled = false;
+                        return true;
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    /** Upward travel past threshold, mostly vertical. */
+    static boolean isSwipeUp(float dx, float dyUp,
+            float thresholdPx) {
+        return dyUp > thresholdPx
+                && dyUp > Math.abs(dx) * 1.5f;
     }
 
     // ---- app drawer: two categories ----
