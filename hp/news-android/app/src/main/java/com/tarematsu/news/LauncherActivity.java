@@ -842,7 +842,8 @@ public class LauncherActivity extends Activity {
      *  blink / breathing / hair sway / head turns, and
      *  the element pauses itself off-screen; we also
      *  pause it on drawer cover and activity pause for
-     *  battery. Tap opens the Felis app as before. */
+     *  battery. Touch follows head/gaze and pets her;
+     *  it does not open the app (2026-12-27). */
     private FrameLayout meshStage() {
         FrameLayout stageView = new FrameLayout(this);
         felisAvatar = avatar(R.drawable.felis_mesh_fallback,
@@ -895,11 +896,6 @@ public class LauncherActivity extends Activity {
                     if (meshView == web) meshReady = false;
                 });
             }
-            @JavascriptInterface public void tapped() {
-                handler.post(() -> tapBounce(
-                        felisAvatar,
-                        LauncherActivity.this::openFelis));
-            }
         }, "AndroidMesh");
         web.loadUrl(MESH_HOME_URL);
         stageView.addView(web, new FrameLayout.LayoutParams(
@@ -929,8 +925,8 @@ public class LauncherActivity extends Activity {
         view.setImageResource(res);
         view.setScaleType(ImageView.ScaleType.FIT_CENTER);
         view.setContentDescription(name);
-        view.setOnClickListener(
-                v -> tapBounce(v, this::openFelis));
+        // No click-to-open (2026-12-27): touching Felis
+        // is follow + petting, handled in the mesh page.
         return view;
     }
 
