@@ -11,9 +11,9 @@ canvas{height:100dvh;aspect-ratio:1/2;max-width:100vw;touch-action:none}
  "@ikijs/engine":"./iki-engine.mjs",
  "@ikijs/format":"./iki-format.mjs"}}</script>
 <script type="module">
-import { IkiPlayer, IdleMotion } from "@ikijs/engine";
+import { IkiPlayer, IkiMotion } from "@ikijs/engine";
 import { loadIkiModel } from "@ikijs/format";
-let paused=false, player=null, idle=null;
+let paused=false, player=null, motion=null;
 window.meshPause=()=>{paused=true;};
 window.meshResume=()=>{paused=false;};
 try {
@@ -22,37 +22,48 @@ try {
   const model = loadIkiModel(text);
   await player.load(model);
   player.start();
-  idle = new IdleMotion(player.setParameter.bind(player),
-                        { parameters: model.parameters });
+  // IkiMotion bundles idle + expressions + motion clips +
+  // physics springs + hair chains (2026-12-27 tuning);
+  // IdleMotion alone left physics/expr/motion undriven.
+  motion = new IkiMotion(model,
+    id => player.getParameter(id),
+    (id, v) => player.setParameter(id, v));
   let touchX=0, touchY=0, touching=false;
   const loop = now => {
     if (!paused) {
-      idle.update(now);
+      motion.update(now);
       if (touching) {
-        // Model has no ParamEyeBallX/Y: drive the head
-        // directly, after idle so it is not overwritten.
-        player.setParameter("ParamAngleX", touchX*22);
-        player.setParameter("ParamAngleY", touchY*14);
-        player.setParameter("ParamBodyAngleX", touchX*8);
+        // Host writes after motion: head follows finger.
+        // AngleX capped 18 (wig safety; probe: hair_front
+        // and face displacement match at +-30).
+        player.setParameter("ParamAngleX", touchX*18);
+        player.setParameter("ParamAngleY", touchY*12);
+        player.setParameter("ParamBodyAngleX", touchX*6);
       }
     }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
-  // Touch follow: gaze + head follow the finger; tap = mouth flap.
-  let downT=0;
+  let downT=0, tapCount=0;
   const follow = e => {
     touchX = Math.max(-1, Math.min(1,
       (e.clientX/innerWidth-0.5)*2));
     touchY = Math.max(-1, Math.min(1,
       (0.5-e.clientY/innerHeight)*2));
-    idle.setGazeTarget(touchX, touchY);
+    motion.setGazeTarget(touchX, touchY);
   };
   addEventListener("pointerdown", e=>{touching=true;downT=Date.now();follow(e);});
   addEventListener("pointermove", e=>{if(touching)follow(e);});
   const release = () => {
     if(!touching) return; touching=false;
     if (Date.now()-downT < 1200) {
+      // Tap: cycle smile/laugh/surprised + a motion clip,
+      // mouth flap kept as lip-sync host write.
+      const exprs=["smile","laugh","surprised","relieved"];
+      const clips=["Nod","Bounce","Tilt","Nod"];
+      motion.playExpression(exprs[tapCount%exprs.length]);
+      motion.playMotion(clips[tapCount%clips.length],0);
+      tapCount++;
       const t0=performance.now();
       const tick=now=>{
         const k=(now-t0)/900;
@@ -62,7 +73,7 @@ try {
       };
       requestAnimationFrame(tick);
     }
-    setTimeout(()=>{if(!touching)idle.clearGazeTarget();},900);
+    setTimeout(()=>{if(!touching)motion.clearGazeTarget();},900);
   };
   addEventListener("pointerup", release);
   addEventListener("pointercancel", release);
