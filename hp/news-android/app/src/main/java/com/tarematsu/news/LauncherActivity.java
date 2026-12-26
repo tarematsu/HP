@@ -3,6 +3,7 @@ package com.tarematsu.news;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -13,6 +14,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -25,6 +27,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
+import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.EditText;
@@ -91,6 +94,32 @@ public class LauncherActivity extends Activity {
     private final java.util.List<ObjectAnimator>
             breathing = new ArrayList<>();
     private boolean resumed;
+    // One stage holds home + drawer stacked, so moving
+    // between them animates (drawer slides over home and
+    // back down) instead of swapping content views, which
+    // also flashed the window background at the bottom
+    // edge (2026-12-26 user request).
+    private FrameLayout stage;
+    private View homeView;
+    private View drawerView;
+    private LinearLayout drawerBody;
+    private LinearLayout dockRow;
+    private boolean transitioning;
+    static final String[] DOCK_ACTIONS = {
+            "action:dial", "action:camera",
+            "action:browser", "action:felis"};
+    static final String[] DOCK_LABELS = {
+            "電話", "カメラ", "ブラウザ", "フェリス"};
+
+    /** Stored dock value for a slot, defaulting per slot. */
+    static String dockValue(String stored, int slot) {
+        return stored == null || stored.isEmpty()
+                ? DOCK_ACTIONS[slot] : stored;
+    }
+
+    static boolean isDockAction(String value) {
+        return value != null && value.startsWith("action:");
+    }
 
     private final Runnable clockTick = new Runnable() {
         @Override public void run() {
@@ -104,20 +133,30 @@ public class LauncherActivity extends Activity {
         CrashLog.install(this);
         Window window = getWindow();
         window.setStatusBarColor(Color.TRANSPARENT);
-        window.setNavigationBarColor(BG_BOTTOM);
+        // Transparent nav bar + layout behind it: the home
+        // background and the drawer gradient both run to
+        // the very bottom edge, so no strip of the other
+        // screen's background shows there.
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        window.setBackgroundDrawable(gradient());
         window.getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        stage = new FrameLayout(this);
+        stage.setBackground(gradient());
+        setContentView(stage);
         showHome();
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         // HOME press while already running: back to home.
-        drawerOpen = false;
-        rareExpanded = false;
-        query = "";
-        showHome();
+        if (drawerOpen) closeDrawer();
+        else {
+            updateClock();
+            fillDock();
+        }
     }
 
     @Override protected void onResume() {
@@ -252,10 +291,37 @@ public class LauncherActivity extends Activity {
     }
 
     private void closeDrawer() {
+        if (!drawerOpen || transitioning) return;
+        transitioning = true;
         drawerOpen = false;
         rareExpanded = false;
         query = "";
-        showHome();
+        updateClock();
+        fillDock();
+        View drawer = drawerView;
+        if (drawer == null) {
+            transitioning = false;
+            startBreathing();
+            scheduleBlink();
+            return;
+        }
+        // Drawer slides back down, home revealed beneath.
+        drawer.animate()
+                .translationY(stage.getHeight())
+                .setDuration(280)
+                .setInterpolator(
+                        new AccelerateInterpolator(1.2f))
+                .withEndAction(() -> {
+                    stage.removeView(drawer);
+                    if (drawerView == drawer) {
+                        drawerView = null;
+                        drawerBody = null;
+                    }
+                    transitioning = false;
+                    startBreathing();
+                    scheduleBlink();
+                })
+                .start();
     }
 
     // ---- home screen ----
@@ -277,7 +343,7 @@ public class LauncherActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(56), dp(20), dp(16));
+        root.setPadding(dp(20), dp(56), dp(20), dp(28));
 
         clockView = text("", 56, TEXT, true);
         clockView.setGravity(Gravity.CENTER);
@@ -320,7 +386,11 @@ public class LauncherActivity extends Activity {
         frame.addView(root, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
-        setContentView(frame);
+        if (homeView != null) stage.removeView(homeView);
+        homeView = frame;
+        stage.addView(frame, 0, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
         loadHomeBackground(bgView);
         // Entrance: bubbles pop, pair rises gently.
         popIn(sakuraBubble, 60);
@@ -489,33 +559,122 @@ public class LauncherActivity extends Activity {
     }
 
     private LinearLayout dock() {
-        LinearLayout dock = row();
-        dock.setPadding(dp(8), dp(8), dp(8), dp(8));
+        dockRow = row();
+        dockRow.setPadding(dp(8), dp(8), dp(8), dp(8));
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(CARD);
         shape.setCornerRadius(dp(28));
-        dock.setBackground(shape);
-        dock.addView(dockButton("電話", v -> launch(
-                new Intent(Intent.ACTION_DIAL))), weight());
-        dock.addView(dockButton("カメラ", v -> launch(
-                new Intent(MediaStore
-                        .ACTION_IMAGE_CAPTURE))), weight());
-        dock.addView(dockButton("ブラウザ", v -> launch(
-                new Intent(Intent.ACTION_VIEW,
-                        Uri.parse("https://")))), weight());
-        dock.addView(dockButton("フェリス",
-                v -> openFelis()), weight());
-        return dock;
+        dockRow.setBackground(shape);
+        fillDock();
+        return dockRow;
     }
 
-    private TextView dockButton(String label,
-            View.OnClickListener listener) {
-        TextView view = text(label, 15, TEXT, true);
+    /** Dock slots are customizable (2026-12-26 request):
+     *  long-press a slot to pick any app, or one of the
+     *  built-in actions. Stored per slot in prefs. */
+    private void fillDock() {
+        if (dockRow == null) return;
+        dockRow.removeAllViews();
+        for (int slot = 0; slot < 4; slot++) {
+            String value = dockValue(prefs().getString(
+                    "dock_" + slot, ""), slot);
+            dockRow.addView(dockCell(slot, value), weight());
+        }
+    }
+
+    private View dockCell(int slot, String value) {
+        String label = value;
+        Drawable icon = null;
+        if (isDockAction(value)) {
+            for (int i = 0; i < DOCK_ACTIONS.length; i++) {
+                if (DOCK_ACTIONS[i].equals(value)) {
+                    label = DOCK_LABELS[i];
+                }
+            }
+        } else {
+            try {
+                PackageManager pm = getPackageManager();
+                label = String.valueOf(pm.getApplicationLabel(
+                        pm.getApplicationInfo(value, 0)));
+                icon = pm.getApplicationIcon(value);
+            } catch (Exception e) {
+                label = value;
+            }
+        }
+        TextView view = text(label, 14, TEXT, true);
         view.setGravity(Gravity.CENTER);
-        view.setPadding(0, dp(10), 0, dp(10));
+        view.setMaxLines(1);
+        view.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
+        view.setPadding(dp(2), dp(6), dp(2), dp(6));
+        if (icon != null) {
+            icon.setBounds(0, 0, dp(34), dp(34));
+            view.setCompoundDrawables(
+                    null, icon, null, null);
+            view.setCompoundDrawablePadding(dp(2));
+        }
         view.setOnClickListener(
-                v -> tapBounce(v, () -> listener.onClick(v)));
+                v -> tapBounce(v, () -> launchDock(value)));
+        view.setOnLongClickListener(v -> {
+            pickDock(slot);
+            return true;
+        });
         return view;
+    }
+
+    private void launchDock(String value) {
+        if ("action:dial".equals(value)) {
+            launch(new Intent(Intent.ACTION_DIAL));
+        } else if ("action:camera".equals(value)) {
+            launch(new Intent(
+                    MediaStore.ACTION_IMAGE_CAPTURE));
+        } else if ("action:browser".equals(value)) {
+            launch(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://")));
+        } else if ("action:felis".equals(value)) {
+            openFelis();
+        } else {
+            Intent intent = getPackageManager()
+                    .getLaunchIntentForPackage(value);
+            if (intent == null) {
+                Toast.makeText(this,
+                        "起動できなかったよ。長押しで変更できるよ",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            prefs().edit().putInt("count_" + value,
+                    prefs().getInt("count_" + value, 0) + 1)
+                    .apply();
+            launch(intent);
+        }
+    }
+
+    private void pickDock(int slot) {
+        List<AppEntry> apps = loadApps();
+        List<String> labels = new ArrayList<>();
+        List<String> values = new ArrayList<>();
+        for (int i = 0; i < DOCK_ACTIONS.length; i++) {
+            labels.add(DOCK_LABELS[i]);
+            values.add(DOCK_ACTIONS[i]);
+        }
+        for (AppEntry app : apps) {
+            labels.add(app.label);
+            values.add(app.pkg);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("ドックに入れるアプリ")
+                .setItems(labels.toArray(new String[0]),
+                        (dialog, which) -> {
+                            prefs().edit().putString(
+                                    "dock_" + slot,
+                                    values.get(which)).apply();
+                            fillDock();
+                            Toast.makeText(this,
+                                    labels.get(which)
+                                            + "をドックに入れたよ",
+                                    Toast.LENGTH_SHORT).show();
+                        })
+                .show();
     }
 
     private void openFelis() {
@@ -596,13 +755,17 @@ public class LauncherActivity extends Activity {
     // ---- app drawer: two categories ----
 
     private void showDrawer() {
+        if (drawerOpen || transitioning) return;
+        transitioning = true;
         drawerOpen = true;
         stopBreathing();
         handler.removeCallbacks(blinkTick);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        // Opaque, full-bleed: covers home to the bottom
+        // edge while sliding, nothing mixes through.
         root.setBackground(gradient());
-        root.setPadding(dp(16), dp(48), dp(16), dp(12));
+        root.setPadding(dp(16), dp(48), dp(16), dp(28));
 
         EditText search = new EditText(this);
         search.setHint("アプリを検索");
@@ -619,12 +782,12 @@ public class LauncherActivity extends Activity {
         root.addView(search);
 
         ScrollView scroll = new ScrollView(this);
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(body);
+        drawerBody = new LinearLayout(this);
+        drawerBody.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(drawerBody);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        fillDrawer(body);
+        fillDrawer(drawerBody);
 
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(
@@ -634,18 +797,27 @@ public class LauncherActivity extends Activity {
             @Override public void afterTextChanged(
                     Editable s) {
                 query = s.toString().trim();
-                fillDrawer(body);
+                fillDrawer(drawerBody);
             }
         });
-        setContentView(root);
-        // Drawer slides up over the home screen.
-        root.setTranslationY(dp(56));
-        root.setAlpha(0f);
-        root.animate().translationY(0f).alpha(1f)
-                .setDuration(240)
-                .setInterpolator(
-                        new DecelerateInterpolator())
-                .start();
+        drawerView = root;
+        root.setVisibility(View.INVISIBLE);
+        stage.addView(root, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        // Drawer slides up over the home screen from the
+        // bottom edge; closeDrawer slides it back down.
+        root.post(() -> {
+            root.setTranslationY(stage.getHeight());
+            root.setVisibility(View.VISIBLE);
+            root.animate().translationY(0f)
+                    .setDuration(320)
+                    .setInterpolator(
+                            new DecelerateInterpolator(1.4f))
+                    .withEndAction(
+                            () -> transitioning = false)
+                    .start();
+        });
     }
 
     private void fillDrawer(LinearLayout body) {
@@ -673,7 +845,7 @@ public class LauncherActivity extends Activity {
         body.addView(rareHeader);
         if (showRare) body.addView(appGrid(rare));
         TextView note = text(
-                "長押しでカテゴリを移動できるよ",
+                "長押しでカテゴリを移動できるよ。ドックも長押しで変更できるよ",
                 12, MUTED, false);
         note.setGravity(Gravity.CENTER);
         note.setPadding(0, dp(16), 0, dp(8));
@@ -773,7 +945,7 @@ public class LauncherActivity extends Activity {
         Toast.makeText(this, app.label + "を「"
                 + (nowRare ? "あまり使わない" : "よく使う")
                 + "」へ移したよ", Toast.LENGTH_SHORT).show();
-        showDrawer();
+        if (drawerBody != null) fillDrawer(drawerBody);
     }
 
     static boolean matchesQuery(String label, String query) {

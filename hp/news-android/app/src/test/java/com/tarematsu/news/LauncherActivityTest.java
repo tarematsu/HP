@@ -51,6 +51,20 @@ public class LauncherActivityTest {
                 LauncherActivity.cellStaggerMs(99));
     }
 
+    @Test public void dockValueDefaults() {
+        assertEquals("action:dial",
+                LauncherActivity.dockValue("", 0));
+        assertEquals("action:felis",
+                LauncherActivity.dockValue(null, 3));
+        assertEquals("com.example.app",
+                LauncherActivity.dockValue(
+                        "com.example.app", 1));
+        assertTrue(LauncherActivity
+                .isDockAction("action:camera"));
+        assertFalse(LauncherActivity
+                .isDockAction("com.example.app"));
+    }
+
     @Test public void queryMatching() {
         assertTrue(LauncherActivity
                 .matchesQuery("カメラ", ""));
