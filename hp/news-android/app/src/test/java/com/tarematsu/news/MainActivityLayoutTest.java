@@ -4339,10 +4339,11 @@ public class MainActivityLayoutTest {
     @Test
     public void faceBesideWidthAndIcons() {
         // Felis/Sakura bubbles reserve 72dp face +
-        // 8dp gap beside them (2026-12-27): 360-24-48-80.
+        // 6dp gap beside them (2026-12-27 width fix):
+        // 360-16-42-78.
         assertEquals(288,
                 MuseChatViewer.bubbleMaxWidthDp(360, true));
-        assertEquals(208,
+        assertEquals(224,
                 MuseChatViewer.bubbleMaxWidthDp(360, false));
         assertTrue(MuseChatViewer.faceIconRes(false) != 0);
         assertTrue(MuseChatViewer.faceIconRes(true) != 0);

@@ -633,6 +633,27 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void deferRenderWhileTyping() {
+        // 2026-12-27 crash while typing: full rebuild
+        // defers only while actually typing.
+        assertTrue(MuseChatViewer.shouldDeferRender(
+                true, true, false, true));
+        assertTrue(MuseChatViewer.shouldDeferRender(
+                true, false, false, true));
+        assertFalse(MuseChatViewer.shouldDeferRender(
+                true, false, true, true));
+        assertFalse(MuseChatViewer.shouldDeferRender(
+                false, true, false, true));
+        assertFalse(MuseChatViewer.shouldDeferRender(
+                true, true, false, false));
+        assertEquals(40, MuseChatViewer.RENDER_WINDOW);
+        // 360dp screen: bubble keeps a usable width
+        // beside the 72dp face.
+        assertTrue(MuseChatViewer.bubbleMaxWidthDp(
+                360, false) >= 220);
+    }
+
+    @Test
     public void needsMuseAppCues() {
         // 2026-12-26 request: secure-card / browser
         // scenes get a Muse app handoff button.

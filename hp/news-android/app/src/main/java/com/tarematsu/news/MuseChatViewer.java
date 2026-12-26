@@ -579,6 +579,34 @@ final class MuseChatViewer {
     // streaming so the expression follows the text.
     private ImageView lastFaceView;
     private boolean lastFaceSakura;
+    private int lastFaceRes;
+    // Full bubble rebuild deferred while typing
+    // (2026-12-27 crash report): rebuilding up to 80
+    // bubbles (markdown, faces, attachment views) on a
+    // poll landing mid-composition, with the IME inset
+    // animating the viewport, spiked main-thread layout
+    // and memory. In-place partial updates still run;
+    // the rebuild flushes on a typing pause or when
+    // the input loses focus.
+    private boolean pendingRender;
+    private boolean pendingRenderScroll;
+    private final Runnable flushPendingRender = () -> {
+        if (!pendingRender || !visible) return;
+        pendingRender = false;
+        render(pendingRenderScroll);
+    };
+
+    /** Defer only a full rebuild, only while the user
+     *  is actually typing into a non-empty draft (or
+     *  composing), and only when bubbles are already
+     *  on screen. Sending clears the draft, so the
+     *  own bubble renders immediately. */
+    static boolean shouldDeferRender(boolean focused,
+            boolean composing, boolean draftEmpty,
+            boolean hasRendered) {
+        return hasRendered && focused
+                && (composing || !draftEmpty);
+    }
 
     // Picked attachments waiting for the send button
     // (2026-12-25 user request: picking must not send
@@ -604,7 +632,7 @@ final class MuseChatViewer {
     // tap does not reach the Felis screen quickly, and an
     // abnormal exit). Render the latest slice first; the
     // full history is one tap away at the top.
-    static final int RENDER_WINDOW = 80;
+    static final int RENDER_WINDOW = 40;
     private boolean historyExpanded;
     private long renderedSignature = Long.MIN_VALUE;
     private int renderedCount = -1;
@@ -926,7 +954,7 @@ final class MuseChatViewer {
                         scroll.scrollTo(0, b - t);
                     }
                 });
-        bubbleColumn.setPadding(dp(12), dp(12), dp(12), dp(12));
+        bubbleColumn.setPadding(dp(8), dp(12), dp(8), dp(12));
         scroll.addView(bubbleColumn,
                 new ScrollView.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1028,10 +1056,24 @@ final class MuseChatViewer {
                             CharSequence s, int a, int b,
                             int c) {
                         draftText = s.toString();
+                        if (pendingRender) {
+                            handler.removeCallbacks(
+                                    flushPendingRender);
+                            handler.postDelayed(
+                                    flushPendingRender,
+                                    2_500);
+                        }
                     }
                     @Override public void afterTextChanged(
                             android.text.Editable s) {}
                 });
+        input.setOnFocusChangeListener((v, focused) -> {
+            if (!focused && pendingRender) {
+                handler.removeCallbacks(
+                        flushPendingRender);
+                handler.post(flushPendingRender);
+            }
+        });
         input.setBackground(bubbleBg(BG));
         input.setPadding(dp(14), dp(10), dp(14), dp(10));
         // No editor-action listener: enter must never send,
@@ -1065,20 +1107,30 @@ final class MuseChatViewer {
             // older devices take the legacy insets, whose
             // bottom already covers the IME (found by
             // check-api-level.py, 2026-12-25).
+            int pl, pt, pr, pb;
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars = insets.getInsets(
                         android.view.WindowInsets.Type
                                 .systemBars());
                 android.graphics.Insets ime = insets.getInsets(
                         android.view.WindowInsets.Type.ime());
-                v.setPadding(bars.left, bars.top, bars.right,
-                        Math.max(bars.bottom, ime.bottom));
+                pl = bars.left; pt = bars.top;
+                pr = bars.right;
+                pb = Math.max(bars.bottom, ime.bottom);
             } else {
-                v.setPadding(
-                        insets.getSystemWindowInsetLeft(),
-                        insets.getSystemWindowInsetTop(),
-                        insets.getSystemWindowInsetRight(),
-                        insets.getSystemWindowInsetBottom());
+                pl = insets.getSystemWindowInsetLeft();
+                pt = insets.getSystemWindowInsetTop();
+                pr = insets.getSystemWindowInsetRight();
+                pb = insets.getSystemWindowInsetBottom();
+            }
+            // IME animation fires this per frame; an
+            // unchanged padding must not request layout
+            // of the whole bubble column each frame.
+            if (v.getPaddingLeft() != pl
+                    || v.getPaddingTop() != pt
+                    || v.getPaddingRight() != pr
+                    || v.getPaddingBottom() != pb) {
+                v.setPadding(pl, pt, pr, pb);
             }
             return insets;
         });
@@ -1131,6 +1183,8 @@ final class MuseChatViewer {
         dismissKeyboard();
         visible = false;
         handler.removeCallbacks(workPanelTick);
+        handler.removeCallbacks(flushPendingRender);
+        pendingRender = false;
         workPanelTickScheduled = false;
         generation++;
         if (audioPlayer != null) {
@@ -1140,6 +1194,14 @@ final class MuseChatViewer {
         }
         activity.getWindow().clearFlags(
                 WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
+    /** Memory pressure: decoded attachment bitmaps
+     *  (up to ~12MB each, 48MB cache) are re-decodable
+     *  from the cloud store; holding them while typing
+     *  is what gets the process killed. */
+    void onTrimMemory() {
+        imageCache.evictAll();
     }
 
     void destroy() {
@@ -1465,9 +1527,13 @@ final class MuseChatViewer {
             }
             if (lastFaceView != null
                     && !"user".equals(last.role)) {
-                lastFaceView.setImageResource(
-                        faceResForMessage(lastFaceSakura,
-                                last.emotion, last.text));
+                int res = faceResForMessage(
+                        lastFaceSakura, last.emotion,
+                        last.text);
+                if (res != lastFaceRes) {
+                    lastFaceRes = res;
+                    lastFaceView.setImageResource(res);
+                }
             }
             if (lastMetaView != null) {
                 lastMetaView.setText(timeLabel(last.ts)
@@ -1482,6 +1548,25 @@ final class MuseChatViewer {
             }
             return;
         }
+        boolean composing = input != null
+                && input.getText() != null
+                && android.view.inputmethod
+                        .BaseInputConnection
+                        .getComposingSpanStart(
+                                input.getText()) >= 0;
+        if (!expandRestore && shouldDeferRender(
+                input != null && input.hasFocus(),
+                composing, draftText.isEmpty(),
+                renderedSignature != Long.MIN_VALUE)) {
+            pendingRender = true;
+            pendingRenderScroll = scrollToBottom
+                    || pinnedToBottom;
+            handler.removeCallbacks(flushPendingRender);
+            handler.postDelayed(flushPendingRender,
+                    2_500);
+            return;
+        }
+        pendingRender = false;
         int savedY = scroll == null ? 0
                 : scroll.getScrollY();
         int savedGap = scroll == null
@@ -1493,6 +1578,8 @@ final class MuseChatViewer {
         renderedMessages = snapshot(shown);
         lastBodyView = null;
         lastMetaView = null;
+        lastFaceView = null;
+        lastFaceRes = 0;
         bubbleColumn.removeAllViews();
         if (!Pairing.isPaired(activity)) {
             TextView note = tv(
@@ -1613,8 +1700,8 @@ final class MuseChatViewer {
             boolean user) {
         if (user) return bubbleMaxWidthDp(screenWidthDp);
         return Math.max(160,
-                Math.min(300, screenWidthDp - 24 - 48
-                        - FACE_BESIDE_DP - 8));
+                Math.min(320, screenWidthDp - 16 - 42
+                        - FACE_BESIDE_DP - 6));
     }
 
     static int faceIconRes(boolean sakura) {
@@ -1971,9 +2058,9 @@ final class MuseChatViewer {
         TextView meta = tv(timeLabel(message.ts) + state,
                 10, message.failed
                     ? Color.rgb(235, 120, 120) : FAINT, false);
-        meta.setPadding(dp(user ? 0 : 6), 0,
+        meta.setPadding(dp(user ? 0 : 4), 0,
                 dp(user ? 6 : 0), dp(2));
-        meta.setMaxWidth(dp(48));
+        meta.setMaxWidth(dp(42));
         meta.setGravity(Gravity.END);
         meta.setContentDescription(
                 "時刻 " + timeLabel(message.ts));
@@ -2015,43 +2102,65 @@ final class MuseChatViewer {
             ImageView face = new ImageView(activity);
             face.setScaleType(
                     ImageView.ScaleType.CENTER_CROP);
-            face.setImageResource(faceResForMessage(
+            // Rounded clip + border ring: the opaque
+            // square WebP corners read as a poor-quality
+            // border against the dark background
+            // (2026-12-27 report). Padding insets the
+            // image so the ring stays visible.
+            GradientDrawable faceRing =
+                    new GradientDrawable();
+            faceRing.setColor(BG2);
+            faceRing.setCornerRadius(dp(18));
+            faceRing.setStroke(dp(1), BORDER);
+            face.setBackground(faceRing);
+            face.setPadding(dp(2), dp(2), dp(2), dp(2));
+            face.setClipToOutline(true);
+            face.setOutlineProvider(
+                    new android.view.ViewOutlineProvider() {
+                        @Override
+                        public void getOutline(View view,
+                                android.graphics.Outline
+                                        outline) {
+                            outline.setRoundRect(0, 0,
+                                    view.getWidth(),
+                                    view.getHeight(),
+                                    dp(18));
+                        }
+                    });
+            int faceRes = faceResForMessage(
                     sakura, message.emotion,
-                    message.text));
+                    message.text);
+            face.setImageResource(faceRes);
+            // Name plate removed (2026-12-27 user
+            // request): the large face identifies the
+            // speaker; role name stays here for
+            // accessibility.
             face.setContentDescription(
-                    sakura ? "サクラの顔" : "フェリスの顔");
+                    speakerNameForRole(message.role)
+                            + "の顔");
             LinearLayout.LayoutParams faceParams =
                     new LinearLayout.LayoutParams(
                             dp(FACE_BESIDE_DP),
                             dp(FACE_BESIDE_DP));
-            faceParams.rightMargin = dp(8);
+            faceParams.rightMargin = dp(6);
             faceRow.addView(face, faceParams);
             lastFaceView = face;
             lastFaceSakura = sakura;
+            lastFaceRes = faceRes;
             LinearLayout nameAndBubble = col();
-            TextView name = tv(
-                    speakerNameForRole(message.role), 11,
-                    sakura ? SAKURA_NAME : FELIS_NAME,
-                    true);
-            name.setPadding(dp(8), dp(1), dp(8), dp(1));
-            GradientDrawable plate = new GradientDrawable();
-            plate.setColor(Color.WHITE);
-            plate.setCornerRadius(dp(9));
-            plate.setStroke(dp(1), BORDER);
-            name.setBackground(plate);
-            name.setContentDescription(
-                    speakerNameForRole(message.role));
-            LinearLayout.LayoutParams nameParams =
+            bubbleRow.setLayoutParams(
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams
-                                    .WRAP_CONTENT,
+                                    .MATCH_PARENT,
                             ViewGroup.LayoutParams
-                                    .WRAP_CONTENT);
-            nameParams.gravity = Gravity.START;
-            nameParams.bottomMargin = dp(2);
-            nameAndBubble.addView(name, nameParams);
+                                    .WRAP_CONTENT));
+            contentParams.width = 0;
+            contentParams.weight = 1f;
             nameAndBubble.addView(bubbleRow);
-            faceRow.addView(nameAndBubble);
+            faceRow.addView(nameAndBubble,
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT, 1f));
             LinearLayout.LayoutParams faceRowParams =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams

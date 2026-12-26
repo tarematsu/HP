@@ -1009,6 +1009,10 @@ public class MainActivity extends Activity {
                 && screen != Screen.AI_SEARCH) {
             destroyAiSearchWebView();
         }
+        if (level >= TRIM_MEMORY_RUNNING_LOW
+                && museChatViewer != null) {
+            museChatViewer.onTrimMemory();
+        }
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
             // Decoded thumbnails are re-decodable from
             // disk; holding them under pressure is what

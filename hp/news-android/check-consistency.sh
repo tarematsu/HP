@@ -295,8 +295,12 @@ check "ssid tracking resident" "ensureSsidTracking" MailIdleService.java present
 # width cap reserves the time column.
 check "own time left" "timeBeforeBubble(user)" MuseChatViewer.java present
 check "face beside size" "FACE_BESIDE_DP = 72" MuseChatViewer.java present
+check "defer render typing" "shouldDeferRender" MuseChatViewer.java present
+check "face rounded clip" "setClipToOutline" MuseChatViewer.java present
+check "chat trim cache" "museChatViewer.onTrimMemory" MainActivity.java present
 check "first line indent" "indentFirstLine(" MuseChatViewer.java present
-check "name mini bubble" "speakerNameForRole(message.role)" MuseChatViewer.java present
+check "name plate removed" "Name plate removed" MuseChatViewer.java present
+check "no name plate view" "TextView name = tv(" MuseChatViewer.java absent
 check "no llmjp mode toggle" "llmjpMode" MuseChatViewer.java absent
 check "no llmjp mode send" "llmjpMode" FelisInbox.java absent
 check "llmjp history bubble" "LLMJ_BG" MuseChatViewer.java present
