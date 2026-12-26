@@ -95,6 +95,17 @@ final class FelisInbox {
     static final int NOTIFICATION_ID = 4400;
     static final int SUMMARY_ID = 4399;
     private static final long POLL_MS = 1_000;
+    // XXX tab open: no automatic speech at all
+    // (2026-12-26 user request). Set by MainActivity
+    // on XXX entry/exit; volatile, read on poll thread.
+    private static volatile boolean xxxOpen;
+
+    static void setXxxOpen(boolean open) {
+        xxxOpen = open;
+        // Entering XXX also abandons whatever is
+        // playing/queued right now.
+        if (open) interruptVoice();
+    }
     private static final long BACKOFF_MS = 60_000;
 
     private FelisInbox() {}
@@ -114,7 +125,8 @@ final class FelisInbox {
         // request); unregistered keeps speaking anywhere
         // and settings says so. The settings voice test
         // calls playAudio directly and stays manual.
-        return prefs(context).getBoolean(KEY_VOICE, true)
+        return !xxxOpen
+                && prefs(context).getBoolean(KEY_VOICE, true)
                 && TrustedWifi.speechAllowed(context);
     }
 

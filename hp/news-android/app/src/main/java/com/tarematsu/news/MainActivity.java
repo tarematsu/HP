@@ -426,6 +426,11 @@ public class MainActivity extends Activity {
             tabCarouselScrollByKey = new java.util.HashMap<>();
     // XXX tab (former video-player APK): auth on entry, lock on exit.
     private XxxPlayer xxxPlayer;
+    // Window brightness before XXX forced it to max,
+    // restored on exit (usually BRIGHTNESS_OVERRIDE_NONE).
+    private float brightnessBeforeXxx =
+            WindowManager.LayoutParams
+                    .BRIGHTNESS_OVERRIDE_NONE;
     private KakuyomuViewer kakuyomuViewer;
     private MuseChatViewer museChatViewer;
     // Google AI Mode (AI検索) in an in-app WebView, entered
@@ -3175,6 +3180,15 @@ public class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         getWindow().addFlags(
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // No automatic speech while XXX is open, and
+        // screen brightness pinned at max (2026-12-26
+        // user request); both restored in exitXxx.
+        FelisInbox.setXxxOpen(true);
+        WindowManager.LayoutParams lp =
+                getWindow().getAttributes();
+        brightnessBeforeXxx = lp.screenBrightness;
+        lp.screenBrightness = 1.0f;
+        getWindow().setAttributes(lp);
         if (xxxPlayer == null) {
             xxxPlayer = new XxxPlayer(this, new XxxPlayer.Host() {
                 @Override
@@ -3246,6 +3260,11 @@ public class MainActivity extends Activity {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         getWindow().clearFlags(
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        FelisInbox.setXxxOpen(false);
+        WindowManager.LayoutParams lp =
+                getWindow().getAttributes();
+        lp.screenBrightness = brightnessBeforeXxx;
+        getWindow().setAttributes(lp);
         setRequestedOrientation(
                 ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
     }

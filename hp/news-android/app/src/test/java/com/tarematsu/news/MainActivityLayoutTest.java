@@ -8046,4 +8046,20 @@ public class MainActivityLayoutTest {
                 .contains("https://example.com/a"));
         assertTrue(rows.get(0).optBoolean("commentsDisabled"));
     }
+
+    @Test
+    public void xxxOpenSilencesAutoVoice() {
+        // XXX open: no automatic speech (2026-12-26);
+        // closing XXX restores the previous gate result.
+        android.content.Context ctx =
+                RuntimeEnvironment.getApplication();
+        boolean before = FelisInbox.voiceEnabled(ctx);
+        try {
+            FelisInbox.setXxxOpen(true);
+            assertFalse(FelisInbox.voiceEnabled(ctx));
+        } finally {
+            FelisInbox.setXxxOpen(false);
+        }
+        assertEquals(before, FelisInbox.voiceEnabled(ctx));
+    }
 }
