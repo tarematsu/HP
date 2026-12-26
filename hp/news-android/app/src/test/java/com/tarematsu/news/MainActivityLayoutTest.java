@@ -4354,6 +4354,36 @@ public class MainActivityLayoutTest {
 
 
     @Test
+    public void bubbleRightEdgeAndCenteredSet() {
+        // Face+bubble set centered horizontally; the
+        // user's bubble right edge matches the set's
+        // right edge at its widest (2026-12-27).
+        assertEquals(android.view.Gravity
+                        .CENTER_HORIZONTAL,
+                MuseChatViewer.assistantSetGravity());
+        assertEquals(344, MuseChatViewer
+                .assistantSetMaxWidthDp(360));
+        assertEquals(0, MuseChatViewer
+                .userBubbleRightMarginDp(360));
+        assertEquals(392, MuseChatViewer
+                .assistantSetMaxWidthDp(412));
+        assertEquals(2, MuseChatViewer
+                .userBubbleRightMarginDp(412));
+        assertEquals(392, MuseChatViewer
+                .assistantSetMaxWidthDp(800));
+        assertEquals(196, MuseChatViewer
+                .userBubbleRightMarginDp(800));
+        for (int w : new int[]{320, 360, 412, 800}) {
+            int set = MuseChatViewer
+                    .assistantSetMaxWidthDp(w);
+            int userRight = w - 8 - MuseChatViewer
+                    .userBubbleRightMarginDp(w);
+            int setRight = 8 + (w - 16 + set) / 2;
+            assertEquals(setRight, userRight);
+        }
+    }
+
+    @Test
     public void faceNamePlateAndFirstLineIndent() {
         // Name plate labels + one-char first-line indent
         // clear of the face (2026-12-26 user request).

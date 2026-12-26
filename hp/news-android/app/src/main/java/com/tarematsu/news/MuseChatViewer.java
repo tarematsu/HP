@@ -1715,6 +1715,33 @@ final class MuseChatViewer {
                         - FACE_BUBBLE_GAP_DP));
     }
 
+    /** Widest face+bubble set (dp). The set is centered
+     *  horizontally on the screen as one unit
+     *  (2026-12-27 user request), so a short bubble
+     *  pulls the face in with it instead of leaving the
+     *  face pinned to the left edge. */
+    static int assistantSetMaxWidthDp(
+            int screenWidthDp) {
+        return FACE_BESIDE_DP + FACE_BUBBLE_GAP_DP
+                + bubbleMaxWidthDp(screenWidthDp, false);
+    }
+
+    static int assistantSetGravity() {
+        return Gravity.CENTER_HORIZONTAL;
+    }
+
+    /** Right margin (dp) for the user's bubble row, so
+     *  its right edge lands on the same x as the
+     *  centered face+bubble set's right edge at its
+     *  widest (2026-12-27 user request). Bubble column
+     *  padding is 8dp on each side. */
+    static int userBubbleRightMarginDp(
+            int screenWidthDp) {
+        return Math.max(0, (screenWidthDp - 16
+                - assistantSetMaxWidthDp(
+                        screenWidthDp)) / 2);
+    }
+
     static int faceIconRes(boolean sakura) {
         return sakura ? R.drawable.sakura_face
                 : R.drawable.felis_face;
@@ -2153,6 +2180,9 @@ final class MuseChatViewer {
         contentParams.gravity = Gravity.BOTTOM;
         bubbleRow.addView(content, contentParams);
         if (user) {
+            rowParams.rightMargin = dp(
+                    userBubbleRightMarginDp(
+                            screenWidthDp()));
             wrap.addView(bubbleRow, rowParams);
         } else {
             // Face beside the bubble (2026-12-27 user
@@ -2215,26 +2245,30 @@ final class MuseChatViewer {
             bubbleRow.setLayoutParams(
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams
-                                    .MATCH_PARENT,
+                                    .WRAP_CONTENT,
                             ViewGroup.LayoutParams
                                     .WRAP_CONTENT));
-            contentParams.width = 0;
-            contentParams.weight = 1f;
             nameAndBubble.addView(bubbleRow);
             LinearLayout.LayoutParams bubbleColParams =
-                    new LinearLayout.LayoutParams(0,
+                    new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams
-                                    .WRAP_CONTENT, 1f);
+                                    .WRAP_CONTENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
             bubbleColParams.gravity =
                     Gravity.CENTER_VERTICAL;
             faceRow.addView(nameAndBubble,
                     bubbleColParams);
+            // Face+bubble set centered horizontally
+            // on the screen (2026-12-27 user request).
             LinearLayout.LayoutParams faceRowParams =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams
-                                    .MATCH_PARENT,
+                                    .WRAP_CONTENT,
                             ViewGroup.LayoutParams
                                     .WRAP_CONTENT);
+            faceRowParams.gravity =
+                    assistantSetGravity();
             faceRowParams.topMargin = dp(8);
             wrap.addView(faceRow, faceRowParams);
         }
