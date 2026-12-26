@@ -890,16 +890,6 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode,
             int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == 4206
-                && resultCode == RESULT_OK && data != null) {
-            java.util.ArrayList<String> heard = data
-                    .getStringArrayListExtra(
-                            android.speech.RecognizerIntent
-                                    .EXTRA_RESULTS);
-            if (heard != null && !heard.isEmpty()) {
-                submitAiSearch(heard.get(0));
-            }
-        }
         if (requestCode == MuseChatViewer.REQUEST_ATTACH) {
             museViewer().onAttachResult(resultCode, data);
         }
@@ -931,10 +921,6 @@ public class MainActivity extends Activity {
         if (requestCode == 4203) {
             new Thread(() -> MailNotifier.check(this),
                     "mail-notify").start();
-        }
-        if (requestCode == MuseChatViewer.REQUEST_MIC
-                && screen == Screen.MUSE) {
-            museViewer().onMicPermissionGranted();
         }
         if (requestCode == TrustedWifi.PERMISSION_REQUEST_CODE
                 && screen == Screen.SETTINGS) {
@@ -979,10 +965,6 @@ public class MainActivity extends Activity {
                 && aiSearchWebView != null) {
             aiSearchWebView.onResume();
         }
-        if (screen == Screen.MUSE
-                && museChatViewer != null) {
-            museChatViewer.onActivityResume();
-        }
         autoHandler.removeCallbacks(autoCheck);
         autoHandler.postDelayed(autoCheck, AUTO_CHECK_INTERVAL_MS);
         registerUnmeteredCallback();
@@ -998,9 +980,6 @@ public class MainActivity extends Activity {
         if (screen == Screen.AI_SEARCH
                 && aiSearchWebView != null) {
             aiSearchWebView.onPause();
-        }
-        if (museChatViewer != null) {
-            museChatViewer.onActivityPause();
         }
         autoHandler.removeCallbacks(autoCheck);
         unregisterUnmeteredCallback();
@@ -1809,16 +1788,6 @@ public class MainActivity extends Activity {
             return true;
         });
         pill.addView(input, weight(1f));
-        ImageView mic = new ImageView(this);
-        mic.setImageResource(R.drawable.ic_mic);
-        mic.setColorFilter(GRAY);
-        mic.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        mic.setPadding(dp(12), dp(12), dp(12), dp(12));
-        mic.setContentDescription("音声で聞く");
-        mic.setOnClickListener(v -> startAiVoiceInput());
-        pressable(mic);
-        pill.addView(mic, new LinearLayout.LayoutParams(
-                dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
         bar.addView(pill, weight(1f));
         root.addView(bar, fixedRow(60));
 
@@ -1890,26 +1859,6 @@ public class MainActivity extends Activity {
         params.bottomMargin = dp(10);
         chip.setLayoutParams(params);
         return chip;
-    }
-
-    private void startAiVoiceInput() {
-        Intent intent = new Intent(
-                android.speech.RecognizerIntent
-                        .ACTION_RECOGNIZE_SPEECH);
-        intent.putExtra(android.speech.RecognizerIntent
-                .EXTRA_LANGUAGE_MODEL,
-                android.speech.RecognizerIntent
-                        .LANGUAGE_MODEL_FREE_FORM);
-        intent.putExtra(android.speech.RecognizerIntent
-                .EXTRA_LANGUAGE, "ja-JP");
-        intent.putExtra(android.speech.RecognizerIntent
-                .EXTRA_PROMPT, "AIに聞く");
-        try {
-            startActivityForResult(intent, 4206);
-        } catch (Exception e) {
-            Toast.makeText(this, "音声入力を使えませんでした",
-                    Toast.LENGTH_SHORT).show();
-        }
     }
 
     private void submitAiSearch(String query) {

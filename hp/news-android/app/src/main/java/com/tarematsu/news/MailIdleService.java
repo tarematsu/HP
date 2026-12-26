@@ -52,15 +52,6 @@ public class MailIdleService extends Service {
     private static final int NOTIFICATION_ID = 4300;
 
     private volatile boolean running;
-    // Chat voice input wants the mic kept alive in the
-    // background (2026-12-27 user request). In-process
-    // only: a sticky restart after process death cannot
-    // reclaim while-in-use mic access from the
-    // background, so this never persists; reopening the
-    // chat tab re-arms it from the foreground.
-    private static volatile boolean voiceInputWanted;
-    private static volatile long lastVoiceStartAttempt;
-    private volatile boolean micPromoted;
     private Thread thread;
     private Thread inboxThread;
     private static volatile MailIdleService instance;
@@ -77,8 +68,7 @@ public class MailIdleService extends Service {
     }
 
     private static boolean wanted(Context context) {
-        return voiceInputWanted
-                || GmailImap.isConfigured(context)
+        return GmailImap.isConfigured(context)
                 || (FelisInbox.enabled(context)
                         && Pairing.isPaired(context));
     }
@@ -104,46 +94,6 @@ public class MailIdleService extends Service {
                 service.lastPostedTitle = title;
             }
         } catch (Exception ignored) {
-        }
-    }
-
-    /**
-     * Chat tab voice input on/off. Turning on (from the
-     * foreground tab) starts/re-promotes this service
-     * with the microphone type so recognition survives
-     * another app coming to the front; turning off
-     * re-promotes without it (tab leave / XXX privacy).
-     * Safe to call repeatedly: the gate tick calls it
-     * while listening, and it only starts the service
-     * when the mic type is not yet promoted.
-     */
-    static void setVoiceInputWanted(Context context,
-            boolean wanted) {
-        // Background voice input was dropped 2026-12-27,
-        // so turning off when it was never on (every chat
-        // pause / tab leave) must be a no-op instead of
-        // re-promoting the FGS / risking stopSelf churn.
-        if (!wanted && !voiceInputWanted) return;
-        voiceInputWanted = wanted;
-        MailIdleService service = instance;
-        if (wanted) {
-            // Throttled: the gate tick calls this every
-            // 250ms, and a refused mic type must not turn
-            // into a startForegroundService churn loop.
-            long now = System.currentTimeMillis();
-            if ((service == null || !service.micPromoted)
-                    && now - lastVoiceStartAttempt > 5_000) {
-                lastVoiceStartAttempt = now;
-                start(context);
-            }
-        } else if (service != null) {
-            if (service.micPromoted) {
-                service.promoteForeground();
-            }
-            // Voice was the only reason to run: stop
-            // instead of leaving a zombie foreground
-            // service behind.
-            if (!wanted(context)) service.stopSelf();
         }
     }
 
@@ -247,13 +197,9 @@ public class MailIdleService extends Service {
     /**
      * (Re-)promote to foreground with the types currently
      * wanted: remote-messaging always, location with a
-     * location grant (trusted-Wi-Fi SSID in background),
-     * microphone while chat voice input is wanted and
-     * RECORD_AUDIO is granted (recognition in background;
-     * the type is only claimable because voice input is
-     * armed from the foreground chat tab). Refusals fall
-     * back type by type so mail realtime never dies with
-     * an optional type.
+     * location grant (trusted-Wi-Fi SSID in background).
+     * Refusals fall back type by type so mail realtime
+     * never dies with an optional type.
      */
     private void promoteForeground() {
         String title = notificationTitle();
@@ -277,48 +223,22 @@ public class MailIdleService extends Service {
             type |= ServiceInfo
                     .FOREGROUND_SERVICE_TYPE_LOCATION;
         }
-        boolean mic = voiceInputWanted
-                && Build.VERSION.SDK_INT >= 30
-                && checkSelfPermission(
-                        "android.permission.RECORD_AUDIO")
-                        == android.content.pm.PackageManager
-                                .PERMISSION_GRANTED;
-        if (mic) {
-            type |= ServiceInfo
-                    .FOREGROUND_SERVICE_TYPE_MICROPHONE;
-        }
         try {
             startForeground(NOTIFICATION_ID, notification,
                     type);
-            micPromoted = mic;
         } catch (Throwable e) {
             // An optional type was refused (background
-            // start / while-in-use grant): retry without
-            // location, then remote-messaging only.
-            micPromoted = false;
-            int retry = remote;
-            if (mic) {
-                retry |= ServiceInfo
-                        .FOREGROUND_SERVICE_TYPE_MICROPHONE;
-            }
-            try {
-                startForeground(NOTIFICATION_ID,
-                        notification, retry);
-                micPromoted = mic;
-            } catch (Throwable e2) {
-                startForeground(NOTIFICATION_ID,
-                        notification, remote);
-            }
+            // start / while-in-use grant): retry with
+            // remote-messaging only.
+            startForeground(NOTIFICATION_ID,
+                    notification, remote);
         }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags,
             int startId) {
-        // Re-promote on every start: arming voice input
-        // from the foreground tab reaches here and must
-        // add the microphone type before the user leaves
-        // for another app.
+        // Re-promote on every start.
         promoteForeground();
         if (!wanted(this)) {
             stopSelf();
@@ -365,7 +285,6 @@ public class MailIdleService extends Service {
     public void onDestroy() {
         if (instance == this) instance = null;
         running = false;
-        micPromoted = false;
         GmailImap.closeIdle();
         if (thread != null) thread.interrupt();
         if (inboxThread != null) inboxThread.interrupt();

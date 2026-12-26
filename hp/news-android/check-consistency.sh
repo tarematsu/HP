@@ -271,12 +271,13 @@ check "speech trusted gate" "TrustedWifi.speechAllowed(context)" FelisInbox.java
 check "speech no wifi-manager fallback" "wifiManagerSsid" TrustedWifi.java absent
 check "speech gate clip start" "Gate at clip start" FelisInbox.java present
 check "speech unregistered wifi only" "未登録の間はWi-Fi接続時のみ発話" MainActivity.java present
-# ASR on mobile data (2026-12-27): recognizer kind
-# switches on network/language errors, prefer-offline
-# only for the on-device recognizer.
-check "asr switch gate" "voiceShouldSwitchRecognizer" MuseChatViewer.java present
-check "asr switch home" "voiceShouldSwitchRecognizer" LauncherActivity.java present
-check "asr prefer offline ondevice" "EXTRA_PREFER_OFFLINE, recognizerOnDevice" MuseChatViewer.java present
+# No speech recognition (2026-12-27 user request):
+# chat/home/AI-search voice input removed entirely;
+# read-aloud (chibi-tts) is unaffected.
+check "no asr chat" "SpeechRecognizer" MuseChatViewer.java absent
+check "no asr home" "SpeechRecognizer" LauncherActivity.java absent
+check "no asr main" "RecognizerIntent" MainActivity.java absent
+check "no mic fgs" "setVoiceInputWanted" MailIdleService.java absent
 check "wifi scan all networks" "getAllNetworks" TrustedWifi.java present
 check "wifi button fallback" "Wi-Fiに接続してから登録" MainActivity.java present
 # Background speech (2026-12-26 report): SSID redacted in
