@@ -8062,4 +8062,18 @@ public class MainActivityLayoutTest {
         }
         assertEquals(before, FelisInbox.voiceEnabled(ctx));
     }
+
+    @Test
+    public void voiceAutoSendGate() {
+        // Always-on voice input (2026-12-26): >=2
+        // counted chars auto-send after silence; a
+        // lone "help" and punctuation-only never do.
+        assertTrue(MuseChatViewer.voiceShouldSend("うん"));
+        assertTrue(MuseChatViewer.voiceShouldSend("ただいま。"));
+        assertFalse(MuseChatViewer.voiceShouldSend("う"));
+        assertFalse(MuseChatViewer.voiceShouldSend("。"));
+        assertFalse(MuseChatViewer.voiceShouldSend("help"));
+        assertFalse(MuseChatViewer.voiceShouldSend(""));
+        assertFalse(MuseChatViewer.voiceShouldSend(null));
+    }
 }

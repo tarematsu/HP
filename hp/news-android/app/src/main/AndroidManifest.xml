@@ -46,6 +46,10 @@
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" />
+    <!-- フェリス tab always-on voice input (2026-12-26
+         user request): requested on tab entry, mic runs
+         only while that tab is visible. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- XXX tab entry authentication only. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Home launcher: see other launchable apps without
@@ -54,6 +58,11 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- SpeechRecognizer service visibility (Android
+             11+ package visibility) for voice input. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 

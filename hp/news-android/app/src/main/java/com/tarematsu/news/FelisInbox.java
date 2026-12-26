@@ -135,6 +135,16 @@ final class FelisInbox {
                 .apply();
     }
 
+    /** Main thread: read-aloud playing or queued. The
+     *  chat tab's always-on voice input pauses while
+     *  this holds so Felis/Sakura never transcribe
+     *  themselves (tablet chibi-asr does the same). */
+    static boolean voiceBusy() {
+        return voicePlaying || currentPlayer != null
+                || !voiceQueue.isEmpty()
+                || !sakuraQueue.isEmpty();
+    }
+
     static void setVoiceEnabled(Context context, boolean value) {
         prefs(context).edit().putBoolean(KEY_VOICE, value)
                 .apply();

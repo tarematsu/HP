@@ -932,6 +932,10 @@ public class MainActivity extends Activity {
             new Thread(() -> MailNotifier.check(this),
                     "mail-notify").start();
         }
+        if (requestCode == MuseChatViewer.REQUEST_MIC
+                && screen == Screen.MUSE) {
+            museViewer().onMicPermissionGranted();
+        }
         if (requestCode == TrustedWifi.PERMISSION_REQUEST_CODE
                 && screen == Screen.SETTINGS) {
             // SSID permission just granted: redraw settings

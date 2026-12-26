@@ -480,6 +480,282 @@ final class MuseChatViewer {
         renderWorkPanel();
     };
     private EditText input;
+
+    // ---- Always-on voice input (2026-12-26 user
+    // request), tablet chibi-asr style: while this tab
+    // is visible the mic stays on, final segments
+    // accumulate, and ~2s of silence auto-sends the
+    // utterance when it has >=2 counted characters
+    // (tablet gate is >=3; user asked for 2 here). A
+    // lone "help" never sends. Recognition pauses
+    // while Felis/Sakura read-aloud plays so she does
+    // not transcribe herself. Leaving the tab (hide)
+    // stops everything; XXX never shows this tab, so
+    // the XXX no-voice rule is untouched. The 🎙 in
+    // the bar pauses/resumes by tap (privacy).
+    static final int REQUEST_MIC = 4211;
+    static final long VOICE_SILENCE_SEND_MS = 2_000;
+    static final int VOICE_MIN_CHARS = 2;
+    private android.speech.SpeechRecognizer recognizer;
+    private boolean voiceListening;
+    private boolean voicePaused;
+    private boolean voiceWanted;
+    private final StringBuilder voiceBuffer =
+            new StringBuilder();
+    private String voicePartial = "";
+    private TextView micView;
+    private final Runnable voiceSilenceSend =
+            this::flushVoiceBuffer;
+    private final Runnable voiceRestart = () -> {
+        if (voiceWanted && visible && !voicePaused) {
+            startListeningOnce();
+        }
+    };
+    private final Runnable voiceGateTick = new Runnable() {
+        @Override public void run() {
+            if (!voiceWanted || !visible) return;
+            if (FelisInbox.voiceBusy()) {
+                // She is speaking: drop the mic so her
+                // own voice is never recognized.
+                if (voiceListening && recognizer != null) {
+                    voiceListening = false;
+                    voicePartial = "";
+                    try { recognizer.cancel(); }
+                    catch (Exception ignored) {}
+                    renderMic();
+                }
+            } else if (!voiceListening && !voicePaused) {
+                startListeningOnce();
+            }
+            handler.postDelayed(this, 500);
+        }
+    };
+
+    /** Counted characters for the auto-send gate:
+     *  punctuation/space do not count (tablet rule). */
+    static int voiceCountedChars(String text) {
+        if (text == null) return 0;
+        int n = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (" \t\n。、！？!?・…,.".indexOf(c) < 0) n++;
+        }
+        return n;
+    }
+
+    /** Pure gate, unit-tested: auto-send only >=2
+     *  counted chars, and never a lone "help". */
+    static boolean voiceShouldSend(String text) {
+        if (text == null) return false;
+        String trimmed = text.trim();
+        return voiceCountedChars(trimmed) >= VOICE_MIN_CHARS
+                && !"help".equalsIgnoreCase(trimmed);
+    }
+
+    private void renderMic() {
+        if (micView == null) return;
+        micView.setText(voicePaused ? "🔇" : "🎙");
+        micView.setAlpha(voiceListening ? 1f : 0.45f);
+        micView.setContentDescription(voicePaused
+                ? "音声入力は一時停止中、タップで再開"
+                : "音声入力オン、タップで一時停止");
+    }
+
+    private void startVoiceInput() {
+        voiceWanted = true;
+        renderMic();
+        if (activity.checkSelfPermission(
+                android.Manifest.permission.RECORD_AUDIO)
+                != android.content.pm.PackageManager
+                        .PERMISSION_GRANTED) {
+            setStatus("音声入力にはマイクの許可がいるよ");
+            activity.requestPermissions(new String[]{
+                    android.Manifest.permission.RECORD_AUDIO},
+                    REQUEST_MIC);
+            return;
+        }
+        handler.removeCallbacks(voiceGateTick);
+        handler.post(voiceGateTick);
+    }
+
+    void onMicPermissionGranted() {
+        if (visible) startVoiceInput();
+    }
+
+    private void stopVoiceInput() {
+        voiceWanted = false;
+        voiceListening = false;
+        voiceBuffer.setLength(0);
+        voicePartial = "";
+        handler.removeCallbacks(voiceGateTick);
+        handler.removeCallbacks(voiceRestart);
+        handler.removeCallbacks(voiceSilenceSend);
+        if (recognizer != null) {
+            try { recognizer.destroy(); }
+            catch (Exception ignored) {}
+            recognizer = null;
+        }
+        renderMic();
+    }
+
+    private void ensureRecognizer() {
+        if (recognizer != null) return;
+        // On-device first (local recognition, like
+        // chibi-asr); fall back to the default service.
+        if (android.os.Build.VERSION.SDK_INT >= 31
+                && android.speech.SpeechRecognizer
+                        .isOnDeviceRecognitionAvailable(
+                                activity)) {
+            recognizer = android.speech.SpeechRecognizer
+                    .createOnDeviceSpeechRecognizer(activity);
+        } else if (android.speech.SpeechRecognizer
+                .isRecognitionAvailable(activity)) {
+            recognizer = android.speech.SpeechRecognizer
+                    .createSpeechRecognizer(activity);
+        }
+        if (recognizer == null) return;
+        recognizer.setRecognitionListener(
+                new android.speech.RecognitionListener() {
+            @Override public void onReadyForSpeech(
+                    android.os.Bundle params) {}
+            @Override public void onBeginningOfSpeech() {
+                handler.removeCallbacks(voiceSilenceSend);
+            }
+            @Override public void onRmsChanged(float db) {}
+            @Override public void onBufferReceived(
+                    byte[] buffer) {}
+            @Override public void onEndOfSpeech() {}
+            @Override public void onPartialResults(
+                    android.os.Bundle partial) {
+                String text = firstResult(partial);
+                if (text.isEmpty()
+                        || text.equals(voicePartial)) return;
+                voicePartial = text;
+                setStatus("🎙 " + voiceBuffer + text);
+                scheduleSilenceSend();
+            }
+            @Override public void onResults(
+                    android.os.Bundle results) {
+                voiceListening = false;
+                String text = firstResult(results);
+                voicePartial = "";
+                if (!text.isEmpty()) {
+                    voiceBuffer.append(text);
+                    setStatus("🎙 " + voiceBuffer);
+                    scheduleSilenceSend();
+                }
+                renderMic();
+                handler.postDelayed(voiceRestart, 250);
+            }
+            @Override public void onError(int error) {
+                voiceListening = false;
+                renderMic();
+                if (!voiceWanted || !visible
+                        || voicePaused) return;
+                long delay;
+                switch (error) {
+                    case android.speech.SpeechRecognizer
+                            .ERROR_NO_MATCH:
+                    case android.speech.SpeechRecognizer
+                            .ERROR_SPEECH_TIMEOUT:
+                        // Silence: normal in a quiet
+                        // room; keep the loop going and
+                        // let the silence timer send.
+                        if (voiceBuffer.length() > 0) {
+                            scheduleSilenceSend();
+                        }
+                        delay = 300;
+                        break;
+                    case android.speech.SpeechRecognizer
+                            .ERROR_RECOGNIZER_BUSY:
+                        delay = 900;
+                        break;
+                    case android.speech.SpeechRecognizer
+                            .ERROR_INSUFFICIENT_PERMISSIONS:
+                        setStatus("音声入力にはマイクの許可がいるよ");
+                        return;
+                    default:
+                        delay = 3_000;
+                        break;
+                }
+                handler.postDelayed(voiceRestart, delay);
+            }
+            @Override public void onEvent(int type,
+                    android.os.Bundle params) {}
+        });
+    }
+
+    private String firstResult(android.os.Bundle bundle) {
+        if (bundle == null) return "";
+        java.util.ArrayList<String> list = bundle
+                .getStringArrayList(android.speech
+                        .SpeechRecognizer.RESULTS_RECOGNITION);
+        return list == null || list.isEmpty()
+                || list.get(0) == null
+                ? "" : list.get(0).trim();
+    }
+
+    private void startListeningOnce() {
+        if (!voiceWanted || !visible || voicePaused
+                || voiceListening) return;
+        if (FelisInbox.voiceBusy()) return;
+        ensureRecognizer();
+        if (recognizer == null) {
+            setStatus("音声入力を使えるサービスがないよ");
+            return;
+        }
+        Intent intent = new Intent(android.speech
+                .RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_LANGUAGE_MODEL, android.speech
+                .RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_LANGUAGE, "ja-JP");
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_PARTIAL_RESULTS, true);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_MAX_RESULTS, 1);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_PREFER_OFFLINE, true);
+        try {
+            recognizer.startListening(intent);
+            voiceListening = true;
+        } catch (Exception e) {
+            voiceListening = false;
+            handler.postDelayed(voiceRestart, 1_500);
+        }
+        renderMic();
+    }
+
+    private void scheduleSilenceSend() {
+        handler.removeCallbacks(voiceSilenceSend);
+        handler.postDelayed(voiceSilenceSend,
+                VOICE_SILENCE_SEND_MS);
+    }
+
+    /** Silence held: send the buffered utterance
+     *  (>=2 counted chars) and reset for the next. */
+    private void flushVoiceBuffer() {
+        String text = (voiceBuffer.toString()
+                + voicePartial).trim();
+        voiceBuffer.setLength(0);
+        voicePartial = "";
+        if (!visible) return;
+        if (voiceShouldSend(text)) {
+            setStatus("");
+            // Reset the recognizer so a late final for
+            // the same utterance cannot re-send it.
+            if (recognizer != null) {
+                voiceListening = false;
+                try { recognizer.cancel(); }
+                catch (Exception ignored) {}
+                handler.postDelayed(voiceRestart, 250);
+            }
+            sendText(text);
+        } else if (!text.isEmpty()) {
+            setStatus("");
+        }
+    }
     // Picked attachments waiting for the send button
     // (2026-12-25 user request: picking must not send
     // immediately; the caption typed afterwards goes
@@ -674,6 +950,31 @@ final class MuseChatViewer {
         // 100%-scale bar / reset date left-aligned to
         // the bar + percent right-aligned. Invisible
         // until data arrives.
+        micView = tv("🎙", 18, GRAY, false);
+        micView.setGravity(Gravity.CENTER);
+        micView.setAlpha(0.45f);
+        micView.setContentDescription(
+                "音声入力オン、タップで一時停止");
+        micView.setOnClickListener(v -> {
+            voicePaused = !voicePaused;
+            if (voicePaused) {
+                handler.removeCallbacks(voiceSilenceSend);
+                voiceBuffer.setLength(0);
+                voicePartial = "";
+                if (recognizer != null) {
+                    voiceListening = false;
+                    try { recognizer.cancel(); }
+                    catch (Exception ignored) {}
+                }
+                setStatus("音声入力を一時停止したよ");
+            } else {
+                setStatus("");
+                startVoiceInput();
+            }
+            renderMic();
+        });
+        bar.addView(micView, new LinearLayout.LayoutParams(
+                dp(40), ViewGroup.LayoutParams.MATCH_PARENT));
         tokenBox = col();
         tokenBox.setGravity(Gravity.CENTER_VERTICAL);
         tokenBox.setFocusable(false);
@@ -947,6 +1248,8 @@ final class MuseChatViewer {
         render(true);
         startPolling();
         refreshTokenUsage();
+        // Chat open = mic on (2026-12-26 user request).
+        startVoiceInput();
     }
 
     /** Hide the keyboard and drop input focus. Called on
@@ -985,6 +1288,7 @@ final class MuseChatViewer {
     /** Leaving the tab: stop polling, drop the secure flag. */
     void hide() {
         dismissKeyboard();
+        stopVoiceInput();
         visible = false;
         handler.removeCallbacks(workPanelTick);
         workPanelTickScheduled = false;
