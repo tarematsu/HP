@@ -21,6 +21,10 @@ check() { # label, grep-pattern, file, want: present|absent
 }
 # Long-press copy dies if bubbles are not touch-focusable
 # or LinkMovementMethod eats the touch (1.8.233 bug).
+# Muse app handoff button (2026-12-26): secure-card /
+# browser scenes open the Muse app from the bubble.
+check "muse app handoff" "needsMuseApp" MuseChatViewer.java present
+check "muse app package" "com.facebook.aura" MuseChatViewer.java present
 check "bubble selectable" "setTextIsSelectable(true)" MuseChatViewer.java present
 check "long-press focus grant" "setOnLongClickListener" MuseChatViewer.java present
 check "no LinkMovementMethod" "method.LinkMovementMethod" MuseChatViewer.java absent

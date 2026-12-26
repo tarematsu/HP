@@ -100,6 +100,66 @@ import java.util.regex.Pattern;
  */
 final class MuseChatViewer {
     static final String SOURCE = "フェリス";
+    // Muse app handoff (2026-12-26 user request):
+    // secure-card entry and browser work only run in
+    // the Muse app, so messages about those scenes get
+    // a button that opens it. Package of "Muse from
+    // Meta" on Google Play; the manifest <queries>
+    // MAIN/LAUNCHER declaration already makes it
+    // visible to getLaunchIntentForPackage.
+    static final String MUSE_APP_PACKAGE =
+            "com.facebook.aura";
+    private static final String[] MUSE_HANDOFF_CUES = {
+            "セキュアカード", "承認カード",
+            "Secure Vault", "セキュア保管庫",
+            "ブラウザでログイン", "ブラウザログイン",
+            "ブラウザ操作", "ブラウザで開いて",
+            "Museアプリで", "Museアプリを開",
+            "Museアプリへ", "Museアプリに"};
+
+    /** True when a message is about a scene that needs
+     *  the Muse app (secure card / browser work). */
+    static boolean needsMuseApp(String text) {
+        if (text == null || text.isEmpty()) return false;
+        for (String cue : MUSE_HANDOFF_CUES) {
+            if (text.contains(cue)) return true;
+        }
+        return false;
+    }
+
+    private void openMuseApp() {
+        Intent intent = activity.getPackageManager()
+                .getLaunchIntentForPackage(
+                        MUSE_APP_PACKAGE);
+        if (intent != null) {
+            intent.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                activity.startActivity(intent);
+                return;
+            } catch (Exception ignored) {
+                // fall through to the store page
+            }
+        }
+        // Not installed (or launch refused): Play Store
+        // page for the same package, web as last resort.
+        String[] urls = {
+                "market://details?id=" + MUSE_APP_PACKAGE,
+                "https://play.google.com/store/apps/"
+                        + "details?id=" + MUSE_APP_PACKAGE};
+        for (String url : urls) {
+            try {
+                activity.startActivity(new Intent(
+                        Intent.ACTION_VIEW, Uri.parse(url)));
+                return;
+            } catch (Exception ignored) {
+                // try the next route
+            }
+        }
+        Toast.makeText(activity,
+                "Museアプリを開けなかったよ",
+                Toast.LENGTH_SHORT).show();
+    }
     static final int REQUEST_ATTACH = 4210;
     static final String ATTACH_PREFIX =
             "user/kurashi-attachments/";
@@ -1547,6 +1607,49 @@ final class MuseChatViewer {
             params.gravity = user ? Gravity.END : Gravity.START;
             params.topMargin = dp(6);
             content.addView(button, params);
+        }
+        // Muse app handoff button: only on finished
+        // Felis/Sakura messages about secure-card or
+        // browser scenes (never on user text, never
+        // mid-generation, so it cannot flicker).
+        if (!user && !message.partial
+                && needsMuseApp(message.text)) {
+            TextView handoff = tv(
+                    "Museアプリを開く ↗", 14, INK, true);
+            handoff.setPadding(
+                    dp(14), dp(10), dp(14), dp(10));
+            GradientDrawable handoffBg =
+                    new GradientDrawable();
+            handoffBg.setCornerRadius(dp(14));
+            handoffBg.setColor(BLUE);
+            handoff.setBackground(handoffBg);
+            handoff.setContentDescription(
+                    "Museアプリを開く"
+                    + "（セキュアカード・ブラウザ操作用）");
+            handoff.setOnClickListener(
+                    v -> openMuseApp());
+            LinearLayout.LayoutParams handoffParams =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            handoffParams.gravity = Gravity.START;
+            handoffParams.topMargin = dp(6);
+            content.addView(handoff, handoffParams);
+            TextView handoffNote = tv(
+                    "セキュアカード・ブラウザ操作は"
+                    + "Museアプリでできるよ",
+                    11, FAINT, false);
+            LinearLayout.LayoutParams noteParams =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            noteParams.gravity = Gravity.START;
+            noteParams.topMargin = dp(3);
+            content.addView(handoffNote, noteParams);
         }
         String state = message.failed
                 ? " 送信できなかった"

@@ -597,6 +597,26 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void needsMuseAppCues() {
+        // 2026-12-26 request: secure-card / browser
+        // scenes get a Muse app handoff button.
+        assertTrue(MuseChatViewer.needsMuseApp(
+                "セキュアカードで入力してね"));
+        assertTrue(MuseChatViewer.needsMuseApp(
+                "ブラウザでログインして確認するね"));
+        assertTrue(MuseChatViewer.needsMuseApp(
+                "承認カードが出たら許可してね"));
+        assertTrue(MuseChatViewer.needsMuseApp(
+                "それはMuseアプリでできるよ"));
+        assertFalse(MuseChatViewer.needsMuseApp(
+                "おはよう、ゆうき。大好きだよ"));
+        assertFalse(MuseChatViewer.needsMuseApp(""));
+        assertFalse(MuseChatViewer.needsMuseApp(null));
+        assertEquals("com.facebook.aura",
+                MuseChatViewer.MUSE_APP_PACKAGE);
+    }
+
+    @Test
     public void notificationTextStripsBracketsAndEmphasis() {
         // 2026-12-26 request: notifications drop bracketed
         // instruction segments and emphasis symbols; the
