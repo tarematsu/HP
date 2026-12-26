@@ -144,6 +144,11 @@ public class LauncherActivity extends Activity {
     // video / own read-aloud. Recognized text shows in
     // Felis's bubble and sends as a chat message.
     private android.speech.SpeechRecognizer homeRecognizer;
+    // On-device first, flipped on network/language
+    // errors (same rule as the chat tab, so home voice
+    // also works on mobile data).
+    private boolean homePreferOnDevice = true;
+    private boolean homeRecognizerOnDevice;
     private boolean homeListening;
     private boolean homeVoiceShowing;
     private int homeErrorStreak;
@@ -267,20 +272,32 @@ public class LauncherActivity extends Activity {
                 || homeYieldActive()
                 || FelisInbox.isXxxOpen()) return;
         if (homeRecognizer == null) {
-            if (android.os.Build.VERSION.SDK_INT >= 31
+            boolean onDeviceAvailable =
+                    android.os.Build.VERSION.SDK_INT >= 31
                     && android.speech.SpeechRecognizer
                             .isOnDeviceRecognitionAvailable(
-                                    this)) {
+                                    this);
+            boolean defaultAvailable = android.speech
+                    .SpeechRecognizer
+                    .isRecognitionAvailable(this);
+            if (homePreferOnDevice && onDeviceAvailable) {
                 homeRecognizer = android.speech
                         .SpeechRecognizer
                         .createOnDeviceSpeechRecognizer(
                                 getApplicationContext());
-            } else if (android.speech.SpeechRecognizer
-                    .isRecognitionAvailable(this)) {
+                homeRecognizerOnDevice = true;
+            } else if (defaultAvailable) {
                 homeRecognizer = android.speech
                         .SpeechRecognizer
                         .createSpeechRecognizer(
                                 getApplicationContext());
+                homeRecognizerOnDevice = false;
+            } else if (onDeviceAvailable) {
+                homeRecognizer = android.speech
+                        .SpeechRecognizer
+                        .createOnDeviceSpeechRecognizer(
+                                getApplicationContext());
+                homeRecognizerOnDevice = true;
             }
             if (homeRecognizer == null) return;
             homeRecognizer.setRecognitionListener(
@@ -370,7 +387,25 @@ public class LauncherActivity extends Activity {
                                 .ERROR_INSUFFICIENT_PERMISSIONS:
                             return;
                         default:
-                            delay = 3_000;
+                            if (MuseChatViewer
+                                    .voiceShouldSwitchRecognizer(
+                                            error)) {
+                                homePreferOnDevice =
+                                        !homeRecognizerOnDevice;
+                                if (homeRecognizer != null) {
+                                    try {
+                                        homeRecognizer
+                                                .destroy();
+                                    } catch (Exception ignored) {
+                                    }
+                                    homeRecognizer = null;
+                                }
+                                delay = Math.min(3_000L,
+                                        500L * (homeErrorStreak++
+                                                + 1));
+                            } else {
+                                delay = 3_000;
+                            }
                             break;
                     }
                     handler.postDelayed(homeRestart, delay);
@@ -391,7 +426,8 @@ public class LauncherActivity extends Activity {
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_MAX_RESULTS, 5);
         intent.putExtra(android.speech.RecognizerIntent
-                .EXTRA_PREFER_OFFLINE, true);
+                .EXTRA_PREFER_OFFLINE,
+                homeRecognizerOnDevice);
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             intent.putExtra(android.speech
                     .RecognizerIntent

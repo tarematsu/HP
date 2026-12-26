@@ -8159,5 +8159,24 @@ public class MainActivityLayoutTest {
         assertFalse(MuseChatViewer.voiceShouldYield(
                 android.media.AudioManager.MODE_NORMAL,
                 false, false));
+        // Recognizer switching (2026-12-27: ASR on 4G):
+        // network/server/language errors switch kinds;
+        // silence/busy/permission never do.
+        assertTrue(MuseChatViewer
+                .voiceShouldSwitchRecognizer(
+                        android.speech.SpeechRecognizer
+                                .ERROR_NETWORK));
+        assertTrue(MuseChatViewer
+                .voiceShouldSwitchRecognizer(
+                        android.speech.SpeechRecognizer
+                                .ERROR_LANGUAGE_UNAVAILABLE));
+        assertFalse(MuseChatViewer
+                .voiceShouldSwitchRecognizer(
+                        android.speech.SpeechRecognizer
+                                .ERROR_NO_MATCH));
+        assertFalse(MuseChatViewer
+                .voiceShouldSwitchRecognizer(
+                        android.speech.SpeechRecognizer
+                                .ERROR_RECOGNIZER_BUSY));
     }
 }

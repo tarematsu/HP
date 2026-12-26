@@ -500,6 +500,12 @@ final class MuseChatViewer {
     static final long VOICE_SILENCE_SEND_MS = 1_200;
     static final int VOICE_MIN_CHARS = 2;
     private android.speech.SpeechRecognizer recognizer;
+    // On-device first; flipped on network/language
+    // errors so recognition also works on mobile data
+    // when the on-device ja-JP model is missing
+    // (2026-12-27 user question: ASR on 4G?).
+    private boolean voicePreferOnDevice = true;
+    private boolean recognizerOnDevice;
     private boolean voiceListening;
     private boolean voicePaused;
     private int voiceErrorStreak;
@@ -570,6 +576,25 @@ final class MuseChatViewer {
                         .MODE_IN_CALL
                 || audioMode == android.media.AudioManager
                         .MODE_IN_COMMUNICATION;
+    }
+
+    /** Pure gate, unit-tested: errors that mean this
+     *  recognizer kind cannot work here (no network
+     *  route, server failure, ja-JP model missing), so
+     *  the other kind should be tried instead of
+     *  retrying the same one forever. Silence / busy /
+     *  permission errors never switch. */
+    static boolean voiceShouldSwitchRecognizer(int error) {
+        return error == android.speech.SpeechRecognizer
+                        .ERROR_NETWORK
+                || error == android.speech.SpeechRecognizer
+                        .ERROR_NETWORK_TIMEOUT
+                || error == android.speech.SpeechRecognizer
+                        .ERROR_SERVER
+                || error == android.speech.SpeechRecognizer
+                        .ERROR_LANGUAGE_NOT_SUPPORTED
+                || error == android.speech.SpeechRecognizer
+                        .ERROR_LANGUAGE_UNAVAILABLE;
     }
 
     private boolean audioYieldActive() {
@@ -667,19 +692,34 @@ final class MuseChatViewer {
     private void ensureRecognizer() {
         if (recognizer != null) return;
         // On-device first (local recognition, like
-        // chibi-asr); fall back to the default service.
-        if (android.os.Build.VERSION.SDK_INT >= 31
+        // chibi-asr, network-free); the default service
+        // is the fallback and may use mobile data. After
+        // a switch error the preference flips, so a
+        // missing on-device ja-JP model cannot silence
+        // recognition on 4G (2026-12-27).
+        boolean onDeviceAvailable =
+                android.os.Build.VERSION.SDK_INT >= 31
                 && android.speech.SpeechRecognizer
                         .isOnDeviceRecognitionAvailable(
-                                activity)) {
+                                activity);
+        boolean defaultAvailable = android.speech
+                .SpeechRecognizer
+                .isRecognitionAvailable(activity);
+        if (voicePreferOnDevice && onDeviceAvailable) {
             recognizer = android.speech.SpeechRecognizer
                     .createOnDeviceSpeechRecognizer(
                             activity.getApplicationContext());
-        } else if (android.speech.SpeechRecognizer
-                .isRecognitionAvailable(activity)) {
+            recognizerOnDevice = true;
+        } else if (defaultAvailable) {
             recognizer = android.speech.SpeechRecognizer
                     .createSpeechRecognizer(
                             activity.getApplicationContext());
+            recognizerOnDevice = false;
+        } else if (onDeviceAvailable) {
+            recognizer = android.speech.SpeechRecognizer
+                    .createOnDeviceSpeechRecognizer(
+                            activity.getApplicationContext());
+            recognizerOnDevice = true;
         }
         if (recognizer == null) return;
         recognizer.setRecognitionListener(
@@ -769,7 +809,28 @@ final class MuseChatViewer {
                         delay = 1_500;
                         break;
                     default:
-                        delay = 3_000;
+                        if (voiceShouldSwitchRecognizer(
+                                error)) {
+                            // This kind cannot work
+                            // here (e.g. on-device
+                            // ja-JP model missing):
+                            // switch kinds instead of
+                            // retrying it forever.
+                            voicePreferOnDevice =
+                                    !recognizerOnDevice;
+                            if (recognizer != null) {
+                                try {
+                                    recognizer.destroy();
+                                } catch (Exception ignored) {
+                                }
+                                recognizer = null;
+                            }
+                            delay = Math.min(3_000L,
+                                    500L * (voiceErrorStreak++
+                                            + 1));
+                        } else {
+                            delay = 3_000;
+                        }
                         break;
                 }
                 handler.postDelayed(voiceRestart, delay);
@@ -878,8 +939,12 @@ final class MuseChatViewer {
                 .EXTRA_PARTIAL_RESULTS, true);
         intent.putExtra(android.speech.RecognizerIntent
                 .EXTRA_MAX_RESULTS, 5);
+        // Prefer offline only on the on-device
+        // recognizer; the default one must be allowed
+        // to use the network (4G included) when no
+        // offline model is present.
         intent.putExtra(android.speech.RecognizerIntent
-                .EXTRA_PREFER_OFFLINE, true);
+                .EXTRA_PREFER_OFFLINE, recognizerOnDevice);
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             intent.putExtra(android.speech
                     .RecognizerIntent
