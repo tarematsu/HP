@@ -133,7 +133,6 @@ public class LauncherActivity extends Activity {
     private boolean rareExpanded;
     private String query = "";
     private ImageView sakuraAvatar;
-    private ImageView felisAvatar;
     private WebView meshView;
     private boolean meshReady;
     private final java.util.List<ObjectAnimator>
@@ -261,7 +260,6 @@ public class LauncherActivity extends Activity {
         stopBreathing();
         if (!resumed || drawerOpen) return;
         breathe(sakuraAvatar, 0);
-        breathe(felisAvatar, 700);
     }
 
     private void breathe(View view, long delayMs) {
@@ -292,7 +290,7 @@ public class LauncherActivity extends Activity {
         }
         breathing.clear();
         for (View view : new View[]{
-                sakuraAvatar, felisAvatar}) {
+                sakuraAvatar}) {
             if (view != null) {
                 view.setScaleY(1f);
                 view.setTranslationY(0f);
@@ -464,7 +462,6 @@ public class LauncherActivity extends Activity {
         loadHomeBackground(bgView);
         // Entrance: bubbles pop, pair rises gently.
         popIn(felisBubble, 180);
-        popIn(felisAvatar, 0);
         handler.postDelayed(this::startBreathing, 450);
         scheduleBlink();
     }
@@ -591,10 +588,9 @@ public class LauncherActivity extends Activity {
 
 
     /** Large Iki-rigged Felis (2026-12-27 request):
-     *  static bust shows instantly (cache-first, no
-     *  flicker), the WebView rig fades in over it only
-     *  after the element reports load; on error the
-     *  static picture simply stays. Idle motion gives
+     *  rig only, no static avatar behind it (removed
+     *  2026-12-27); the WebView rig fades in after
+     *  the element reports load. Idle motion gives
      *  blink / breathing / hair sway / head turns, and
      *  the element pauses itself off-screen; we also
      *  pause it on drawer cover and activity pause for
@@ -602,12 +598,6 @@ public class LauncherActivity extends Activity {
      *  it does not open the app (2026-12-27). */
     private FrameLayout meshStage() {
         FrameLayout stageView = new FrameLayout(this);
-        felisAvatar = avatar(R.drawable.felis_mesh_fallback,
-                "フェリス");
-        stageView.addView(felisAvatar,
-                new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT));
         meshReady = false;
         WebView web = new WebView(this);
         meshView = web;
@@ -645,7 +635,7 @@ public class LauncherActivity extends Activity {
             @Override public boolean onRenderProcessGone(
                     WebView view,
                     android.webkit.RenderProcessGoneDetail d) {
-                // Renderer died: keep the static picture.
+                // Renderer died: drop the rig view.
                 meshReady = false;
                 if (meshView == view) meshView = null;
                 android.view.ViewParent parent =
@@ -696,15 +686,6 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    private ImageView avatar(int res, String name) {
-        ImageView view = new ImageView(this);
-        view.setImageResource(res);
-        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        view.setContentDescription(name);
-        // No click-to-open (2026-12-27): touching Felis
-        // is follow + petting, handled in the mesh page.
-        return view;
-    }
 
     private TextView bubble(int bg, int fg) {
         TextView view = text("", 15, fg, false);
