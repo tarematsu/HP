@@ -793,14 +793,14 @@ final class MuseChatViewer {
         tokenBox.setFocusable(false);
         tokenBox.setClickable(false);
         tokenTitleRow = row();
-        tokenTitleView = tv("トークン使用量", 11,
+        tokenTitleView = tv("トークン使用量", 10,
                 GRAY, true);
         tokenTitleView.setSingleLine(true);
         tokenTitleRow.addView(tokenTitleView,
                 new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT,
                         1f));
-        tokenDateLabel = tv("", 9, FAINT, false);
+        tokenDateLabel = tv("", 8, FAINT, false);
         tokenDateLabel.setGravity(Gravity.END
                 | Gravity.CENTER_VERTICAL);
         tokenDateLabel.setSingleLine(true);
@@ -819,7 +819,7 @@ final class MuseChatViewer {
                 new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT));
-        tokenPercentLabel = tv("", 9, INK, true);
+        tokenPercentLabel = tv("", 8, INK, true);
         tokenPercentLabel.setGravity(Gravity.CENTER);
         tokenPercentLabel.setSingleLine(true);
         tokenGraph.addView(tokenPercentLabel,
@@ -833,13 +833,13 @@ final class MuseChatViewer {
         graphParams.topMargin = dp(2);
         tokenBox.addView(tokenGraph, graphParams);
         workersAiTitleRow = row();
-        workersAiLabel = tv("", 11, GRAY, true);
+        workersAiLabel = tv("", 10, GRAY, true);
         workersAiLabel.setSingleLine(true);
         workersAiTitleRow.addView(workersAiLabel,
                 new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT,
                         1f));
-        workersAiDateLabel = tv("", 9, FAINT, false);
+        workersAiDateLabel = tv("", 8, FAINT, false);
         workersAiDateLabel.setGravity(Gravity.END
                 | Gravity.CENTER_VERTICAL);
         workersAiDateLabel.setSingleLine(true);
@@ -861,7 +861,7 @@ final class MuseChatViewer {
                 new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT));
-        workersAiPercentLabel = tv("", 9, INK, true);
+        workersAiPercentLabel = tv("", 8, INK, true);
         workersAiPercentLabel.setGravity(Gravity.CENTER);
         workersAiPercentLabel.setSingleLine(true);
         workersAiGraph.addView(workersAiPercentLabel,
