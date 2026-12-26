@@ -2971,8 +2971,9 @@ final class MuseChatViewer {
                         decoder.setAllocator(ImageDecoder
                                 .ALLOCATOR_SOFTWARE);
                     });
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // Fall through to sampled decode + exact scale.
+            // Throwable: ImageDecoder OOM is an Error.
         }
         int sample = 1;
         while (Math.max(bounds.outWidth, bounds.outHeight)
@@ -2982,8 +2983,13 @@ final class MuseChatViewer {
         BitmapFactory.Options options =
                 new BitmapFactory.Options();
         options.inSampleSize = sample;
-        Bitmap sampled = BitmapFactory.decodeByteArray(
-                bytes, 0, bytes.length, options);
+        Bitmap sampled;
+        try {
+            sampled = BitmapFactory.decodeByteArray(
+                    bytes, 0, bytes.length, options);
+        } catch (Throwable e) {
+            return null;
+        }
         if (sampled == null) return null;
         if (sampled.getWidth() == target[0]
                 && sampled.getHeight() == target[1]) {

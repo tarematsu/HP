@@ -97,14 +97,18 @@ final class CrashLog {
                         exit.getDescription())) {
                     continue;
                 }
+                // commit(): apply() is async and a second
+                // quick death loses the only evidence.
                 prefs.edit()
                         .putLong(KEY_EXIT_TS, newest)
                         .putString(KEY_EXIT, formatExit(ts,
                                 exit.getReason(),
                                 exit.getStatus(),
                                 exit.getImportance(),
-                                exit.getDescription()))
-                        .apply();
+                                exit.getDescription())
+                                + " pss=" + exit.getPss()
+                                + " rss=" + exit.getRss())
+                        .commit();
                 return;
             }
             if (newest > seen) {

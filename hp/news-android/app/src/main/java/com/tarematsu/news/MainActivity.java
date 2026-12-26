@@ -1030,6 +1030,12 @@ public class MainActivity extends Activity {
                 && screen != Screen.AI_SEARCH) {
             destroyAiSearchWebView();
         }
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            // Decoded thumbnails are re-decodable from
+            // disk; holding them under pressure is what
+            // gets the process killed.
+            thumbCache.evictAll();
+        }
         if (level >= TRIM_MEMORY_BACKGROUND) {
             // Parsed category rows for every visited tab can
             // pin tens of MB; under real memory pressure drop
@@ -8016,8 +8022,15 @@ public class MainActivity extends Activity {
                 bounds.outWidth, bounds.outHeight, maxEdge);
         // No alpha needed for article photos: half the bytes of ARGB.
         options.inPreferredConfig = Bitmap.Config.RGB_565;
-        Bitmap bitmap = BitmapFactory.decodeFile(
-                file.getAbsolutePath(), options);
+        Bitmap bitmap;
+        try {
+            bitmap = BitmapFactory.decodeFile(
+                    file.getAbsolutePath(), options);
+        } catch (Throwable e) {
+            // OOM is an Error and escaped every
+            // catch(Exception) (2026-12-27 crash audit).
+            return null;
+        }
         if (bitmap != null) thumbCache.put(key, bitmap);
         return bitmap;
     }

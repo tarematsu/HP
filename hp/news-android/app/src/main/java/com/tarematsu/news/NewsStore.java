@@ -4725,17 +4725,38 @@ final class NewsStore {
                                 }
                             }
                         }
-                        Bitmap tile = BitmapFactory.decodeByteArray(
-                                bytes, 0, bytes.length);
+                        // Sampled: remote tile bytes are
+                        // size-capped compressed, but a
+                        // crafted/huge-dimension image
+                        // decoded unsampled is an OOM
+                        // (an Error) waiting to kill us.
+                        BitmapFactory.Options tileBounds =
+                                new BitmapFactory.Options();
+                        tileBounds.inJustDecodeBounds = true;
+                        BitmapFactory.decodeByteArray(bytes,
+                                0, bytes.length, tileBounds);
+                        BitmapFactory.Options tileOpts =
+                                new BitmapFactory.Options();
+                        int tileSample = 1;
+                        while (Math.max(tileBounds.outWidth,
+                                tileBounds.outHeight)
+                                / (tileSample * 2) >= 256) {
+                            tileSample *= 2;
+                        }
+                        tileOpts.inSampleSize = tileSample;
+                        Bitmap tile = BitmapFactory
+                                .decodeByteArray(bytes, 0,
+                                        bytes.length, tileOpts);
                         if (tile != null) {
                             canvas.drawBitmap(tile,
                                     tx * 256 - left, ty * 256 - top,
                                     paint);
                             tile.recycle();
                         }
-                    } catch (Exception ignored) {
+                    } catch (Throwable ignored) {
                         // Missing tile = no rain / off-map; the
-                        // base color shows through.
+                        // base color shows through. Throwable
+                        // so a decode OOM cannot kill us.
                     }
                 }
             }

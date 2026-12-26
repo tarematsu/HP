@@ -80,6 +80,18 @@ public class LauncherActivityTest {
                 .endsWith("mesh-home/index.html"));
     }
 
+    @Test public void bgSampleSizeCapsPixels() {
+        assertEquals(1,
+                LauncherActivity.bgSampleSize(1080, 1080));
+        assertEquals(2,
+                LauncherActivity.bgSampleSize(1920, 1080));
+        // Tall image: width alone would keep sample=1.
+        assertTrue(LauncherActivity
+                .bgSampleSize(1080, 20000) >= 4);
+        assertEquals(1,
+                LauncherActivity.bgSampleSize(0, 0));
+    }
+
     @Test public void queryMatching() {
         assertTrue(LauncherActivity
                 .matchesQuery("カメラ", ""));

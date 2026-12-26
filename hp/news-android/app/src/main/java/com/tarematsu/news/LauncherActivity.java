@@ -605,6 +605,30 @@ public class LauncherActivity extends Activity {
         if (!drawerOpen) startHomeVoice();
     }
 
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        // The home activity stays alive; under real
+        // pressure drop the mesh renderer (static
+        // fallback stays) instead of being the process
+        // the system kills (2026-12-27 crash audit).
+        if (level >= TRIM_MEMORY_RUNNING_CRITICAL
+                && meshView != null) {
+            WebView web = meshView;
+            meshView = null;
+            meshReady = false;
+            android.view.ViewParent parent =
+                    web.getParent();
+            if (parent instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) parent)
+                        .removeView(web);
+            }
+            try { web.destroy(); }
+            catch (Throwable ignored) {}
+        } else if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            setMeshPaused(true);
+        }
+    }
+
     @Override protected void onPause() {
         resumed = false;
         stopHomeVoice();
@@ -841,9 +865,18 @@ public class LauncherActivity extends Activity {
         SharedPreferences prefs = getSharedPreferences(
                 PREFS, MODE_PRIVATE);
         if (cache.exists()) {
-            Bitmap cached = decodeSampled(
-                    cache.getAbsolutePath(), null);
-            if (cached != null) bgView.setImageBitmap(cached);
+            // Decode off the main thread: this ran inline
+            // on every home build and an OOM here (an
+            // Error, uncaught) killed the launcher with
+            // no record (2026-12-27 crash audit).
+            new Thread(() -> {
+                Bitmap cached = decodeSampled(
+                        cache.getAbsolutePath(), null);
+                if (cached != null) {
+                    handler.post(() -> bgView
+                            .setImageBitmap(cached));
+                }
+            }).start();
             if (today.equals(
                     prefs.getString("homeBgDate", ""))) {
                 return;
@@ -914,15 +947,32 @@ public class LauncherActivity extends Activity {
         }
         BitmapFactory.Options options =
                 new BitmapFactory.Options();
+        options.inSampleSize = bgSampleSize(
+                bounds.outWidth, bounds.outHeight);
+        try {
+            return path != null
+                    ? BitmapFactory.decodeFile(path, options)
+                    : BitmapFactory.decodeByteArray(
+                            bytes, 0, bytes.length, options);
+        } catch (Throwable e) {
+            // OOM is an Error: catch(Exception) upstream
+            // never saw it and the process died.
+            return null;
+        }
+    }
+
+    /** Pure (unit-tested): sample so neither edge nor
+     *  total pixels blow up; width-only capping let a
+     *  tall image decode unbounded. */
+    static int bgSampleSize(int width, int height) {
         int sample = 1;
-        while (bounds.outWidth / (sample * 2) >= 1080) {
+        while (width / sample > 1080
+                || (long) (width / sample)
+                        * (height / sample)
+                        > 2_000_000L) {
             sample *= 2;
         }
-        options.inSampleSize = sample;
-        return path != null
-                ? BitmapFactory.decodeFile(path, options)
-                : BitmapFactory.decodeByteArray(
-                        bytes, 0, bytes.length, options);
+        return sample;
     }
 
 
