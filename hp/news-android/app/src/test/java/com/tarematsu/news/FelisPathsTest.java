@@ -598,6 +598,36 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void expressionStageEmotion() {
+        // 2026-12-27 hybrid: stage only while generating
+        // or reading aloud; emotion is display metadata.
+        assertFalse(MuseChatViewer
+                .expressionStageVisible(false, false));
+        assertTrue(MuseChatViewer
+                .expressionStageVisible(true, false));
+        assertTrue(MuseChatViewer
+                .expressionStageVisible(false, true));
+        assertEquals("love", MuseChatViewer
+                .normalizeEmotion(" Love "));
+        assertEquals("neutral", MuseChatViewer
+                .normalizeEmotion("bogus"));
+        assertEquals("neutral", MuseChatViewer
+                .normalizeEmotion(null));
+        assertEquals("love", MuseChatViewer
+                .emotionForText("ゆうき、大好きだよ"));
+        assertEquals("shy", MuseChatViewer
+                .emotionForText("照れちゃうな"));
+        assertEquals("neutral", MuseChatViewer
+                .emotionForText("了解したよ"));
+        assertTrue(MuseChatViewer.expressionRes(true,
+                "shy") != MuseChatViewer.expressionRes(
+                        true, "neutral"));
+        assertTrue(MuseChatViewer.expressionRes(false,
+                "love") != MuseChatViewer.expressionRes(
+                        false, "neutral"));
+    }
+
+    @Test
     public void needsMuseAppCues() {
         // 2026-12-26 request: secure-card / browser
         // scenes get a Muse app handoff button.

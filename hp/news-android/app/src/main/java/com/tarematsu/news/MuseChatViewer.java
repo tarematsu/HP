@@ -213,6 +213,10 @@ final class MuseChatViewer {
         // Cloud message id ("" for local sends): the key
         // for longest-text-wins merging across polls.
         final String id;
+        // Display-only emotion metadata for the top
+        // expression stage (2026-12-27). Never part of
+        // the body text, notifications, or read-aloud.
+        final String emotion;
 
         Message(String role, String text, long ts,
                 boolean pending) {
@@ -226,12 +230,19 @@ final class MuseChatViewer {
 
         Message(String role, String text, long ts,
                 boolean pending, boolean partial, String id) {
+            this(role, text, ts, pending, partial, id, "");
+        }
+
+        Message(String role, String text, long ts,
+                boolean pending, boolean partial, String id,
+                String emotion) {
             this.role = role;
             this.text = text;
             this.ts = ts;
             this.pending = pending;
             this.partial = partial;
             this.id = id == null ? "" : id;
+            this.emotion = emotion == null ? "" : emotion;
         }
     }
 
@@ -564,6 +575,23 @@ final class MuseChatViewer {
         renderWorkPanel();
     };
     private EditText input;
+    // Expression stage (2026-12-27 hybrid): Sakura left,
+    // Felis right, shown only while generating or reading
+    // aloud; tap collapses to a thin bar (persisted).
+    private LinearLayout expressionStage;
+    private LinearLayout expressionFaces;
+    private TextView expressionToggle;
+    private ImageView felisExpressionView;
+    private ImageView sakuraExpressionView;
+    private boolean expressionCollapsed;
+    private String expressionSignature = null;
+    private final Runnable expressionTick = new Runnable() {
+        @Override public void run() {
+            if (!visible) return;
+            updateExpressionStage();
+            handler.postDelayed(this, 500);
+        }
+    };
 
     // Picked attachments waiting for the send button
     // (2026-12-25 user request: picking must not send
@@ -870,6 +898,38 @@ final class MuseChatViewer {
         line.setBackgroundColor(BORDER);
         root.addView(line, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        expressionCollapsed = activity.getSharedPreferences(
+                "news-ui", Context.MODE_PRIVATE)
+                .getBoolean("expressionStageCollapsed", false);
+        expressionStage = col();
+        expressionStage.setBackgroundColor(BG2);
+        expressionStage.setVisibility(View.GONE);
+        expressionFaces = row();
+        expressionFaces.setGravity(Gravity.CENTER);
+        expressionFaces.setPadding(dp(12), dp(6), dp(12), 0);
+        sakuraExpressionView = expressionFaceView("サクラ");
+        felisExpressionView = expressionFaceView("フェリス");
+        expressionFaces.addView(expressionFaceColumn(
+                sakuraExpressionView, "サクラ"));
+        expressionFaces.addView(expressionFaceColumn(
+                felisExpressionView, "フェリス"));
+        expressionStage.addView(expressionFaces);
+        expressionToggle = tv("", 11, FAINT, false);
+        expressionToggle.setGravity(Gravity.CENTER);
+        expressionToggle.setPadding(0, dp(2), 0, dp(4));
+        expressionToggle.setContentDescription("表情ステージ開閉");
+        expressionStage.addView(expressionToggle);
+        expressionStage.setOnClickListener(v -> {
+            expressionCollapsed = !expressionCollapsed;
+            activity.getSharedPreferences("news-ui",
+                    Context.MODE_PRIVATE).edit()
+                    .putBoolean("expressionStageCollapsed",
+                            expressionCollapsed).apply();
+            expressionSignature = null;
+            updateExpressionStage();
+        });
+        root.addView(expressionStage);
+        expressionSignature = null;
 
         // Touching anywhere in the message area (outside
         // the input row) dismisses the keyboard
@@ -1074,6 +1134,8 @@ final class MuseChatViewer {
         renderedCount = -1;
         renderedMessages = null;
         render(true);
+        handler.removeCallbacks(expressionTick);
+        handler.post(expressionTick);
         startPolling();
         refreshTokenUsage();
     }
@@ -1116,6 +1178,7 @@ final class MuseChatViewer {
         dismissKeyboard();
         visible = false;
         handler.removeCallbacks(workPanelTick);
+        handler.removeCallbacks(expressionTick);
         workPanelTickScheduled = false;
         generation++;
         if (audioPlayer != null) {
@@ -1595,6 +1658,165 @@ final class MuseChatViewer {
     static int faceIconRes(boolean sakura) {
         return sakura ? R.drawable.sakura_face
                 : R.drawable.felis_face;
+    }
+
+    private ImageView expressionFaceView(String name) {
+        ImageView view = new ImageView(activity);
+        view.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        view.setBackground(bubbleBg(BG));
+        view.setContentDescription(name + "の表情");
+        return view;
+    }
+
+    private LinearLayout expressionFaceColumn(
+            ImageView face, String name) {
+        LinearLayout column = col();
+        column.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams faceParams =
+                new LinearLayout.LayoutParams(dp(76), dp(76));
+        faceParams.setMargins(dp(10), 0, dp(10), 0);
+        column.addView(face, faceParams);
+        TextView label = tv(name, 11, GRAY, true);
+        label.setGravity(Gravity.CENTER);
+        column.addView(label);
+        return column;
+    }
+
+    /** Stage visibility: generating or reading aloud
+     *  only; collapsed keeps just the thin toggle bar. */
+    static boolean expressionStageVisible(
+            boolean generating, boolean voiceBusy) {
+        return generating || voiceBusy;
+    }
+
+    static String normalizeEmotion(String emotion) {
+        if (emotion == null) return "neutral";
+        return switch (emotion.trim().toLowerCase(
+                Locale.ROOT)) {
+            case "happy", "laugh", "shy", "surprised",
+                    "thinking", "worried", "sleepy",
+                    "excited", "love" -> emotion.trim()
+                    .toLowerCase(Locale.ROOT);
+            default -> "neutral";
+        };
+    }
+
+    /** Display-only fallback when no emotion metadata
+     *  arrives: keyword read of the latest sentence.
+     *  Conservative; unknown stays neutral. */
+    static String emotionForText(String text) {
+        if (text == null || text.isEmpty()) return "neutral";
+        String tail = text.substring(
+                Math.max(0, text.length() - 120));
+        if (containsAny(tail, "愛して", "大好き", "愛しい"))
+            return "love";
+        if (containsAny(tail, "照れ", "恥ずかし", "ドキドキ"))
+            return "shy";
+        if (containsAny(tail, "あはは", "ふふ", "笑っ", "www"))
+            return "laugh";
+        if (containsAny(tail, "すごい", "やった", "わくわく",
+                "楽しみ", "！!")) return "excited";
+        if (containsAny(tail, "びっくり", "驚", "えっ", "まさか"))
+            return "surprised";
+        if (containsAny(tail, "眠", "おやすみ", "寝る"))
+            return "sleepy";
+        if (containsAny(tail, "心配", "大丈夫かな", "失敗",
+                "ごめん", "悲し")) return "worried";
+        if (containsAny(tail, "考え", "かな？", "どう思う",
+                "調べ")) return "thinking";
+        if (containsAny(tail, "嬉し", "ありがと", "よかった",
+                "！", "!")) return "happy";
+        return "neutral";
+    }
+
+    private static boolean containsAny(String text,
+            String... needles) {
+        for (String needle : needles) {
+            if (text.contains(needle)) return true;
+        }
+        return false;
+    }
+
+    static int expressionRes(boolean sakura,
+            String emotion) {
+        String e = normalizeEmotion(emotion);
+        if (sakura) {
+            return switch (e) {
+                case "happy" -> R.drawable.sakura_expr_happy;
+                case "laugh" -> R.drawable.sakura_expr_laugh;
+                case "shy" -> R.drawable.sakura_expr_shy;
+                case "surprised" ->
+                        R.drawable.sakura_expr_surprised;
+                case "thinking" ->
+                        R.drawable.sakura_expr_thinking;
+                case "worried" ->
+                        R.drawable.sakura_expr_worried;
+                case "sleepy" -> R.drawable.sakura_expr_sleepy;
+                case "excited" ->
+                        R.drawable.sakura_expr_excited;
+                case "love" -> R.drawable.sakura_expr_love;
+                default -> R.drawable.sakura_expr_neutral;
+            };
+        }
+        return switch (e) {
+            case "happy" -> R.drawable.felis_expr_happy;
+            case "laugh" -> R.drawable.felis_expr_laugh;
+            case "shy" -> R.drawable.felis_expr_shy;
+            case "surprised" -> R.drawable.felis_expr_surprised;
+            case "thinking" -> R.drawable.felis_expr_thinking;
+            case "worried" -> R.drawable.felis_expr_worried;
+            case "sleepy" -> R.drawable.felis_expr_sleepy;
+            case "excited" -> R.drawable.felis_expr_excited;
+            case "love" -> R.drawable.felis_expr_love;
+            default -> R.drawable.felis_expr_neutral;
+        };
+    }
+
+    private void updateExpressionStage() {
+        if (expressionStage == null) return;
+        boolean generating = false;
+        Message latest = null;
+        for (Message m : messages) {
+            if (m.partial) generating = true;
+            if (!"user".equals(m.role)) latest = m;
+        }
+        for (Message m : localPending) {
+            if (m.pending) generating = true;
+        }
+        boolean voiceBusy = FelisInbox.voiceBusy();
+        if (!expressionStageVisible(generating, voiceBusy)) {
+            if (expressionStage.getVisibility()
+                    != View.GONE) {
+                expressionStage.setVisibility(View.GONE);
+            }
+            expressionSignature = null;
+            return;
+        }
+        boolean sakuraActive = latest != null
+                && "sakura".equals(latest.role);
+        String emotion = latest == null ? "neutral"
+                : !latest.emotion.isEmpty()
+                        ? normalizeEmotion(latest.emotion)
+                        : emotionForText(latest.text);
+        String signature = sakuraActive + ":" + emotion
+                + ":" + expressionCollapsed;
+        if (signature.equals(expressionSignature)
+                && expressionStage.getVisibility()
+                        == View.VISIBLE) {
+            return;
+        }
+        expressionSignature = signature;
+        expressionFaces.setVisibility(expressionCollapsed
+                ? View.GONE : View.VISIBLE);
+        expressionToggle.setText(expressionCollapsed
+                ? "サクラ・フェリス ▾" : "▴");
+        sakuraExpressionView.setImageResource(
+                expressionRes(true,
+                        sakuraActive ? emotion : "neutral"));
+        felisExpressionView.setImageResource(
+                expressionRes(false,
+                        sakuraActive ? "neutral" : emotion));
+        expressionStage.setVisibility(View.VISIBLE);
     }
 
     static String speakerName(boolean sakura) {
@@ -2710,7 +2932,7 @@ final class MuseChatViewer {
         List<Message> out = new ArrayList<>();
         for (Message m : shown) {
             Message copy = new Message(m.role, m.text, m.ts,
-                    m.pending, m.partial, m.id);
+                    m.pending, m.partial, m.id, m.emotion);
             copy.failed = m.failed;
             copy.error = m.error;
             out.add(copy);
@@ -2819,7 +3041,7 @@ final class MuseChatViewer {
             if (seen == null) {
                 deduped.add(new Message(next.role, next.text,
                         next.ts, next.pending, next.partial,
-                        next.id));
+                        next.id, next.emotion));
             } else {
                 // Compare body text only: a ref-only copy
                 // is often longer than the caption, and
@@ -2837,7 +3059,9 @@ final class MuseChatViewer {
                                         : next.text),
                         seen.ts, seen.pending,
                         seen.partial && next.partial,
-                        seen.id));
+                        seen.id, next.emotion.isEmpty()
+                                ? seen.emotion
+                                : next.emotion));
             }
         }
         fetched = deduped;
@@ -2870,7 +3094,8 @@ final class MuseChatViewer {
                                 preserveAttachmentRefs(
                                         prev.text, best.text),
                                 next.ts, false,
-                                next.partial, next.id);
+                                next.partial, next.id,
+                                next.emotion);
                     } else {
                         String union =
                                 preserveAttachmentRefs(
@@ -2878,7 +3103,8 @@ final class MuseChatViewer {
                         if (!union.equals(best.text)) {
                             best = new Message(next.role,
                                     union, next.ts, false,
-                                    next.partial, next.id);
+                                    next.partial, next.id,
+                                    next.emotion);
                         }
                     }
                 }
@@ -3349,7 +3575,8 @@ final class MuseChatViewer {
                             text, item.optLong("ts", 0),
                             false,
                             item.optBoolean("partial", false),
-                            item.optString("id", "")));
+                            item.optString("id", ""),
+                            item.optString("emotion", "")));
                 }
             }
             handler.post(() -> {
@@ -3372,6 +3599,7 @@ final class MuseChatViewer {
                 }
                 setStatus(streaming ? "生成中…"
                         : awaiting ? "送信中…" : "");
+                updateExpressionStage();
                 activityItems = fetchedActivity;
                 activityFetchedAt =
                         System.currentTimeMillis();

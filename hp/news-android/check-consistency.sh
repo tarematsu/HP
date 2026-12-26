@@ -274,6 +274,8 @@ check "speech unregistered wifi only" "未登録の間はWi-Fi接続時のみ発
 # No speech recognition (2026-12-27 user request):
 # chat/home/AI-search voice input removed entirely;
 # read-aloud (chibi-tts) is unaffected.
+check "expression stage" "expressionStageVisible" MuseChatViewer.java present
+check "expression metadata" "optString(\"emotion\"" MuseChatViewer.java present
 check "no asr chat" "SpeechRecognizer" MuseChatViewer.java absent
 check "no asr home" "SpeechRecognizer" LauncherActivity.java absent
 check "no asr main" "RecognizerIntent" MainActivity.java absent
