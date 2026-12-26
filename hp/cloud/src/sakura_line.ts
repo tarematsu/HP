@@ -20,7 +20,7 @@ import type { Env } from "./sources";
 // (checked 2026-12-27).
 
 export const SAKURA_MODELS = {
-  "@cf/qwen/qwen3-30b-a3b-fp8": { input: 4625, output: 30475 },
+  "@cf/zai-org/glm-4.7-flash": { input: 5500, output: 36400 },
   "@cf/google/gemma-4-26b-a4b-it": { input: 9091, output: 27273 },
   "@cf/openai/gpt-oss-20b": { input: 18182, output: 27273 },
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast": {
@@ -30,10 +30,12 @@ export const SAKURA_MODELS = {
 
 export type SakuraModel = keyof typeof SAKURA_MODELS;
 
-// Default until the 2026-12-27 comparison lands; the
+// qwen3-30b-a3b-fp8 was retired 2026-11-20 (5028)
+// despite still being on the pricing page. Default
+// until the 2026-12-27 comparison lands; the
 // bridge may pin a model from the allowlist above.
 export const SAKURA_DEFAULT_MODEL: SakuraModel =
-  "@cf/qwen/qwen3-30b-a3b-fp8";
+  "@cf/zai-org/glm-4.7-flash";
 
 const DAILY_NEURON_BUDGET = 9500;
 const MAX_MESSAGES = 40;
@@ -204,7 +206,7 @@ export async function generateSakuraLine(
     max_tokens: parsed.maxTokens,
     temperature: parsed.temperature,
   };
-  if (parsed.model.includes("qwen3")
+  if (parsed.model.includes("glm")
       || parsed.model.includes("gemma-4")) {
     inputs.chat_template_kwargs = { enable_thinking: false };
   } else if (parsed.model.includes("gpt-oss")) {

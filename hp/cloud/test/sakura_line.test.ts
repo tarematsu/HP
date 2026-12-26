@@ -38,7 +38,7 @@ describe("sakura line", () => {
     const parsed = parseSakuraLine({
       messages: MESSAGES, max_tokens: 9999,
     });
-    expect(parsed?.model).toBe("@cf/qwen/qwen3-30b-a3b-fp8");
+    expect(parsed?.model).toBe("@cf/zai-org/glm-4.7-flash");
     expect(parsed?.maxTokens).toBe(160);
     expect(parseSakuraLine({
       messages: MESSAGES, model: "@cf/evil/model",
@@ -50,10 +50,10 @@ describe("sakura line", () => {
   });
 
   it("estimates neurons from the pricing rates", () => {
-    // 1500 in / 50 out on qwen3-30b-a3b-fp8.
+    // 1500 in / 50 out on glm-4.7-flash.
     expect(estimateNeurons(
-      "@cf/qwen/qwen3-30b-a3b-fp8", 1500, 50))
-      .toBeCloseTo(8.46, 2);
+      "@cf/zai-org/glm-4.7-flash", 1500, 50))
+      .toBeCloseTo(10.07, 2);
     expect(estimateNeurons(
       "@cf/meta/llama-3.3-70b-instruct-fp8-fast", 1500, 50))
       .toBeGreaterThan(50);
@@ -80,12 +80,12 @@ describe("sakura line", () => {
       expect(res.status).toBe(200);
       const body = await res.json() as Record<string, unknown>;
       expect(body.line).toBe("まあ、二人の空気、悪くないね。");
-      expect(body.neurons_est).toBeCloseTo(7.55, 2);
+      expect(body.neurons_est).toBeCloseTo(8.98, 2);
       const call = seen[0] as {
         model: string;
         inputs: Record<string, unknown>;
       };
-      expect(call.model).toBe("@cf/qwen/qwen3-30b-a3b-fp8");
+      expect(call.model).toBe("@cf/zai-org/glm-4.7-flash");
       expect(call.inputs.chat_template_kwargs)
         .toEqual({ enable_thinking: false });
       expect(call.inputs.max_tokens).toBe(80);
