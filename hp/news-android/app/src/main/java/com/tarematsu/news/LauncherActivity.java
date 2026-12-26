@@ -286,9 +286,7 @@ public class LauncherActivity extends Activity {
     private void scheduleHomeSilenceSend() {
         handler.removeCallbacks(homeSilenceSend);
         handler.postDelayed(homeSilenceSend,
-                MuseChatViewer.voiceSilenceDelayMs(
-                        homeBuffer.toString()
-                                + homePartial));
+                MuseChatViewer.VOICE_SILENCE_SEND_MS);
     }
 
     private void flushHomeVoice() {

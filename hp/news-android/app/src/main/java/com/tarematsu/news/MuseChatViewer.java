@@ -581,7 +581,10 @@ final class MuseChatViewer {
     // dropped 2026-12-27, so activity pause cancels
     // recognition and drops the microphone FGS type.
     static final int REQUEST_MIC = 4211;
-    static final long VOICE_SILENCE_SEND_MS = 1_200;
+    // Simple endpointing (2026-12-27): send when
+    // meaningful speech has not been heard for
+    // 1 second. No adaptive cutoff.
+    static final long VOICE_SILENCE_SEND_MS = 1_000;
     // Recognizer finalize wait. 700/400ms (1.8.278,
     // softened to 900/600ms in 1.8.280) clipped
     // utterance tails and split one phrase into
@@ -589,7 +592,7 @@ final class MuseChatViewer {
     // report). Back to 1500/1000ms; the adaptive
     // auto-send cutoff below keeps the speed.
     // Shared with the home screen recognizer.
-    static final long VOICE_COMPLETE_SILENCE_MS = 1_500;
+    static final long VOICE_COMPLETE_SILENCE_MS = 1_000;
     static final long VOICE_POSSIBLY_COMPLETE_SILENCE_MS =
             1_000;
     static final int VOICE_MIN_CHARS = 2;
@@ -1301,36 +1304,10 @@ final class MuseChatViewer {
         return buf + add;
     }
 
-    /** Adaptive cutoff (2026-12-27): the silence
-     *  auto-send delay depends on how the utterance
-     *  ends. Sentence-final punctuation cuts off
-     *  fast; an incomplete ending waits for the
-     *  continuation. Pure, unit-tested. */
-    static long voiceSilenceDelayMs(String text) {
-        if (text == null) return VOICE_SILENCE_SEND_MS;
-        String s = text.trim();
-        if (s.isEmpty()) return VOICE_SILENCE_SEND_MS;
-        char last = s.charAt(s.length() - 1);
-        if ("。！？!?".indexOf(last) >= 0) return 500L;
-        if (last == '、' || last == ','
-                || s.endsWith("けど") || s.endsWith("から")
-                || s.endsWith("ので") || s.endsWith("たり")
-                || s.endsWith("て") || s.endsWith("で")
-                || s.endsWith("し") || s.endsWith("が")
-                || s.endsWith("は") || s.endsWith("を")
-                || s.endsWith("に") || s.endsWith("へ")
-                || s.endsWith("と") || s.endsWith("も")) {
-            return 2_000L;
-        }
-        return VOICE_SILENCE_SEND_MS;
-    }
-
     private void scheduleSilenceSend() {
         handler.removeCallbacks(voiceSilenceSend);
         handler.postDelayed(voiceSilenceSend,
-                voiceSilenceDelayMs(
-                        voiceBuffer.toString()
-                                + voicePartial));
+                VOICE_SILENCE_SEND_MS);
     }
 
     /** Silence held: send the buffered utterance
