@@ -38,7 +38,7 @@ describe("sakura line", () => {
     const parsed = parseSakuraLine({
       messages: MESSAGES, max_tokens: 9999,
     });
-    expect(parsed?.model).toBe("@cf/zai-org/glm-4.7-flash");
+    expect(parsed?.model).toBe("@cf/google/gemma-4-26b-a4b-it");
     expect(parsed?.maxTokens).toBe(160);
     expect(parseSakuraLine({
       messages: MESSAGES, model: "@cf/evil/model",
@@ -80,12 +80,12 @@ describe("sakura line", () => {
       expect(res.status).toBe(200);
       const body = await res.json() as Record<string, unknown>;
       expect(body.line).toBe("まあ、二人の空気、悪くないね。");
-      expect(body.neurons_est).toBeCloseTo(8.98, 2);
+      expect(body.neurons_est).toBeCloseTo(14.18, 2);
       const call = seen[0] as {
         model: string;
         inputs: Record<string, unknown>;
       };
-      expect(call.model).toBe("@cf/zai-org/glm-4.7-flash");
+      expect(call.model).toBe("@cf/google/gemma-4-26b-a4b-it");
       expect(call.inputs.chat_template_kwargs)
         .toEqual({ enable_thinking: false });
       expect(call.inputs.max_tokens).toBe(80);

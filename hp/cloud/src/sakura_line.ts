@@ -31,11 +31,17 @@ export const SAKURA_MODELS = {
 export type SakuraModel = keyof typeof SAKURA_MODELS;
 
 // qwen3-30b-a3b-fp8 was retired 2026-11-20 (5028)
-// despite still being on the pricing page. Default
-// until the 2026-12-27 comparison lands; the
-// bridge may pin a model from the allowlist above.
+// despite still being on the pricing page. 2026-12-27
+// comparison (thick sakura prompt, ~1.1k in / ~17 out):
+// glm-4.7-flash 7.1 neurons but 0.9-13.3s with ~20%
+// disconnects; gemma-4-26b-a4b-it 10.0 neurons, stable
+// 0.75-1.7s, good Japanese; gpt-oss-20b 26 neurons,
+// fast; llama-3.3-70b 37 neurons, 1.8-5.1s. Gemma
+// wins on stability; ~16 neurons per sakura+comeback
+// pair is ~600 pairs/day inside the free allocation.
+// The bridge may pin a model from the allowlist above.
 export const SAKURA_DEFAULT_MODEL: SakuraModel =
-  "@cf/zai-org/glm-4.7-flash";
+  "@cf/google/gemma-4-26b-a4b-it";
 
 const DAILY_NEURON_BUDGET = 9500;
 const MAX_MESSAGES = 40;
