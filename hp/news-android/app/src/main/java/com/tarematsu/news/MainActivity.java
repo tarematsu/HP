@@ -979,6 +979,10 @@ public class MainActivity extends Activity {
                 && aiSearchWebView != null) {
             aiSearchWebView.onResume();
         }
+        if (screen == Screen.MUSE
+                && museChatViewer != null) {
+            museChatViewer.onActivityResume();
+        }
         autoHandler.removeCallbacks(autoCheck);
         autoHandler.postDelayed(autoCheck, AUTO_CHECK_INTERVAL_MS);
         registerUnmeteredCallback();
@@ -994,6 +998,9 @@ public class MainActivity extends Activity {
         if (screen == Screen.AI_SEARCH
                 && aiSearchWebView != null) {
             aiSearchWebView.onPause();
+        }
+        if (museChatViewer != null) {
+            museChatViewer.onActivityPause();
         }
         autoHandler.removeCallbacks(autoCheck);
         unregisterUnmeteredCallback();

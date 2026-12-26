@@ -491,11 +491,11 @@ final class MuseChatViewer {
     // while Felis/Sakura read-aloud plays so she does
     // not transcribe herself. Leaving the tab (hide)
     // stops everything; XXX never shows this tab, so
-    // the XXX no-voice rule is untouched. Opening
-    // another app does NOT stop it (2026-12-27 user
-    // request): voiceWanted is the gate, not tab
-    // visibility, and the resident service holds the
-    // microphone foreground-service type meanwhile.
+    // the XXX no-voice rule is untouched. Recognition
+    // runs only while the chat tab (or the home
+    // screen) is in front: background always-on was
+    // dropped 2026-12-27, so activity pause cancels
+    // recognition and drops the microphone FGS type.
     static final int REQUEST_MIC = 4211;
     static final long VOICE_SILENCE_SEND_MS = 1_200;
     static final int VOICE_MIN_CHARS = 2;
@@ -504,6 +504,7 @@ final class MuseChatViewer {
     private boolean voicePaused;
     private int voiceErrorStreak;
     private boolean voiceWanted;
+    private boolean voiceForeground = true;
     private final StringBuilder voiceBuffer =
             new StringBuilder();
     private String voicePartial = "";
@@ -517,12 +518,7 @@ final class MuseChatViewer {
     };
     private final Runnable voiceGateTick = new Runnable() {
         @Override public void run() {
-            if (!voiceWanted) return;
-            // Keep the microphone FGS type promoted (it
-            // is what lets recognition survive another
-            // app in front); no-op once promoted.
-            MailIdleService.setVoiceInputWanted(
-                    activity, true);
+            if (!voiceWanted || !voiceForeground) return;
             if (audioYieldActive()
                     || FelisInbox.isXxxOpen()) {
                 // She is speaking: drop the mic so her
@@ -612,17 +608,41 @@ final class MuseChatViewer {
                     REQUEST_MIC);
             return;
         }
-        // Arm the microphone foreground-service type
-        // now, while this tab is in the foreground:
-        // while-in-use mic access is only retained in
-        // the background if claimed from here.
-        MailIdleService.setVoiceInputWanted(activity, true);
+        voiceForeground = true;
         handler.removeCallbacks(voiceGateTick);
         handler.post(voiceGateTick);
     }
 
     void onMicPermissionGranted() {
         if (visible) startVoiceInput();
+    }
+
+    /** Activity paused (another app in front):
+     *  recognition stops; an already-spoken buffer
+     *  still sends. Resume re-arms on the chat tab. */
+    void onActivityPause() {
+        if (!voiceWanted) return;
+        flushVoiceBuffer();
+        voiceForeground = false;
+        voiceListening = false;
+        handler.removeCallbacks(voiceGateTick);
+        handler.removeCallbacks(voiceRestart);
+        handler.removeCallbacks(voiceSilenceSend);
+        if (recognizer != null) {
+            try { recognizer.cancel(); }
+            catch (Exception ignored) {}
+        }
+        MailIdleService.setVoiceInputWanted(
+                activity, false);
+        renderMic();
+    }
+
+    void onActivityResume() {
+        voiceForeground = true;
+        if (visible && voiceWanted) {
+            handler.removeCallbacks(voiceGateTick);
+            handler.post(voiceGateTick);
+        }
     }
 
     private void stopVoiceInput() {
@@ -838,6 +858,7 @@ final class MuseChatViewer {
 
     private void startListeningOnce() {
         if (!voiceWanted || voicePaused
+                || !voiceForeground
                 || voiceListening) return;
         if (audioYieldActive()
                 || FelisInbox.isXxxOpen()) return;
@@ -912,10 +933,36 @@ final class MuseChatViewer {
         return Math.min(delay, 2_000L);
     }
 
+    /** Adaptive cutoff (2026-12-27): the silence
+     *  auto-send delay depends on how the utterance
+     *  ends. Sentence-final punctuation cuts off
+     *  fast; an incomplete ending waits for the
+     *  continuation. Pure, unit-tested. */
+    static long voiceSilenceDelayMs(String text) {
+        if (text == null) return VOICE_SILENCE_SEND_MS;
+        String s = text.trim();
+        if (s.isEmpty()) return VOICE_SILENCE_SEND_MS;
+        char last = s.charAt(s.length() - 1);
+        if ("。！？!?".indexOf(last) >= 0) return 500L;
+        if (last == '、' || last == ','
+                || s.endsWith("けど") || s.endsWith("から")
+                || s.endsWith("ので") || s.endsWith("たり")
+                || s.endsWith("て") || s.endsWith("で")
+                || s.endsWith("し") || s.endsWith("が")
+                || s.endsWith("は") || s.endsWith("を")
+                || s.endsWith("に") || s.endsWith("へ")
+                || s.endsWith("と") || s.endsWith("も")) {
+            return 2_000L;
+        }
+        return VOICE_SILENCE_SEND_MS;
+    }
+
     private void scheduleSilenceSend() {
         handler.removeCallbacks(voiceSilenceSend);
         handler.postDelayed(voiceSilenceSend,
-                VOICE_SILENCE_SEND_MS);
+                voiceSilenceDelayMs(
+                        voiceBuffer.toString()
+                                + voicePartial));
     }
 
     /** Silence held: send the buffered utterance

@@ -134,6 +134,293 @@ public class LauncherActivity extends Activity {
         }
     };
 
+
+    // ---- home voice input (2026-12-27 user request) ----
+    // Recognition is active only on the chat tab or this
+    // home screen; background always-on was dropped.
+    // Same gates as the chat tab: on-device first,
+    // biasing words, candidate re-ranking, correction,
+    // >=2 chars, 1.2s silence auto-send, yield to calls /
+    // video / own read-aloud. Recognized text shows in
+    // Felis's bubble and sends as a chat message.
+    private android.speech.SpeechRecognizer homeRecognizer;
+    private boolean homeListening;
+    private boolean homeVoiceShowing;
+    private int homeErrorStreak;
+    private static boolean homeMicAsked;
+    private final StringBuilder homeBuffer =
+            new StringBuilder();
+    private String homePartial = "";
+    private final Runnable homeSilenceSend =
+            this::flushHomeVoice;
+    private final Runnable homeRestart = () -> {
+        if (resumed && !drawerOpen) startHomeListening();
+    };
+    private final Runnable homeGateTick = new Runnable() {
+        @Override public void run() {
+            if (!resumed || drawerOpen) return;
+            if (homeYieldActive()
+                    || FelisInbox.isXxxOpen()) {
+                if (homeListening
+                        && homeRecognizer != null) {
+                    homeListening = false;
+                    homePartial = "";
+                    try { homeRecognizer.cancel(); }
+                    catch (Exception ignored) {}
+                }
+            } else if (!homeListening) {
+                startHomeListening();
+            }
+            handler.postDelayed(this, 250);
+        }
+    };
+
+    private boolean homeYieldActive() {
+        android.media.AudioManager am = getSystemService(
+                android.media.AudioManager.class);
+        if (am == null) return FelisInbox.voiceBusy();
+        return MuseChatViewer.voiceShouldYield(
+                am.getMode(), am.isMusicActive(),
+                FelisInbox.voiceBusy());
+    }
+
+    private void startHomeVoice() {
+        if (checkSelfPermission(
+                android.Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            if (!homeMicAsked) {
+                homeMicAsked = true;
+                requestPermissions(new String[]{
+                        android.Manifest.permission
+                                .RECORD_AUDIO},
+                        MuseChatViewer.REQUEST_MIC);
+            }
+            return;
+        }
+        handler.removeCallbacks(homeGateTick);
+        handler.post(homeGateTick);
+    }
+
+    private void stopHomeVoice() {
+        handler.removeCallbacks(homeGateTick);
+        handler.removeCallbacks(homeRestart);
+        handler.removeCallbacks(homeSilenceSend);
+        homeListening = false;
+        homeBuffer.setLength(0);
+        homePartial = "";
+        if (homeRecognizer != null) {
+            try { homeRecognizer.destroy(); }
+            catch (Exception ignored) {}
+            homeRecognizer = null;
+        }
+    }
+
+    private void showHomeVoice(String text) {
+        if (felisBubble == null) return;
+        homeVoiceShowing = true;
+        felisBubble.setText(text);
+    }
+
+    private void scheduleHomeSilenceSend() {
+        handler.removeCallbacks(homeSilenceSend);
+        handler.postDelayed(homeSilenceSend,
+                MuseChatViewer.voiceSilenceDelayMs(
+                        homeBuffer.toString()
+                                + homePartial));
+    }
+
+    private void flushHomeVoice() {
+        String text = (homeBuffer.toString()
+                + homePartial).trim();
+        homeBuffer.setLength(0);
+        homePartial = "";
+        if (!resumed || drawerOpen) return;
+        if (MuseChatViewer.voiceShouldSend(text)) {
+            if (homeRecognizer != null) {
+                homeListening = false;
+                try { homeRecognizer.cancel(); }
+                catch (Exception ignored) {}
+                handler.postDelayed(homeRestart, 100);
+            }
+            showHomeVoice(text);
+            new Thread(() -> {
+                String detail = FelisInbox
+                        .postReplyStatus(this, text);
+                handler.post(() -> {
+                    showHomeVoice(detail.isEmpty()
+                            ? "送ったよ、ゆうき"
+                            : "送信できなかったよ");
+                    handler.postDelayed(() -> {
+                        homeVoiceShowing = false;
+                        refreshBubbles();
+                    }, 3000);
+                });
+            }, "home-voice-send").start();
+        } else if (!text.isEmpty()) {
+            homeVoiceShowing = false;
+            refreshBubbles();
+        }
+    }
+
+    private void startHomeListening() {
+        if (!resumed || drawerOpen || homeListening
+                || homeYieldActive()
+                || FelisInbox.isXxxOpen()) return;
+        if (homeRecognizer == null) {
+            if (android.os.Build.VERSION.SDK_INT >= 31
+                    && android.speech.SpeechRecognizer
+                            .isOnDeviceRecognitionAvailable(
+                                    this)) {
+                homeRecognizer = android.speech
+                        .SpeechRecognizer
+                        .createOnDeviceSpeechRecognizer(
+                                getApplicationContext());
+            } else if (android.speech.SpeechRecognizer
+                    .isRecognitionAvailable(this)) {
+                homeRecognizer = android.speech
+                        .SpeechRecognizer
+                        .createSpeechRecognizer(
+                                getApplicationContext());
+            }
+            if (homeRecognizer == null) return;
+            homeRecognizer.setRecognitionListener(
+                    new android.speech
+                            .RecognitionListener() {
+                @Override public void onReadyForSpeech(
+                        Bundle params) {}
+                @Override public void onBeginningOfSpeech() {}
+                @Override public void onRmsChanged(
+                        float db) {}
+                @Override public void onBufferReceived(
+                        byte[] buffer) {}
+                @Override public void onEndOfSpeech() {}
+                @Override public void onPartialResults(
+                        Bundle partial) {
+                    java.util.ArrayList<String> list =
+                            partial == null ? null
+                            : partial.getStringArrayList(
+                                    android.speech
+                                            .SpeechRecognizer
+                                            .RESULTS_RECOGNITION);
+                    String text = list == null
+                            || list.isEmpty()
+                            || list.get(0) == null
+                            ? "" : list.get(0).trim();
+                    if (text.isEmpty()
+                            || text.equals(homePartial)) {
+                        return;
+                    }
+                    homePartial = text;
+                    homeErrorStreak = 0;
+                    showHomeVoice(homeBuffer.toString()
+                            + homePartial);
+                    scheduleHomeSilenceSend();
+                }
+                @Override public void onResults(
+                        Bundle results) {
+                    homeListening = false;
+                    String text = MuseChatViewer
+                            .voiceCorrect(MuseChatViewer
+                                    .voicePickBest(
+                                            results == null
+                                                    ? null
+                                                    : results
+                                                            .getStringArrayList(
+                                                                    android.speech
+                                                                            .SpeechRecognizer
+                                                                            .RESULTS_RECOGNITION),
+                                            results == null
+                                                    ? null
+                                                    : results
+                                                            .getFloatArray(
+                                                                    android.speech
+                                                                            .SpeechRecognizer
+                                                                            .CONFIDENCE_SCORES)));
+                    homePartial = "";
+                    if (!text.isEmpty()) {
+                        homeBuffer.append(text);
+                        homeErrorStreak = 0;
+                        showHomeVoice(
+                                homeBuffer.toString());
+                        scheduleHomeSilenceSend();
+                    }
+                    handler.postDelayed(homeRestart, 100);
+                }
+                @Override public void onError(int error) {
+                    homeListening = false;
+                    if (!resumed || drawerOpen) return;
+                    long delay;
+                    switch (error) {
+                        case android.speech.SpeechRecognizer
+                                .ERROR_NO_MATCH:
+                        case android.speech.SpeechRecognizer
+                                .ERROR_SPEECH_TIMEOUT:
+                            if (homeBuffer.length() > 0) {
+                                scheduleHomeSilenceSend();
+                            }
+                            delay = MuseChatViewer
+                                    .voiceRestartDelay(
+                                            homeErrorStreak++);
+                            break;
+                        case android.speech.SpeechRecognizer
+                                .ERROR_RECOGNIZER_BUSY:
+                            delay = 900;
+                            break;
+                        case android.speech.SpeechRecognizer
+                                .ERROR_INSUFFICIENT_PERMISSIONS:
+                            return;
+                        default:
+                            delay = 3_000;
+                            break;
+                    }
+                    handler.postDelayed(homeRestart, delay);
+                }
+                @Override public void onEvent(int type,
+                        Bundle params) {}
+            });
+        }
+        Intent intent = new Intent(android.speech
+                .RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_LANGUAGE_MODEL, android.speech
+                .RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_LANGUAGE, "ja-JP");
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_PARTIAL_RESULTS, true);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_MAX_RESULTS, 5);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_PREFER_OFFLINE, true);
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            intent.putExtra(android.speech
+                    .RecognizerIntent
+                    .EXTRA_BIASING_STRINGS,
+                    MuseChatViewer.VOICE_BIAS_WORDS);
+            intent.putExtra(android.speech
+                    .RecognizerIntent
+                    .EXTRA_ENABLE_FORMATTING,
+                    android.speech.RecognizerIntent
+                            .FORMATTING_OPTIMIZE_QUALITY);
+        }
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                900L);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                600L);
+        intent.putExtra(android.speech.RecognizerIntent
+                .EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                0L);
+        try {
+            homeRecognizer.startListening(intent);
+            homeListening = true;
+        } catch (Exception e) {
+            homeListening = false;
+            handler.postDelayed(homeRestart, 1_500);
+        }
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         CrashLog.install(this);
@@ -172,10 +459,12 @@ public class LauncherActivity extends Activity {
         handler.post(clockTick);
         startBreathing();
         scheduleBlink();
+        if (!drawerOpen) startHomeVoice();
     }
 
     @Override protected void onPause() {
         resumed = false;
+        stopHomeVoice();
         handler.removeCallbacks(clockTick);
         handler.removeCallbacks(blinkTick);
         stopBreathing();
@@ -300,6 +589,7 @@ public class LauncherActivity extends Activity {
         if (!drawerOpen || transitioning) return;
         transitioning = true;
         drawerOpen = false;
+        startHomeVoice();
         rareExpanded = false;
         query = "";
         updateClock();
@@ -525,7 +815,7 @@ public class LauncherActivity extends Activity {
     private void refreshBubbles() {
         int hour = Calendar.getInstance()
                 .get(Calendar.HOUR_OF_DAY);
-        if (felisBubble != null) {
+        if (felisBubble != null && !homeVoiceShowing) {
             felisBubble.setText(felisGreeting(hour));
         }
         if (sakuraBubble != null) {
@@ -787,6 +1077,7 @@ public class LauncherActivity extends Activity {
         if (drawerOpen || transitioning) return;
         transitioning = true;
         drawerOpen = true;
+        stopHomeVoice();
         stopBreathing();
         handler.removeCallbacks(blinkTick);
         LinearLayout root = new LinearLayout(this);

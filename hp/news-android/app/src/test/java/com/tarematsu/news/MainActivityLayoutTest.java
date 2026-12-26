@@ -8112,6 +8112,22 @@ public class MainActivityLayoutTest {
         assertEquals("音声認識の精度",
                 MuseChatViewer.voiceCorrect(
                         "音声 認識 の 精度"));
+        // Adaptive cutoff: final punctuation fast,
+        // incomplete ending waits, else 1.2s.
+        assertEquals(500L,
+                MuseChatViewer.voiceSilenceDelayMs(
+                        "ただいま。"));
+        assertEquals(2000L,
+                MuseChatViewer.voiceSilenceDelayMs(
+                        "今日はね、"));
+        assertEquals(2000L,
+                MuseChatViewer.voiceSilenceDelayMs(
+                        "買い物に行って"));
+        assertEquals(1200L,
+                MuseChatViewer.voiceSilenceDelayMs(
+                        "ただいま"));
+        assertEquals(1200L,
+                MuseChatViewer.voiceSilenceDelayMs(null));
         assertEquals(150L,
                 MuseChatViewer.voiceRestartDelay(0));
         assertEquals(1200L,
