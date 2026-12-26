@@ -146,6 +146,61 @@ describe("felis inbox", () => {
       expect(gets).toBeLessThanOrEqual(6);
     });
 
+  it("shares one poll refresh across concurrent readers",
+    async () => {
+      // 2026-12-27 CPU fix: concurrent long-polls share
+      // the isolate cache, so a second reader inside the
+      // tick window adds no head/get of its own.
+      const store = new Map<string, unknown>();
+      const versions = new Map<string, number>();
+      let gets = 0;
+      let heads = 0;
+      const bucket = {
+        async get(key: string) {
+          gets += 1;
+          const value = store.get(key);
+          return value === undefined ? null : {
+            text: async () => value as string,
+            body: value,
+            etag: String(versions.get(key) ?? 0),
+          };
+        },
+        async head(key: string) {
+          heads += 1;
+          return store.has(key)
+            ? { etag: String(versions.get(key) ?? 0) }
+            : null;
+        },
+        async put(key: string, value: unknown) {
+          store.set(key, value);
+          versions.set(key, (versions.get(key) ?? 0) + 1);
+        },
+        async delete(key: string) {
+          store.delete(key);
+          versions.set(key, (versions.get(key) ?? 0) + 1);
+        },
+      };
+      const env = { DATA_BUCKET: bucket } as unknown as Env;
+      await receiveFelisInbox(
+        post({ id: "seed", text: "既存" }), env);
+      gets = 0;
+      heads = 0;
+      const [a, b] = await Promise.all([
+        readFelisInbox(get(0), env),
+        readFelisInbox(get(0), env),
+      ]);
+      expect(((await a.json()) as {
+        messages: Array<{ id: string }>;
+      }).messages.map(m => m.id)).toEqual(["seed"]);
+      expect(((await b.json()) as {
+        messages: Array<{ id: string }>;
+      }).messages.map(m => m.id)).toEqual(["seed"]);
+      // One shared refresh: state head+get once (voice is
+      // not requested without vafter).
+      expect(heads).toBe(1);
+      expect(gets).toBe(1);
+    });
+
   it("queues phone replies separately from the inbox", async () => {
     const env = makeEnv();
     const replyPost = (body: unknown) => new Request(

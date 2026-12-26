@@ -144,39 +144,88 @@ interface FelisInboxState {
 // etag older than the value, so the next tick reloads
 // once extra — never stale. Buckets without head (test
 // mocks) fall back to reloading every tick as before.
+//
+// The cache is isolate-shared, not per-request
+// (2026-12-27): phone, tablet bridge, and relay hold
+// ~17 concurrent long-polls on average, and each one
+// head()ing every 300ms plus re-parsing the full state
+// on every change kept exceededCpu errors coming
+// (181 sampled/24h, latest that morning) even after
+// the per-request etag fix. Concurrent polls now share
+// one head/parse per key per tick window; a check
+// younger than 250ms is reused outright, and an
+// in-flight refresh is awaited instead of duplicated.
+// Read paths never mutate the cached values (they
+// filter/map into new arrays), so sharing is safe.
+// The bucket identity guards test mocks and any future
+// bucket swap from serving another bucket's value.
 interface PollCache<T> {
+  bucket: unknown;
   etag: string | null;
   value: T | null;
   loaded: boolean;
+  checkedAt: number;
+  inflight: Promise<T> | null;
 }
 
+const sharedPollCaches = new Map<string, PollCache<unknown>>();
+
 function makePollCache<T>(): PollCache<T> {
-  return { etag: null, value: null, loaded: false };
+  // Retained for call-site shape; the shared map below
+  // is the actual cache (see pollRefresh).
+  return {
+    bucket: null, etag: null, value: null,
+    loaded: false, checkedAt: 0, inflight: null,
+  };
 }
 
 async function pollRefresh<T>(
-  env: Env, key: string, cache: PollCache<T>,
+  env: Env, key: string, _cache: PollCache<T>,
   load: () => Promise<T>,
 ): Promise<T> {
   const bucket = env.DATA_BUCKET;
   if (!bucket || typeof bucket.head !== "function") {
     return load();
   }
-  let etag: string | null;
-  try {
-    const head = await bucket.head(key);
-    etag = head ? head.etag : null;
-  } catch {
-    return load();
+  let cache = sharedPollCaches.get(key) as
+    PollCache<T> | undefined;
+  if (!cache || cache.bucket !== bucket) {
+    cache = {
+      bucket, etag: null, value: null,
+      loaded: false, checkedAt: 0, inflight: null,
+    };
+    sharedPollCaches.set(key, cache as PollCache<unknown>);
   }
-  if (cache.loaded && cache.etag === etag) {
+  if (cache.loaded
+      && Date.now() - cache.checkedAt < 250) {
     return cache.value as T;
   }
-  const value = await load();
-  cache.etag = etag;
-  cache.value = value;
-  cache.loaded = true;
-  return value;
+  if (cache.inflight) return cache.inflight;
+  const entry = cache;
+  entry.inflight = (async () => {
+    let etag: string | null;
+    try {
+      const head = await bucket.head(key);
+      etag = head ? head.etag : null;
+    } catch {
+      return load();
+    }
+    entry.checkedAt = Date.now();
+    if (entry.loaded && entry.etag === etag) {
+      return entry.value as T;
+    }
+    const value = await load();
+    entry.etag = etag;
+    entry.value = value;
+    entry.loaded = true;
+    entry.checkedAt = Date.now();
+    return value;
+  })();
+  try {
+    return await entry.inflight;
+  } finally {
+    entry.inflight = null;
+  }
 }
 
 async function loadState(
