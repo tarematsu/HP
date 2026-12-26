@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  estimateNeurons, extractLine, generateSakuraLine,
+  estimateNeurons, extractJevRoute, extractLine,
+  generateSakuraLine,
   parseSakuraLine, readWorkersAiUsage,
   validWorkersAiUsage,
 } from "../src/sakura_line";
@@ -129,6 +130,34 @@ describe("sakura line", () => {
         day: "2026-12-27", neurons: -1,
       })).toBeNull();
     });
+
+  it("jev route mode decides workers vs muse", async () => {
+    expect(parseSakuraLine({ jev_route: "富士山の高さは？" })
+      ?.jevRoute).toBe("富士山の高さは？");
+    expect(parseSakuraLine({ jev_route: "" })).toBeNull();
+    expect(extractJevRoute({ answers: { route: {
+      choice: "workers", confidence: 0.93,
+      probabilities: { workers: 0.97, muse: 0.03 },
+    } } })?.route).toBe("workers");
+    expect(extractJevRoute({ result: { answers: { route: {
+      choice: "muse", confidence: 0.6,
+      probabilities: { workers: 0.4, muse: 0.6 },
+    } } } })?.confidence).toBe(0.6);
+    expect(extractJevRoute({})).toBeNull();
+    const seen: unknown[] = [];
+    const env = fakeEnv({ answers: { route: {
+      choice: "workers", confidence: 0.93,
+      probabilities: { workers: 0.97, muse: 0.03 },
+    } } }, seen);
+    const res = await generateSakuraLine(
+      post({ jev_route: "富士山の高さは？" }), env);
+    expect(res.status).toBe(200);
+    const body = await res.json() as Record<string, unknown>;
+    expect(body.route).toBe("workers");
+    expect(body.confidence).toBe(0.93);
+    expect((seen[0] as { model: string }).model)
+      .toBe("typesafe/jev");
+  });
 
   it("503s without the AI binding, 502s on empty output",
     async () => {

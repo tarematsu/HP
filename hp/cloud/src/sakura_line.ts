@@ -126,6 +126,7 @@ const MAX_TOTAL_CHARS = 24000;
 interface ChatMessage { role: string; content: string; }
 
 export interface SakuraLineRequest {
+  jevRoute: string | null;
   model: SakuraModel;
   messages: ChatMessage[];
   temperature: number;
@@ -140,6 +141,19 @@ export function parseSakuraLine(
   if (!body || typeof body !== "object"
       || Array.isArray(body)) return null;
   const record = body as Record<string, unknown>;
+  // Jev routing mode: {jev_route: "<candidate text>"}.
+  // Only bridge-prefiltered simple-lookup candidates are
+  // ever sent; the choice answer decides workers vs muse.
+  if (record.jev_route !== undefined) {
+    const text = record.jev_route;
+    if (typeof text !== "string" || !text.trim()
+        || text.length > 200) return null;
+    return {
+      jevRoute: text, model: SAKURA_DEFAULT_MODEL,
+      messages: [], temperature: 0, maxTokens: 16,
+      totalChars: text.length, full: false,
+    };
+  }
   const model = record.model === undefined
     ? SAKURA_DEFAULT_MODEL
     : record.model;
@@ -176,6 +190,7 @@ export function parseSakuraLine(
   const maxTokens = Math.min(full ? 512 : 160,
     Math.max(16, Math.round(maxTokensRaw)));
   return {
+    jevRoute: null,
     model: model as SakuraModel, messages, temperature,
     maxTokens, totalChars, full,
   };
@@ -279,6 +294,101 @@ function usageTokens(result: unknown): {
   return { prompt, completion };
 }
 
+// Jev (typesafe/jev) route decision. Billed through
+// prepaid AI Gateway credits, not the free neuron
+// allowance; without credits the call fails and the
+// bridge hands the message to Muse. A fixed neuron
+// reserve in the shared guard bounds daily volume.
+export const JEV_ROUTE_NEURONS = 5;
+
+export function extractJevRoute(result: unknown): {
+  route: string; confidence: number;
+  probabilities: Record<string, number>;
+} | null {
+  if (!result || typeof result !== "object") return null;
+  const record = result as Record<string, unknown>;
+  // Binding may wrap the body in a result envelope.
+  const body = (record.answers ? record
+    : record.result) as Record<string, unknown> | undefined;
+  const answers = body?.answers as
+    Record<string, unknown> | undefined;
+  const route = answers?.route as
+    Record<string, unknown> | undefined;
+  if (!route || (route.choice !== "workers"
+      && route.choice !== "muse")) return null;
+  const confidence = Number(route.confidence);
+  const probs: Record<string, number> = {};
+  const raw = route.probabilities as
+    Record<string, unknown> | undefined;
+  for (const key of ["workers", "muse"]) {
+    const value = Number(raw?.[key]);
+    if (Number.isFinite(value)) probs[key] = value;
+  }
+  return {
+    route: route.choice,
+    confidence: Number.isFinite(confidence)
+      ? confidence : (probs[route.choice] ?? 0),
+    probabilities: probs,
+  };
+}
+
+async function jevRoute(
+  text: string, env: Env,
+): Promise<Response> {
+  if (!guardReserve(JEV_ROUTE_NEURONS, new Date())) {
+    return json({ error: "daily neuron budget" },
+      { status: 429 });
+  }
+  const started = Date.now();
+  let result: unknown;
+  try {
+    result = await env.AI!.run("typesafe/jev" as never, {
+      state: text,
+      questions: {
+        route: {
+          type: "choice",
+          instructions:
+            "このメッセージは単純な調べ物として"
+            + "軽量AIが答えてよいか、それとも"
+            + "本担当が扱うべきか判定する",
+          criteria: {
+            workers: "一般知識・計算・言い換え・翻訳など"
+              + "単純な調べ物で、個人情報・家のこと・"
+              + "支払い・作業依頼・最新情報を含まない",
+            muse: "作業依頼・個人情報・家のこと・支払い・"
+              + "最新情報・雑談・感情・少しでも迷うもの",
+          },
+        },
+      },
+    } as never);
+  } catch (error) {
+    guardSettle(JEV_ROUTE_NEURONS, 0);
+    return json({ error: "jev unavailable",
+      detail: error instanceof Error
+        ? error.message.slice(0, 200)
+        : String(error).slice(0, 200) },
+      { status: 502 });
+  }
+  const decision = extractJevRoute(result);
+  if (!decision) {
+    guardSettle(JEV_ROUTE_NEURONS, 0);
+    return json({ error: "jev bad answer" },
+      { status: 502 });
+  }
+  const usageDay = new Date().toISOString().slice(0, 10);
+  const dayUsage = await recordWorkersAiUsage(
+    env, usageDay, JEV_ROUTE_NEURONS);
+  return json({
+    ok: true, route: decision.route,
+    confidence: decision.confidence,
+    probabilities: decision.probabilities,
+    model: "typesafe/jev",
+    ms: Date.now() - started,
+    neurons_est: JEV_ROUTE_NEURONS,
+    workers_ai_day_neurons: dayUsage?.neurons ?? null,
+  });
+}
+
 export async function generateSakuraLine(
   request: Request,
   env: Env,
@@ -297,6 +407,9 @@ export async function generateSakuraLine(
   if (!env.AI) {
     return json({ error: "workers ai unavailable" },
       { status: 503 });
+  }
+  if (parsed.jevRoute !== null) {
+    return jevRoute(parsed.jevRoute, env);
   }
   const reserved = estimateNeurons(
     parsed.model, parsed.totalChars, parsed.maxTokens);
