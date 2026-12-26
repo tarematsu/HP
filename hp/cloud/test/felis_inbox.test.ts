@@ -203,6 +203,34 @@ describe("felis inbox", () => {
       .toEqual(["user:質問", "felis:答え", "user:アプリから"]);
   });
 
+  it("bridge heartbeat + relay claim (tablet-off)",
+      async () => {
+    const env = makeEnv();
+    const replyPost = (body: unknown) => new Request(
+      "https://example.test/v1/felis-inbox/reply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    await receiveFelisInbox(
+      post({ bridgeHeartbeat: true, ts: 123456 }), env);
+    await receiveFelisReply(
+      replyPost({ id: "r1", text: "聞こえる？" }), env);
+    const denied = await receiveFelisReply(
+      replyPost({ claimSeq: 1, claimedBy: "relay" }), env);
+    expect(denied.status).toBe(403);
+    const claimed = await (await receiveFelisReply(
+      replyPost({ claimSeq: 1, claimedBy: "relay" }), env,
+      { jobToken: true })).json() as { claimed?: number };
+    expect(claimed.claimed).toBe(1);
+    const queue = await (await readFelisReplies(new Request(
+      "https://example.test/v1/felis-inbox/reply?after=0"),
+      env)).json() as { bridgeTs: number;
+        messages: Array<{ claimedBy?: string }> };
+    expect(queue.bridgeTs).toBe(123456);
+    expect(queue.messages[0]?.claimedBy).toBe("relay");
+  });
+
   it("keeps Sakura as her own history role", async () => {
     const env = makeEnv();
     await receiveFelisInbox(post(

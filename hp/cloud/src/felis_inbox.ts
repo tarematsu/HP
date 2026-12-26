@@ -72,6 +72,7 @@ const VOICE_KEY = "felis-inbox/voice.json";
 const PARTIAL_KEY = "felis-inbox/partial.json";
 const ACTIVITY_KEY = "felis-inbox/activity.json";
 const REPLY_KEY = "felis-inbox/replies.json";
+const BRIDGE_KEY = "felis-inbox/bridge.json";
 const ATTACH_INDEX_KEY = "felis-inbox/attachments.json";
 const MAX_MESSAGES = 200;
 // Long replies must never be cut (2026-12-25 report: the
@@ -111,6 +112,13 @@ export interface FelisInboxMessage {
   // the bridge (history only, never forwarded); absent =
   // typed on the phone, to be forwarded into the main chat.
   origin?: string;
+  // Reply-queue only: VM relay claimed this phone message
+  // while the tablet bridge heartbeat was stale
+  // (2026-12-26 tablet-off relay). The bridge skips a
+  // claim younger than 10 minutes; older claims are
+  // forwarded normally so a dead relay cannot eat mail.
+  claimedBy?: string;
+  claimTs?: number;
 }
 
 interface FelisInboxState {
@@ -368,6 +376,19 @@ export async function receiveFelisInbox(
   } catch {
     return json({ error: "invalid json" }, { status: 400 });
   }
+  if (body.bridgeHeartbeat === true) {
+    // Tablet bridge liveness for the VM relay fallback:
+    // fresh heartbeat = bridge owns the reply queue.
+    const ts = typeof body.ts === "number" && body.ts > 0
+      ? body.ts : Date.now();
+    if (env.DATA_BUCKET) {
+      await env.DATA_BUCKET.put(BRIDGE_KEY,
+        JSON.stringify({ ts }), {
+          httpMetadata: { contentType: "application/json" },
+        });
+    }
+    return json({ ok: true, bridgeHeartbeat: true });
+  }
   if (body.activity === true) {
     const ts = typeof body.ts === "number" && body.ts > 0
       ? body.ts : Date.now();
@@ -397,6 +418,29 @@ export async function receiveFelisInbox(
       }
     }
     return json({ ok: true, activity: true, items: items.length });
+  }
+  if (typeof body.claimSeq === "number") {
+    // VM relay claim (job token only): mark one queued
+    // phone message as taken so a revived bridge skips it.
+    if (!options.jobToken) {
+      return json({ error: "job token required" },
+        { status: 403 });
+    }
+    const claimState = await loadState(env, REPLY_KEY);
+    const target = claimState.messages.find(
+      m => m.seq === body.claimSeq);
+    if (!target) {
+      return json({ error: "not found" }, { status: 404 });
+    }
+    target.claimedBy = "relay";
+    target.claimTs = Date.now();
+    if (env.DATA_BUCKET) {
+      await env.DATA_BUCKET.put(REPLY_KEY,
+        JSON.stringify(claimState), {
+          httpMetadata: { contentType: "application/json" },
+        });
+    }
+    return json({ ok: true, claimed: target.seq });
   }
   const id = typeof body.id === "string"
     ? body.id.slice(0, MAX_ID_CHARS) : "";
@@ -688,6 +732,7 @@ export async function readFelisInboxAudio(
 
 export async function receiveFelisReply(
   request: Request, env: Env,
+  options: { jobToken?: boolean } = {},
 ): Promise<Response> {
   let body: Record<string, unknown>;
   try {
@@ -750,7 +795,34 @@ export async function readFelisReplies(
     const messages = state.messages.filter(
       m => !Number.isFinite(after) || m.seq > after);
     if (messages.length > 0 || Date.now() >= deadline) {
-      return json({ seq: state.seq, messages });
+      // Relay fallback signals (2026-12-26): bridge
+      // heartbeat + latest partial/activity/Felis ts, so
+      // the VM relay only takes over when the tablet is
+      // really off and nothing already answered.
+      const [bridgeObj, partial, activity, inbox] =
+        await Promise.all([
+          env.DATA_BUCKET
+            ? env.DATA_BUCKET.get(BRIDGE_KEY).catch(() => null)
+            : Promise.resolve(null),
+          loadPartial(env).catch(() => null),
+          loadActivity(env).catch(() => null),
+          loadState(env).catch(
+            () => ({ seq: 0, messages: [] })),
+        ]);
+      let bridgeTs = 0;
+      try {
+        if (bridgeObj) {
+          const parsed = JSON.parse(
+            await bridgeObj.text()) as { ts?: unknown };
+          bridgeTs = typeof parsed.ts === "number"
+            ? parsed.ts : 0;
+        }
+      } catch { bridgeTs = 0; }
+      const lastFelisTs = inbox.messages.reduce(
+        (max, m) => Math.max(max, m.ts || 0), 0);
+      return json({ seq: state.seq, messages, bridgeTs,
+        partialTs: partial?.ts ?? 0,
+        activityTs: activity?.ts ?? 0, lastFelisTs });
     }
     await new Promise(r => setTimeout(r,
       Math.min(300, deadline - Date.now())));

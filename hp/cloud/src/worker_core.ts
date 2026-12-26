@@ -469,7 +469,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
             && !authorizedAssetsWrite(request, env)
         : !authorizedAssetsWrite(request, env)) return unauthorized();
     return request.method === "POST"
-      ? receiveFelisReply(request, env)
+      ? receiveFelisReply(request, env,
+          { jobToken: authorizedAssetsWrite(request, env) })
       : readFelisReplies(request, env);
   }
 
