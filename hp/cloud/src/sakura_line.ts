@@ -44,6 +44,81 @@ export const SAKURA_DEFAULT_MODEL: SakuraModel =
   "@cf/google/gemma-4-26b-a4b-it";
 
 const DAILY_NEURON_BUDGET = 9500;
+export const WORKERS_AI_FREE_NEURONS = 10000;
+export const WORKERS_AI_USAGE_KEY =
+  "workers-ai-usage/latest.json";
+
+export interface WorkersAiUsage {
+  day: string;
+  neurons: number;
+  limit: number;
+  updatedAt: string;
+}
+
+export function validWorkersAiUsage(
+  value: unknown,
+): WorkersAiUsage | null {
+  if (!value || typeof value !== "object"
+      || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const day = String(record.day ?? "");
+  const neurons = Number(record.neurons);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)
+      || !Number.isFinite(neurons) || neurons < 0) {
+    return null;
+  }
+  const updatedAt = typeof record.updatedAt === "string"
+      && Number.isFinite(Date.parse(record.updatedAt))
+    ? record.updatedAt : new Date(0).toISOString();
+  return {
+    day,
+    neurons: Math.round(neurons * 100) / 100,
+    limit: WORKERS_AI_FREE_NEURONS,
+    updatedAt,
+  };
+}
+
+export async function readWorkersAiUsage(
+  env: Env,
+): Promise<WorkersAiUsage | null> {
+  if (!env.DATA_BUCKET) return null;
+  try {
+    const object = await env.DATA_BUCKET.get(
+      WORKERS_AI_USAGE_KEY);
+    if (!object) return null;
+    return validWorkersAiUsage(
+      JSON.parse(await object.text()) as unknown);
+  } catch {
+    return null;
+  }
+}
+
+// Accumulate today's estimate in R2 for the app header
+// (2026-12-27). Best-effort: a failed write never fails
+// generation; the bridge budget stays authoritative.
+async function recordWorkersAiUsage(
+  env: Env, day: string, delta: number,
+): Promise<WorkersAiUsage | null> {
+  if (!env.DATA_BUCKET || !(delta > 0)) return null;
+  try {
+    const prev = await readWorkersAiUsage(env);
+    const base = prev && prev.day === day
+      ? prev.neurons : 0;
+    const usage: WorkersAiUsage = {
+      day,
+      neurons: Math.round((base + delta) * 100) / 100,
+      limit: WORKERS_AI_FREE_NEURONS,
+      updatedAt: new Date().toISOString(),
+    };
+    await env.DATA_BUCKET.put(
+      WORKERS_AI_USAGE_KEY, JSON.stringify(usage), {
+        httpMetadata: { contentType: "application/json" },
+      });
+    return usage;
+  } catch {
+    return null;
+  }
+}
 const MAX_MESSAGES = 40;
 const MAX_CONTENT_CHARS = 8000;
 const MAX_TOTAL_CHARS = 24000;
@@ -241,6 +316,9 @@ export async function generateSakuraLine(
         usage.prompt, usage.completion)
     : reserved;
   guardSettle(reserved, neurons);
+  const usageDay = new Date().toISOString().slice(0, 10);
+  const dayUsage = await recordWorkersAiUsage(
+    env, usageDay, neurons);
   const line = extractLine(result);
   if (!line) {
     return json({ error: "empty generation",
@@ -256,5 +334,6 @@ export async function generateSakuraLine(
           completion_tokens: usage.completion }
       : null,
     neurons_est: Math.round(neurons * 100) / 100,
+    workers_ai_day_neurons: dayUsage?.neurons ?? null,
   });
 }

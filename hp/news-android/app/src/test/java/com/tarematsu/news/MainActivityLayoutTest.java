@@ -4274,6 +4274,39 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void workersAiUsageParsesAndLabels()
+            throws Exception {
+        long now = java.time.Instant
+                .parse("2026-12-27T03:00:00Z")
+                .toEpochMilli();
+        org.json.JSONObject json = new org.json.JSONObject(
+                "{\"workersAi\":{\"day\":\"2026-12-27\","
+                + "\"neurons\":123.4,\"limit\":10000}}");
+        assertEquals(123.4, MuseChatViewer
+                .parseWorkersAiNeurons(json, now), 0.001);
+        assertEquals("Workers AI 123/10,000",
+                MuseChatViewer.workersAiLabel(123.4));
+        assertEquals("", MuseChatViewer
+                .workersAiLabel(-1));
+        assertEquals(1.234f, MuseChatViewer
+                .workersAiBarFillPercent(123.4), 0.001);
+        assertEquals(100f, MuseChatViewer
+                .workersAiBarFillPercent(20000), 0.001);
+        // Yesterday's stored day reads as 0 today.
+        org.json.JSONObject old = new org.json.JSONObject(
+                "{\"workersAi\":{\"day\":\"2026-12-26\","
+                + "\"neurons\":9000}}");
+        assertEquals(0, MuseChatViewer
+                .parseWorkersAiNeurons(old, now), 0.001);
+        assertEquals(-1, MuseChatViewer
+                .parseWorkersAiNeurons(
+                        new org.json.JSONObject("{}"), now),
+                0.001);
+        assertEquals(-1, MuseChatViewer
+                .parseWorkersAiNeurons(null, now), 0.001);
+    }
+
+    @Test
     public void bubbleWidthLeavesRoomForTimeRight() {
         // Time sits right of every bubble (2026-12-26):
         // cap = screen - padding(24) - time column(48),

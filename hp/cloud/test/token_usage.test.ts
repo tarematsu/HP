@@ -92,6 +92,37 @@ describe("token usage payload", () => {
     });
   });
 
+  it("merges workersAi into the same payload", async () => {
+    const store = new Map<string, string>([
+      ["workers-ai-usage/latest.json", JSON.stringify({
+        day: "2026-12-27", neurons: 321.5,
+        limit: 10000,
+        updatedAt: "2026-12-27T00:00:00.000Z",
+      })],
+    ]);
+    const env = fakeEnv(store);
+    // Workers-only payload still reads (no token push yet).
+    const only = await readTokenUsage(
+      new Request("https://example.test/v1/token-usage"),
+      env);
+    expect(only.status).toBe(200);
+    expect(await only.json()).toMatchObject({
+      workersAi: { neurons: 321.5, limit: 10000 },
+    });
+    await receiveTokenUsage(
+      new Request("https://example.test/v1/token-usage", {
+        method: "POST",
+        body: JSON.stringify({ weekly_percent: 55 }),
+      }), env);
+    const both = await readTokenUsage(
+      new Request("https://example.test/v1/token-usage"),
+      env);
+    expect(await both.json()).toMatchObject({
+      weeklyPercent: 55,
+      workersAi: { day: "2026-12-27", neurons: 321.5 },
+    });
+  });
+
   it("404s before the first push", async () => {
     const env = fakeEnv(new Map());
     const read = await readTokenUsage(

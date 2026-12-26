@@ -440,6 +440,47 @@ final class MuseChatViewer {
     /** Fill of the horizontal 100%-scale bar, clamped
      *  0..100 (2026-12-26 user request: how much of the
      *  full 100% is used, at a glance). */
+    /** Workers AI today (UTC day) from the same payload:
+     *  {workersAi:{day,neurons,limit}}. Returns neurons
+     *  used today, 0 when the stored day already rolled
+     *  over, or -1 when absent/invalid (hide the row).
+     *  Free allocation is 10,000 neurons/day. */
+    static final double WORKERS_AI_FREE_NEURONS = 10000;
+
+    static double parseWorkersAiNeurons(
+            JSONObject json, long nowMs) {
+        if (json == null) return -1;
+        JSONObject usage = json.optJSONObject("workersAi");
+        if (usage == null) return -1;
+        double neurons = usage.optDouble(
+                "neurons", Double.NaN);
+        String day = usage.optString("day", "");
+        if (!Double.isFinite(neurons) || neurons < 0
+                || !day.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            return -1;
+        }
+        String today = java.time.Instant
+                .ofEpochMilli(nowMs)
+                .atZone(java.time.ZoneOffset.UTC)
+                .toLocalDate().toString();
+        return day.equals(today) ? neurons : 0;
+    }
+
+    /** "Workers AI 123/10,000" (rounded neurons). */
+    static String workersAiLabel(double neurons) {
+        if (neurons < 0) return "";
+        return "Workers AI " + Math.round(neurons)
+                + "/10,000";
+    }
+
+    static float workersAiBarFillPercent(double neurons) {
+        if (!Double.isFinite(neurons) || neurons < 0) {
+            return 0f;
+        }
+        return (float) Math.min(100,
+                neurons / WORKERS_AI_FREE_NEURONS * 100);
+    }
+
     static float tokenBarFillPercent(double percent) {
         if (!Double.isFinite(percent) || percent < 0) {
             return 0f;
@@ -483,6 +524,11 @@ final class MuseChatViewer {
     private TextView tokenDateLabel;
     private TextView tokenPercentLabel;
     private LinearLayout tokenGraph;
+    private TextView tokenTitleView;
+    private LinearLayout tokenBottomRow;
+    private TextView workersAiLabel;
+    private LinearLayout workersAiGraph;
+    private double workersAiNeurons = -1;
     private double tokenPercent = -1;
     private String tokenPeriodLabel = "";
     private long tokenFetchedAt;
@@ -1286,10 +1332,10 @@ final class MuseChatViewer {
         tokenBox.setGravity(Gravity.CENTER_VERTICAL);
         tokenBox.setFocusable(false);
         tokenBox.setClickable(false);
-        TextView tokenTitle = tv("トークン使用量", 11,
+        tokenTitleView = tv("トークン使用量", 11,
                 GRAY, true);
-        tokenTitle.setSingleLine(true);
-        tokenBox.addView(tokenTitle,
+        tokenTitleView.setSingleLine(true);
+        tokenBox.addView(tokenTitleView,
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1302,7 +1348,8 @@ final class MuseChatViewer {
                         dp(10));
         graphParams.topMargin = dp(2);
         tokenBox.addView(tokenGraph, graphParams);
-        LinearLayout tokenBottom = row();
+        tokenBottomRow = row();
+        LinearLayout tokenBottom = tokenBottomRow;
         tokenDateLabel = tv("", 10, FAINT, false);
         tokenDateLabel.setSingleLine(true);
         tokenBottom.addView(tokenDateLabel,
@@ -1320,11 +1367,33 @@ final class MuseChatViewer {
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
+        // Workers AI day usage under token usage
+        // (2026-12-27 user request): label + thin bar,
+        // today / 10,000 free neurons.
+        workersAiLabel = tv("", 10, GRAY, true);
+        workersAiLabel.setSingleLine(true);
+        LinearLayout.LayoutParams workersLabelParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        workersLabelParams.topMargin = dp(3);
+        tokenBox.addView(workersAiLabel,
+                workersLabelParams);
+        workersAiGraph = row();
+        workersAiGraph.setGravity(Gravity.CENTER_VERTICAL);
+        workersAiGraph.setBackground(bubbleBg(BORDER));
+        LinearLayout.LayoutParams workersGraphParams =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(6));
+        workersGraphParams.topMargin = dp(1);
+        tokenBox.addView(workersAiGraph,
+                workersGraphParams);
         tokenBox.setContentDescription("トークン使用量");
         tokenBox.setVisibility(View.INVISIBLE);
         LinearLayout.LayoutParams tokenParams =
                 new LinearLayout.LayoutParams(
-                        dp(104),
+                        dp(118),
                         ViewGroup.LayoutParams.WRAP_CONTENT);
         tokenParams.leftMargin = dp(8);
         bar.addView(tokenBox, tokenParams);
@@ -1337,7 +1406,7 @@ final class MuseChatViewer {
             return false;
         });
         root.addView(bar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(78)));
 
         statusView = tv("", 11, FAINT, false);
         statusView.setPadding(dp(14), 0, dp(14), 0);
@@ -1616,8 +1685,22 @@ final class MuseChatViewer {
 
     private void renderTokenUsage() {
         if (tokenBox == null || tokenGraph == null) return;
-        if (tokenPercent < 0) {
+        if (tokenPercent < 0 && workersAiNeurons < 0) {
             tokenBox.setVisibility(View.INVISIBLE);
+            return;
+        }
+        renderWorkersAiUsage();
+        int tokenVis = tokenPercent < 0
+                ? View.GONE : View.VISIBLE;
+        if (tokenTitleView != null) {
+            tokenTitleView.setVisibility(tokenVis);
+        }
+        tokenGraph.setVisibility(tokenVis);
+        if (tokenBottomRow != null) {
+            tokenBottomRow.setVisibility(tokenVis);
+        }
+        if (tokenPercent < 0) {
+            tokenBox.setVisibility(View.VISIBLE);
             return;
         }
         tokenDateLabel.setText(tokenPeriodLabel);
@@ -1647,17 +1730,51 @@ final class MuseChatViewer {
         tokenBox.setVisibility(View.VISIBLE);
     }
 
+    private void renderWorkersAiUsage() {
+        if (workersAiLabel == null
+                || workersAiGraph == null) return;
+        int vis = workersAiNeurons < 0
+                ? View.GONE : View.VISIBLE;
+        workersAiLabel.setVisibility(vis);
+        workersAiGraph.setVisibility(vis);
+        if (workersAiNeurons < 0) return;
+        workersAiLabel.setText(
+                workersAiLabel(workersAiNeurons));
+        double share = workersAiNeurons
+                / WORKERS_AI_FREE_NEURONS * 100;
+        int color = share >= 95
+                ? Color.rgb(235, 87, 87)
+                : share >= 80
+                        ? Color.rgb(240, 165, 60) : BLUE;
+        workersAiLabel.setTextColor(color);
+        workersAiGraph.removeAllViews();
+        float fill = workersAiBarFillPercent(
+                workersAiNeurons);
+        View fillView = new View(activity);
+        fillView.setBackground(bubbleBg(color));
+        workersAiGraph.addView(fillView,
+                new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.MATCH_PARENT,
+                        fill));
+        View rest = new View(activity);
+        workersAiGraph.addView(rest,
+                new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.MATCH_PARENT,
+                        100f - fill));
+    }
+
     /** Fetch token usage at most every 10 minutes
      *  while the tab is entered; failures keep the last
      *  value (or stay hidden). Paired-device GET of the
      *  same R2 payload the Web panel reads; no D1. */
     private void refreshTokenUsage() {
         long now = System.currentTimeMillis();
-        if (now - tokenFetchedAt < 10 * 60_000) return;
+        if (now - tokenFetchedAt < 2 * 60_000) return;
         tokenFetchedAt = now;
         final int gen = generation;
         new Thread(() -> {
             double percent = -1;
+            double workersNeurons = -1;
             String periodLabel = "";
             double[] dailyTotals = new double[0];
             try {
@@ -1699,6 +1816,11 @@ final class MuseChatViewer {
                             periodLabel =
                                     parseTokenResetLabel(
                                             parsed);
+                            workersNeurons =
+                                    parseWorkersAiNeurons(
+                                            parsed,
+                                            System
+                                              .currentTimeMillis());
                         }
                     } finally {
                         conn.disconnect();
@@ -1708,13 +1830,15 @@ final class MuseChatViewer {
                 // Keep last value / stay hidden.
                 return;
             }
-            if (percent < 0) return;
+            if (percent < 0 && workersNeurons < 0) return;
             final double value = percent;
+            final double workersValue = workersNeurons;
             final String label = periodLabel;
             final double[] totals = dailyTotals;
             handler.post(() -> {
                 if (!visible || gen != generation) return;
                 tokenPercent = value;
+                workersAiNeurons = workersValue;
                 tokenPeriodLabel = label;
                 renderTokenUsage();
             });

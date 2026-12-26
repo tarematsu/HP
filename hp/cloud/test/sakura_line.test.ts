@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   estimateNeurons, extractLine, generateSakuraLine,
-  parseSakuraLine,
+  parseSakuraLine, readWorkersAiUsage,
+  validWorkersAiUsage,
 } from "../src/sakura_line";
 import type { Env } from "../src/sources";
 
@@ -89,6 +90,44 @@ describe("sakura line", () => {
       expect(call.inputs.chat_template_kwargs)
         .toEqual({ enable_thinking: false });
       expect(call.inputs.max_tokens).toBe(80);
+    });
+
+  it("persists day neurons to R2 for the app header",
+    async () => {
+      const store = new Map<string, string>();
+      const env = {
+        AI: {
+          run: async () => ({
+            response: "まあ、悪くないね。",
+            usage: { prompt_tokens: 1500,
+              completion_tokens: 20 },
+          }),
+        },
+        DATA_BUCKET: {
+          get: async (key: string) => {
+            const value = store.get(key);
+            return value === undefined ? null
+              : { text: async () => value };
+          },
+          put: async (key: string, value: string) => {
+            store.set(key, value);
+          },
+        },
+      } as unknown as Env;
+      const res = await generateSakuraLine(
+        post({ messages: MESSAGES }), env);
+      expect(res.status).toBe(200);
+      const body = await res.json() as
+        Record<string, unknown>;
+      const usage = await readWorkersAiUsage(env);
+      expect(usage?.neurons).toBeCloseTo(
+        Number(body.neurons_est), 2);
+      expect(usage?.limit).toBe(10000);
+      expect(body.workers_ai_day_neurons)
+        .toBeCloseTo(Number(body.neurons_est), 2);
+      expect(validWorkersAiUsage({
+        day: "2026-12-27", neurons: -1,
+      })).toBeNull();
     });
 
   it("503s without the AI binding, 502s on empty output",

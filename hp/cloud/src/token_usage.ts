@@ -1,4 +1,7 @@
 import { json } from "./http";
+import {
+  readWorkersAiUsage, type WorkersAiUsage,
+} from "./sakura_line";
 import { etagJsonResponse } from "./response";
 import type { Env } from "./sources";
 
@@ -184,15 +187,28 @@ export async function readTokenUsage(
   request: Request,
   env: Env,
 ): Promise<Response> {
+  // Workers AI day usage rides the same payload
+  // (2026-12-27): the app header shows both bars from
+  // one paired-device GET, no extra fetch or D1 rows.
+  const workersAi: WorkersAiUsage | null =
+    await readWorkersAiUsage(env);
   if (env.DATA_BUCKET) {
     try {
       const object = await env.DATA_BUCKET.get(R2_KEY);
       if (object) {
         const payload = validStoredPayload(
           JSON.parse(await object.text()) as unknown);
-        if (payload) return etagJsonResponse(request, payload);
+        if (payload) {
+          return etagJsonResponse(request, {
+            ...payload,
+            ...(workersAi ? { workersAi } : {}),
+          });
+        }
       }
-    } catch { /* fall through to 404 */ }
+    } catch { /* fall through */ }
+  }
+  if (workersAi) {
+    return etagJsonResponse(request, { workersAi });
   }
   return json({ error: "no token usage" }, { status: 404 });
 }
