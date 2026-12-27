@@ -4254,6 +4254,28 @@ public class MainActivityLayoutTest {
         // (2026-12-27: bare title was unreadable).
         assertTrue(detailedText.contains(
                 "Muse2：修正（0秒経過）\n　いま：実行中"));
+        // Duplicate task ids collapse to the first row;
+        // unknown (0) and future started hide elapsed
+        // instead of showing another job's time / 0秒
+        // (2026-12-28 identity redesign).
+        org.json.JSONArray dup = new org.json.JSONArray(
+                "[{\"id\":\"same\",\"title\":\"Muse1：本物\","
+                + "\"started\":" + (now - 60_000L) + "},"
+                + "{\"id\":\"same\",\"title\":\"Muse1：別作業\","
+                + "\"started\":" + now + "},"
+                + "{\"id\":\"replay\",\"title\":\"Muse2\","
+                + "\"started\":0},"
+                + "{\"id\":\"skew\",\"title\":\"Muse3\","
+                + "\"started\":" + (now + 3_600_000L) + "}]");
+        java.util.List<MuseChatViewer.WorkItem> dupItems =
+                MuseChatViewer.parseActivity(dup);
+        assertEquals(3, dupItems.size());
+        String dupText = MuseChatViewer.activityPanelText(
+                dupItems, now);
+        assertTrue(dupText.contains("Muse1：本物（1分経過）"));
+        assertFalse(dupText.contains("別作業"));
+        assertTrue(dupText.contains("Muse2\n"));
+        assertTrue(dupText.contains("Muse3\n"));
         assertFalse(labelText.contains("フェリス"));
         assertFalse(labelText.contains("サブ作業"));
     }

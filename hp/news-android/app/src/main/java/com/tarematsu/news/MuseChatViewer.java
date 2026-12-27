@@ -278,14 +278,21 @@ final class MuseChatViewer {
     static List<WorkItem> parseActivity(JSONArray array) {
         List<WorkItem> items = new ArrayList<>();
         if (array == null) return items;
+        // One row per task id (2026-12-28): a duplicated
+        // id would show the same job twice, possibly with
+        // another job's title/time; first wins.
+        java.util.Set<String> seenIds =
+                new java.util.HashSet<>();
         for (int i = 0; i < array.length()
                 && items.size() < 32; i++) {
             JSONObject item = array.optJSONObject(i);
             if (item == null) continue;
             String title = item.optString("title", "").trim();
             if (title.isEmpty()) continue;
+            String id = item.optString("id", "");
+            if (!id.isEmpty() && !seenIds.add(id)) continue;
             items.add(new WorkItem(
-                    item.optString("id", ""), title,
+                    id, title,
                     item.optString("state", "").trim(),
                     item.optString("detail", "").trim(),
                     item.optLong("started", 0)));
@@ -296,6 +303,14 @@ final class MuseChatViewer {
     /** Concrete elapsed label: "45秒経過" / "11分経過" /
      *  "2時間15分経過" (2026-12-25 user request: no vague
      *  開始直後 / bare 分). */
+    /** Elapsed is shown only for a plausible start:
+     *  unknown (0, e.g. bridge-restart replay) or a
+     *  future stamp (tablet/phone clock skew) would
+     *  otherwise read as a stuck/wrong 0秒 (2026-12-28). */
+    static boolean elapsedVisible(long started, long nowMs) {
+        return started > 0 && started <= nowMs + 60_000;
+    }
+
     static String elapsedLabel(long started, long nowMs) {
         long seconds = Math.max(0,
                 (nowMs - started) / 1_000);
@@ -351,7 +366,7 @@ final class MuseChatViewer {
         for (int i = 0; i < shown; i++) {
             WorkItem item = items.get(i);
             out.append("\n").append(workTitle(item));
-            if (item.started > 0) {
+            if (elapsedVisible(item.started, nowMs)) {
                 out.append("（")
                         .append(elapsedLabel(
                                 item.started, nowMs))
@@ -1439,7 +1454,8 @@ final class MuseChatViewer {
                     new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             1f));
-            if (item.started > 0) {
+            if (elapsedVisible(item.started,
+                    System.currentTimeMillis())) {
                 TextView elapsed = tv(elapsedLabel(
                         item.started,
                         System.currentTimeMillis()),
