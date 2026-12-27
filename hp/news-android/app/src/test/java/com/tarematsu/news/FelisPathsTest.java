@@ -75,7 +75,7 @@ public class FelisPathsTest {
     }
 
     @Test
-    public void notificationHasNoReplyActionAndPrivateBody()
+    public void notificationReplyActionAndPrivateBody()
             throws Exception {
         callPrivate("notifyMessage",
                 new Class<?>[] {Context.class, String.class},
@@ -91,8 +91,16 @@ public class FelisPathsTest {
         assertEquals("新しいメッセージ",
                 child.publicVersion.extras.getCharSequence(
                         Notification.EXTRA_TEXT).toString());
-        assertTrue(child.actions == null
-                || child.actions.length == 0);
+        // Reply action restored 2026-12-28: one action
+        // carrying a RemoteInput for the main chat.
+        assertNotNull(child.actions);
+        assertEquals(1, child.actions.length);
+        assertEquals("返信",
+                child.actions[0].title.toString());
+        assertNotNull(child.actions[0].getRemoteInputs());
+        assertEquals(FelisReplyActivity.KEY_REPLY_TEXT,
+                child.actions[0].getRemoteInputs()[0]
+                        .getResultKey());
         // Tap target: trampoline, not MainActivity directly.
         Intent tap = shadowOf(child.contentIntent)
                 .getSavedIntent();
@@ -106,8 +114,12 @@ public class FelisPathsTest {
         assertNotNull(summary);
         assertTrue((summary.flags
                 & Notification.FLAG_GROUP_SUMMARY) != 0);
-        assertTrue(summary.actions == null
-                || summary.actions.length == 0);
+        assertNotNull(summary.actions);
+        assertEquals(1, summary.actions.length);
+        // Outbox persists before posting.
+        FelisInbox.enqueueReply(context(), "通知から返信");
+        assertTrue(FelisInbox.pendingOutboxTexts(context())
+                .contains("通知から返信"));
     }
 
     @Test

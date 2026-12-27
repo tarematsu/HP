@@ -250,18 +250,21 @@ check "muse app package" "com.facebook.aura" MainActivity.java present
 check "felis tab button" "openMuseApp()" MainActivity.java present
 check "no chat viewer" "MuseChatViewer" MainActivity.java absent
 check "no chat preload" "preloadChatCache" MainActivity.java absent
-check "no reply send" "postReplyStatus" FelisInbox.java absent
-check "no outbox" "drainOutbox" FelisInbox.java absent
+check "reply send" "postReplyStatus" FelisInbox.java present
+check "reply outbox drain" "drainOutbox" FelisInbox.java present
 check "realtime poll" "pollOnce(context)" FelisInbox.java present
 check "voice stream vafter2" "vafter" FelisInbox.java present
 check "audio-only no notify2" "isAudioOnly(rawText)" FelisInbox.java present
 check "notification plain text" "notificationText" FelisInbox.java present
+check "notification reply action" "replyAction(context" FelisInbox.java present
+check "notification reply outbox" "drainOutbox" FelisInbox.java present
+check "notification reply activity" "FelisReplyActivity" FelisInbox.java present
 if grep -q "category.HOME" app/src/main/AndroidManifest.xml; then
   echo "FAIL launcher HOME still present"; fail=1
 else
   echo "ok   no launcher HOME"
 fi
-for gone in MuseChatViewer.java LauncherActivity.java ChatAttachments.java ChatMarkdown.java FelisReplyActivity.java; do
+for gone in MuseChatViewer.java LauncherActivity.java ChatAttachments.java ChatMarkdown.java; do
   if [ -e "$src/$gone" ]; then echo "FAIL deleted file present $gone"; fail=1; else echo "ok   deleted $gone"; fi
 done
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"

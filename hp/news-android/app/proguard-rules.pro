@@ -23,6 +23,7 @@
 # script now gates on every manifest component name
 # surviving in the dex.
 -keep class com.tarematsu.news.FelisNotificationActivity { *; }
+-keep class com.tarematsu.news.FelisReplyActivity { *; }
 -keep class com.tarematsu.news.ApkProvider { *; }
 -keep class com.tarematsu.news.RefreshJobService { *; }
 -keep class com.tarematsu.news.MailIdleService { *; }

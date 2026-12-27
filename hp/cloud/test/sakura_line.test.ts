@@ -229,8 +229,7 @@ describe("sakura line", () => {
       const sakura = [...store.entries()]
         .filter(([k]) => k.startsWith(WORKERS_AI_LOG_PREFIX))
         .flatMap(([, v]) => {
-          const rows = JSON.parse(v)
-            as Record<string, unknown>[];
+          const rows = JSON.parse(v) as Record<string, unknown>[];
           return rows;
         })
         .find((l) => l.kind === "sakura-tsukkomi");

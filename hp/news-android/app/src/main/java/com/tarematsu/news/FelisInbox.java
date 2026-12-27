@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.RemoteInput;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -29,8 +30,10 @@ import java.util.function.BooleanSupplier;
  * (2026-12-28 user request): long-poll the cloud
  * inbox for NEW messages after the saved cursor
  * (no chat history loaded), notify + speak each
- * with chibi-tts. Tap opens the Muse app.
- * No sending / reply path remains.
+ * with chibi-tts. Tap opens the Muse app; the
+ * notification reply action posts back into the
+ * main chat via the cloud reply queue (restored
+ * 2026-12-28). No chat tab/history.
  */
 final class FelisInbox {
     private static final String PREFS = "felis-inbox";
@@ -44,6 +47,38 @@ final class FelisInbox {
     private static final String KEY_LAST_VOICE_ERROR =
             "lastVoiceError";
     private static final String TAG = "FelisInbox";
+    // Notification-reply outbox: persisted before posting
+    // so a failed/killed attempt retries with the same id
+    // (cloud dedupes) from the resident poll loop. A JSON
+    // queue (not a single slot) so rapid replies cannot
+    // overwrite each other; the pre-1.8.219 single-slot
+    // keys are migrated on read.
+    private static final String KEY_OUTBOX_QUEUE = "outboxQueue";
+    private static final String KEY_OUTBOX_ID = "outboxId";
+    private static final String KEY_OUTBOX_TEXT = "outboxText";
+    // Set while a "送信できなかった" notification is up, so
+    // a later successful retry dismisses exactly that
+    // notification instead of leaving a stale failure (or
+    // cancelling a fresh Felis message).
+    private static final String KEY_OUTBOX_FAILED =
+            "outboxFailedShown";
+    // Last notification-reply outcome, shown in settings
+    // so a dead reply path is diagnosable on device
+    // instead of silent (2026-12-25: reply was dead for
+    // versions with no visible trace anywhere).
+    private static final String KEY_LAST_REPLY_STATUS =
+            "lastReplyStatus";
+
+    static void recordReplyStatus(Context context,
+            String status) {
+        prefs(context).edit().putString(
+                KEY_LAST_REPLY_STATUS, status).apply();
+    }
+
+    static String lastReplyStatus(Context context) {
+        return prefs(context).getString(
+                KEY_LAST_REPLY_STATUS, "");
+    }
 
  
      static final String CHANNEL_ID = "felis-inbox";
@@ -121,6 +156,9 @@ final class FelisInbox {
                         && enabled(context)) {
                     pollOnce(context);
                 }
+                if (Pairing.isPaired(context)) {
+                    drainOutbox(context);
+                }
             } catch (Throwable e) {
                 // An Error must not kill the poll thread and
                 // silently end notification+voice reception.
@@ -144,9 +182,11 @@ final class FelisInbox {
      *  the enabled toggle, reply sending does not. */
     static void checkOnce(Context context) {
         try {
-            if (Pairing.isPaired(context)
-                    && enabled(context)) {
-                pollOnce(context, 0);
+            if (Pairing.isPaired(context)) {
+                if (enabled(context)) {
+                    pollOnce(context, 0);
+                }
+                drainOutbox(context);
             }
         } catch (Exception ignored) {
         }
@@ -845,6 +885,7 @@ final class FelisInbox {
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle()
                         .bigText(text))
+                .addAction(replyAction(context, "child"))
                 .setAutoCancel(true)
                 .setGroup(GROUP_KEY)
                 .setGroupAlertBehavior(
@@ -883,6 +924,7 @@ final class FelisInbox {
                         .setSmallIcon(R.drawable.ic_stat_message)
                         .setContentTitle("フェリス")
                         .setContentText("新しいメッセージ")
+                        .addAction(replyAction(context, "summary"))
                         .setContentIntent(PendingIntent.getActivity(
                                 context, 4401, open,
                                 PendingIntent.FLAG_UPDATE_CURRENT
@@ -904,6 +946,295 @@ final class FelisInbox {
  
  
  
+
+    /** Notification reply (2026-12-24 user request): type
+     *  into the notification, the text goes to the cloud
+     *  reply queue and the tablet bridge posts it into the
+     *  main chat. The PendingIntent must be mutable for
+     *  RemoteInput results to be filled in. It targets an
+     *  activity, not a broadcast receiver: the receiver
+     *  path silently failed to send on the real device
+     *  (2026-12-25 report). */
+    private static Notification.Action replyAction(
+            Context context, String surface) {
+        Intent reply = new Intent(
+                context, FelisReplyActivity.class);
+        reply.setAction(FelisReplyActivity.ACTION_REPLY);
+        // Unique identity per surface: PendingIntent
+        // equality ignores extras, so child/summary/failed
+        // sharing one PI let the RemoteInput fill-in land
+        // on the wrong (already-consumed) intent and the
+        // typed reply never arrived (2026-12-25 report,
+        // still failing after the NoDisplay fix).
+        reply.setData(android.net.Uri.parse(
+                "felis://reply/" + surface));
+        reply.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int requestCode = "summary".equals(surface) ? 4403
+                : "failed".equals(surface) ? 4404 : 4402;
+        PendingIntent pending = PendingIntent.getActivity(
+                context, requestCode, reply,
+                PendingIntent.FLAG_UPDATE_CURRENT
+                        | PendingIntent.FLAG_MUTABLE);
+        RemoteInput input = new RemoteInput.Builder(
+                FelisReplyActivity.KEY_REPLY_TEXT)
+                .setLabel("フェリスに返信")
+                .setAllowFreeFormInput(true)
+                .build();
+        return new Notification.Action.Builder(
+                R.drawable.ic_stat_message, "返信", pending)
+                .addRemoteInput(input)
+                .setAllowGeneratedReplies(false)
+                .setSemanticAction(Notification.Action
+                        .SEMANTIC_ACTION_REPLY)
+                .build();
+    }
+
+    static void notifySending(Context context) {
+        ensureChannel(context);
+        NotificationManager manager = context.getSystemService(
+                NotificationManager.class);
+        if (manager == null) return;
+        postGroupSummary(context, manager);
+        manager.notify(NOTIFICATION_ID,
+                new Notification.Builder(context, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_stat_message)
+                        .setContentTitle("フェリス")
+                        .setContentText("送信中…")
+                        .setGroup(GROUP_KEY)
+                        .setGroupAlertBehavior(
+                                Notification.GROUP_ALERT_CHILDREN)
+                        .setVisibility(
+                                Notification.VISIBILITY_PRIVATE)
+                        .build());
+    }
+
+    static void notifySendFailed(Context context, String text) {
+        notifySendFailed(context, text, "");
+    }
+
+    static void notifySendFailed(
+            Context context, String text, String detail) {
+        ensureChannel(context);
+        NotificationManager manager = context.getSystemService(
+                NotificationManager.class);
+        if (manager == null) return;
+        postGroupSummary(context, manager);
+        manager.notify(NOTIFICATION_ID,
+                new Notification.Builder(context, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_stat_message)
+                        .setContentTitle("フェリス")
+                        .setContentText("送信できなかった"
+                                + (detail.isEmpty() ? ""
+                                        : " (" + detail + ")")
+                                + ": " + text)
+                        .addAction(replyAction(context, "failed"))
+                        .setGroup(GROUP_KEY)
+                        .setGroupAlertBehavior(
+                                Notification.GROUP_ALERT_CHILDREN)
+                        .setVisibility(
+                                Notification.VISIBILITY_PRIVATE)
+                        .build());
+    }
+
+    /** Persist a notification reply before posting it.
+     *  The id prefix is "notif-" (in-app sends use
+     *  "reply-") so the cloud queue shows which path a
+     *  message actually took when diagnosing. */
+    static synchronized void enqueueReply(
+            Context context, String text) {
+        java.util.List<String[]> queue = readOutbox(context);
+        queue.add(new String[] {
+                "notif-" + System.currentTimeMillis()
+                        + "-" + (int) (Math.random()
+                                * 1_000_000),
+                text});
+        writeOutbox(context, queue);
+        prefs(context).edit()
+                .remove(KEY_OUTBOX_FAILED).commit();
+    }
+
+    /** Queued outbox entries as {id, text} pairs, oldest
+     *  first; migrates the pre-1.8.219 single slot. */
+    private static java.util.List<String[]> readOutbox(
+            Context context) {
+        java.util.List<String[]> queue =
+                new java.util.ArrayList<>();
+        try {
+            JSONArray array = new JSONArray(prefs(context)
+                    .getString(KEY_OUTBOX_QUEUE, "[]"));
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject entry = array.optJSONObject(i);
+                if (entry == null) continue;
+                String id = entry.optString("id", "");
+                String text = entry.optString("text", "");
+                if (!id.isEmpty() && !text.isEmpty()) {
+                    queue.add(new String[] {id, text});
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "outbox read failed: " + e);
+        }
+        String legacyId = prefs(context)
+                .getString(KEY_OUTBOX_ID, "");
+        String legacyText = prefs(context)
+                .getString(KEY_OUTBOX_TEXT, "");
+        if (!legacyId.isEmpty() && !legacyText.isEmpty()
+                && queue.stream().noneMatch(
+                        e -> e[0].equals(legacyId))) {
+            queue.add(0, new String[] {legacyId, legacyText});
+        }
+        return queue;
+    }
+
+    private static void writeOutbox(Context context,
+            java.util.List<String[]> queue) {
+        try {
+            JSONArray array = new JSONArray();
+            for (String[] entry : queue) {
+                array.put(new JSONObject()
+                        .put("id", entry[0])
+                        .put("text", entry[1]));
+            }
+            prefs(context).edit()
+                    .putString(KEY_OUTBOX_QUEUE,
+                            array.toString())
+                    .remove(KEY_OUTBOX_ID)
+                    .remove(KEY_OUTBOX_TEXT)
+                    .commit();
+        } catch (Exception e) {
+            Log.w(TAG, "outbox write failed: " + e);
+        }
+    }
+
+    /** Queued reply texts, oldest first (test/diagnosis). */
+    static synchronized java.util.List<String>
+            pendingOutboxTexts(Context context) {
+        java.util.List<String> texts =
+                new java.util.ArrayList<>();
+        for (String[] entry : readOutbox(context)) {
+            texts.add(entry[1]);
+        }
+        return texts;
+    }
+
+    /** Post every queued outbox reply in order, removing
+     *  each as it lands; stops at the first failure so
+     *  order is preserved for the next retry. Returns ""
+     *  when the queue is empty, else the failure detail. */
+    static synchronized String drainOutbox(Context context) {
+        java.util.List<String[]> queue = readOutbox(context);
+        while (!queue.isEmpty()) {
+            String[] head = queue.get(0);
+            String detail = postReplyStatus(
+                    context, head[0], head[1]);
+            if (!detail.isEmpty()) {
+                writeOutbox(context, queue);
+                return detail;
+            }
+            queue.remove(0);
+            writeOutbox(context, queue);
+        }
+        if (prefs(context).getBoolean(KEY_OUTBOX_FAILED,
+                false)) {
+            prefs(context).edit()
+                    .remove(KEY_OUTBOX_FAILED).commit();
+            NotificationManager manager =
+                    context.getSystemService(
+                            NotificationManager.class);
+            if (manager != null) {
+                manager.cancel(NOTIFICATION_ID);
+                manager.cancel(SUMMARY_ID);
+            }
+        }
+        return "";
+    }
+
+    /** Drain on a fresh thread and settle the shade
+     *  notification with the result: dismissed on success,
+     *  "送信できなかった (detail)" on failure (the entry
+     *  stays queued for the poll-loop/job retry, whose
+     *  eventual success dismisses the failure notice).
+     *  The reply activity must finish synchronously (see
+     *  FelisReplyActivity), so the post cannot live there;
+     *  this thread plus the persisted queue is the path. */
+    static Thread drainOutboxAsync(Context context) {
+        Context app = context.getApplicationContext();
+        Thread thread = new Thread(() -> {
+            java.util.List<String> pending =
+                    pendingOutboxTexts(app);
+            String detail = drainOutbox(app);
+            recordReplyStatus(app, detail.isEmpty()
+                    ? "通知返信を送信した"
+                    : "通知返信の送信に失敗: " + detail);
+            NotificationManager manager =
+                    app.getSystemService(
+                            NotificationManager.class);
+            if (manager == null) return;
+            if (detail.isEmpty()) {
+                manager.cancel(NOTIFICATION_ID);
+                manager.cancel(SUMMARY_ID);
+            } else {
+                prefs(app).edit()
+                        .putBoolean(KEY_OUTBOX_FAILED, true)
+                        .commit();
+                notifySendFailed(app,
+                        pending.isEmpty() ? ""
+                                : pending.get(0),
+                        detail);
+            }
+        }, "felis-reply");
+        thread.start();
+        return thread;
+    }
+
+    /** Post one typed reply; returns "" on success or a
+     *  short failure detail (HTTP code / exception) so the
+     *  UI can show why (2026-12-25 reply failure report:
+     *  queue stayed empty with no visible reason). */
+    static String postReplyStatus(Context context, String text) {
+        return postReplyStatus(context,
+                "reply-" + System.currentTimeMillis()
+                        + "-" + (int) (Math.random() * 1_000_000),
+                text);
+    }
+
+    static String postReplyStatus(
+            Context context, String id, String text) {
+        if (!Pairing.isPaired(context)) return "未ペアリング";
+        try {
+            JSONObject body = new JSONObject();
+            body.put("id", id);
+            body.put("text", text);
+            HttpURLConnection conn = (HttpURLConnection)
+                    new URL(Routes.felisInboxUrl() + "/reply")
+                            .openConnection();
+            try {
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("User-Agent", NewsStore.UA);
+                conn.setRequestProperty("Authorization",
+                        "Bearer " + Pairing.bearer(context));
+                conn.setRequestProperty("Content-Type",
+                        "application/json");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setDoOutput(true);
+                try (java.io.OutputStream out =
+                        conn.getOutputStream()) {
+                    out.write(body.toString().getBytes(
+                            StandardCharsets.UTF_8));
+                }
+                int code = conn.getResponseCode();
+                return code == 200 ? "" : "HTTP " + code;
+            } finally {
+                conn.disconnect();
+            }
+        } catch (Exception e) {
+            return e.getClass().getSimpleName();
+        }
+    }
+
 
     private static void ensureChannel(Context context) {
         NotificationManager manager = context.getSystemService(
