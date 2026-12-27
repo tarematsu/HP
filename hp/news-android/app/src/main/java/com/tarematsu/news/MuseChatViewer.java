@@ -314,6 +314,34 @@ final class MuseChatViewer {
      *  no state / start clock). The spinning indicator is
      *  a real ProgressBar per row in renderWorkPanel, so
      *  no bullet character is baked into the text. */
+    /** Display title: bridge titles already carry
+     *  Muse{n} / Workers AI{n}; legacy bare labels map
+     *  to the same scheme. */
+    static String workTitle(WorkItem item) {
+        return switch (item.title) {
+            case "フェリス" -> "Muse";
+            case "サブ作業" -> "Muse1";
+            default -> item.title;
+        };
+    }
+
+    /** Current-step line content: the bridge detail when
+     *  present, else the item state, so a row always says
+     *  what is happening now (2026-12-27 report: bare
+     *  titles left the user unable to tell). */
+    static String workDetail(WorkItem item) {
+        String title = workTitle(item);
+        if (!item.detail.isEmpty()
+                && !title.endsWith(item.detail)) {
+            return item.detail;
+        }
+        if (!item.state.isEmpty()
+                && !title.endsWith(item.state)) {
+            return item.state;
+        }
+        return "実行中";
+    }
+
     static String activityPanelText(List<WorkItem> items,
             long nowMs) {
         if (items == null || items.isEmpty()) return "";
@@ -322,28 +350,15 @@ final class MuseChatViewer {
         int shown = Math.min(items.size(), 4);
         for (int i = 0; i < shown; i++) {
             WorkItem item = items.get(i);
-            // Bridge titles already carry Muse{n} /
-            // LLM-jp{n} (2026-12-27); legacy bare labels
-            // map to the same scheme.
-            String title = switch (item.title) {
-                case "フェリス" -> "Muse";
-                case "サブ作業" -> "Muse1";
-                default -> item.title;
-            };
-            out.append("\n").append(title);
+            out.append("\n").append(workTitle(item));
             if (item.started > 0) {
                 out.append("（")
                         .append(elapsedLabel(
                                 item.started, nowMs))
                         .append("）");
             }
-            // Concrete current step as a second line
-            // (2026-12-27): gadget activity_text via the
-            // bridge, e.g. the tool/step running now.
-            if (!item.detail.isEmpty()
-                    && !title.endsWith(item.detail)) {
-                out.append("\n　").append(item.detail);
-            }
+            out.append("\n　いま：")
+                    .append(workDetail(item));
         }
         if (items.size() > shown) {
             out.append("\n他 ").append(items.size() - shown)
@@ -1397,36 +1412,73 @@ final class MuseChatViewer {
             workPanel.setVisibility(View.GONE);
             return;
         }
-        // Header + one row per item, each led by an
-        // indeterminate spinner (グルグル) instead of a
-        // static bullet (2026-12-25 user request).
+        // Header + one structured row per item: spinner,
+        // bold title with elapsed at the right, and an
+        // indented muted "いま：" current-step line under
+        // the title. The old line-by-line render put a
+        // spinner on the detail line too, so one job read
+        // as two (2026-12-27 user report).
         workPanel.removeAllViews();
-        String[] lines = text.split("\n");
-        TextView header = tv(lines[0], 13, INK, true);
+        TextView header = tv("作業中 " + shownItems.size()
+                + "件", 13, INK, true);
         workPanel.addView(header);
-        for (int i = 1; i < lines.length; i++) {
+        int shown = Math.min(shownItems.size(), 4);
+        for (int i = 0; i < shown; i++) {
+            WorkItem item = shownItems.get(i);
             LinearLayout line = row();
-            line.setGravity(Gravity.CENTER_VERTICAL);
-            line.setPadding(0, dp(3), 0, 0);
-            if (!lines[i].startsWith("他 ")) {
-                ProgressBar spinner = new ProgressBar(
-                        activity, null,
-                        android.R.attr
-                                .progressBarStyleSmall);
-                spinner.setIndeterminate(true);
-                spinner.setContentDescription("作業中");
-                LinearLayout.LayoutParams spinParams =
-                        new LinearLayout.LayoutParams(
-                                dp(18), dp(18));
-                spinParams.rightMargin = dp(8);
-                line.addView(spinner, spinParams);
-            }
-            TextView label = tv(lines[i], 13, INK, false);
-            line.addView(label,
+            line.setPadding(0, dp(6), 0, 0);
+            ProgressBar spinner = new ProgressBar(
+                    activity, null,
+                    android.R.attr.progressBarStyleSmall);
+            spinner.setIndeterminate(true);
+            spinner.setContentDescription("作業中");
+            LinearLayout.LayoutParams spinParams =
+                    new LinearLayout.LayoutParams(
+                            dp(18), dp(18));
+            spinParams.rightMargin = dp(8);
+            spinParams.topMargin = dp(2);
+            line.addView(spinner, spinParams);
+            LinearLayout body = col();
+            LinearLayout titleRow = row();
+            TextView title = tv(workTitle(item), 14, INK,
+                    true);
+            title.setMaxLines(2);
+            title.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            titleRow.addView(title,
                     new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             1f));
+            if (item.started > 0) {
+                TextView elapsed = tv(elapsedLabel(
+                        item.started,
+                        System.currentTimeMillis()),
+                        11, FAINT, false);
+                LinearLayout.LayoutParams elapsedParams =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT);
+                elapsedParams.leftMargin = dp(8);
+                titleRow.addView(elapsed, elapsedParams);
+            }
+            body.addView(titleRow);
+            TextView detail = tv("いま：" + workDetail(item),
+                    12, GRAY, false);
+            detail.setMaxLines(2);
+            detail.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            body.addView(detail);
+            line.addView(body, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f));
             workPanel.addView(line);
+        }
+        if (shownItems.size() > shown) {
+            TextView more = tv("他 "
+                    + (shownItems.size() - shown) + "件",
+                    12, GRAY, false);
+            more.setPadding(dp(26), dp(4), 0, 0);
+            workPanel.addView(more);
         }
         workPanel.setVisibility(View.VISIBLE);
     }

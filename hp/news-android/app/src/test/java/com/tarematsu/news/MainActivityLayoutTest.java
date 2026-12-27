@@ -4247,8 +4247,13 @@ public class MainActivityLayoutTest {
         String detailedText = MuseChatViewer.activityPanelText(
                 MuseChatViewer.parseActivity(detailed), now);
         assertTrue(detailedText.contains(
-                "Muse1：修正（0秒経過）\n　Running tests"));
-        assertFalse(detailedText.contains("\n　修正"));
+                "Muse1：修正（0秒経過）"
+                + "\n　いま：Running tests"));
+        assertFalse(detailedText.contains("\n　いま：修正"));
+        // No detail/state still gets a current-step line
+        // (2026-12-27: bare title was unreadable).
+        assertTrue(detailedText.contains(
+                "Muse2：修正（0秒経過）\n　いま：実行中"));
         assertFalse(labelText.contains("フェリス"));
         assertFalse(labelText.contains("サブ作業"));
     }
