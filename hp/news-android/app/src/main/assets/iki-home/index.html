@@ -21,11 +21,11 @@ try {
   const text = await (await fetch("model.iki")).text();
   const model = loadIkiModel(text);
   await player.load(model);
-  // Bust-up, larger (2026-12-27): frame head+chest instead of
-  // full body. Model units = rig px, origin centre, y up;
-  // face centre y~843, head width ~427. View width 640 puts
-  // the head at ~2/3 of screen width.
-  player.setView({x:-10, y:680, width:640, height:640});
+  // Pseudo-3D full body (2026-12-28, outfit 33): whole outfit
+  // visible; device tilt / touch drives parallax below.
+  // Model units = rig px (1120x2240), origin centre, y up.
+  const BASE_VIEW={x:0, y:-10, width:1000, height:2220};
+  player.setView(BASE_VIEW);
   player.start();
   // IkiMotion bundles idle + expressions + motion clips +
   // physics springs + hair chains (2026-12-27 tuning);
@@ -34,17 +34,33 @@ try {
     id => player.getParameter(id),
     (id, v) => player.setParameter(id, v));
   let touchX=0, touchY=0, touching=false;
+  // Pseudo-3D parallax: smoothed tilt (device orientation,
+  // touch overrides, gentle idle sway otherwise) shifts the
+  // view opposite the tilt while head/body turn with it, so
+  // hair/face/body layers separate like depth.
+  let tiltX=0, tiltY=0, devX=null, devY=null, baseG=null, baseB=null;
+  addEventListener("deviceorientation", e=>{
+    if (e.gamma==null || e.beta==null) return;
+    if (baseG===null) { baseG=e.gamma; baseB=e.beta; }
+    devX=Math.max(-1,Math.min(1,(e.gamma-baseG)/22));
+    devY=Math.max(-1,Math.min(1,-(e.beta-baseB)/22));
+  });
   const loop = now => {
     if (!paused) {
       motion.update(now);
-      if (touching) {
-        // Host writes after motion: head follows finger.
-        // AngleX capped 18 (wig safety; probe: hair_front
-        // and face displacement match at +-30).
-        player.setParameter("ParamAngleX", touchX*18);
-        player.setParameter("ParamAngleY", touchY*12);
-        player.setParameter("ParamBodyAngleX", touchX*6);
-      }
+      const idleX=Math.sin(now/2600)*0.16, idleY=Math.cos(now/3400)*0.08;
+      const tx=touching?touchX:(devX!==null?devX:idleX);
+      const ty=touching?touchY:(devY!==null?devY:idleY);
+      tiltX+=(tx-tiltX)*0.07; tiltY+=(ty-tiltY)*0.07;
+      player.setView({x:BASE_VIEW.x-tiltX*30, y:BASE_VIEW.y+tiltY*20,
+        width:BASE_VIEW.width-Math.abs(tiltX)*26,
+        height:BASE_VIEW.height-Math.abs(tiltY)*30});
+      player.setParameter("ParamAngleX", tiltX*17);
+      player.setParameter("ParamAngleY", tiltY*11);
+      player.setParameter("ParamAngleZ", tiltX*-2.5);
+      player.setParameter("ParamBodyAngleX", tiltX*7);
+      player.setParameter("ParamBodyAngleY", tiltY*4);
+      motion.setGazeTarget(tiltX*0.85, tiltY*0.7);
     }
     requestAnimationFrame(loop);
   };
