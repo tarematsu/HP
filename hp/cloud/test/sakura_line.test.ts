@@ -207,8 +207,9 @@ describe("sakura line", () => {
         .filter(([k]) => k.startsWith(WORKERS_AI_LOG_PREFIX));
       expect(batches).toHaveLength(1);
       expect(batches[0]?.[0]).toContain("/batch-");
-      const logs = (JSON.parse(batches[0]?.[1] ?? "[]")
-        as Record<string, unknown>[])
+      const parsedBatch = JSON.parse(
+        batches[0]?.[1] ?? "[]") as Record<string, unknown>[];
+      const logs = parsedBatch
         .filter((l) => l.kind === "workers-main-felis"
           || l.kind === "route-clef");
       expect(logs).toHaveLength(2);
@@ -227,8 +228,11 @@ describe("sakura line", () => {
       await flushWorkersAiLogBuffer(env);
       const sakura = [...store.entries()]
         .filter(([k]) => k.startsWith(WORKERS_AI_LOG_PREFIX))
-        .flatMap(([, v]) => JSON.parse(v)
-          as Record<string, unknown>[])
+        .flatMap(([, v]) => {
+          const rows = JSON.parse(v)
+            as Record<string, unknown>[];
+          return rows;
+        })
         .find((l) => l.kind === "sakura-tsukkomi");
       expect(sakura?.output).toBe("3776メートルだよ。");
       expect(sakura?.input).toBeUndefined();
