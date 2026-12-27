@@ -201,6 +201,72 @@ describe("felis inbox", () => {
       expect(gets).toBe(1);
     });
 
+  it("does not await another reader's refresh promise",
+    async () => {
+      // 2026-12-28: awaiting a refresh promise created by
+      // another request failed in production once that
+      // request ended ("created by a request that has
+      // since ended", 243 sampled/24h) and a cancelled
+      // creator poisoned the shared cache. A reader that
+      // arrives during a refresh that never settles must
+      // fall back to the cached value within the bound,
+      // without issuing its own head.
+      const store = new Map<string, unknown>();
+      const versions = new Map<string, number>();
+      let heads = 0;
+      let gate: (() => void) | null = null;
+      const bucket = {
+        async get(key: string) {
+          const value = store.get(key);
+          return value === undefined ? null : {
+            text: async () => value as string,
+            body: value,
+            etag: String(versions.get(key) ?? 0),
+          };
+        },
+        async head(key: string) {
+          heads += 1;
+          if (gate) {
+            await new Promise<void>(r => { gate = r; });
+          }
+          return store.has(key)
+            ? { etag: String(versions.get(key) ?? 0) }
+            : null;
+        },
+        async put(key: string, value: unknown) {
+          store.set(key, value);
+          versions.set(key, (versions.get(key) ?? 0) + 1);
+        },
+        async delete(key: string) {
+          store.delete(key);
+          versions.set(key, (versions.get(key) ?? 0) + 1);
+        },
+      };
+      const env = { DATA_BUCKET: bucket } as unknown as Env;
+      await receiveFelisInbox(
+        post({ id: "seed", text: "既存" }), env);
+      await readFelisInbox(get(0), env);
+      // Let the shared check go stale, then hang the next
+      // refresh's head as a dead creator would.
+      await new Promise(r => setTimeout(r, 300));
+      heads = 0;
+      gate = () => {};
+      const creator = readFelisInbox(get(0), env);
+      const started = Date.now();
+      const waiter = await readFelisInbox(get(0), env);
+      expect(Date.now() - started).toBeLessThan(1800);
+      expect(((await waiter.json()) as {
+        messages: Array<{ id: string }>;
+      }).messages.map(m => m.id)).toEqual(["seed"]);
+      expect(heads).toBe(1);
+      gate();
+      gate = null;
+      const creatorRes = await creator;
+      expect(((await creatorRes.json()) as {
+        messages: Array<{ id: string }>;
+      }).messages.map(m => m.id)).toEqual(["seed"]);
+    });
+
   it("queues phone replies separately from the inbox", async () => {
     const env = makeEnv();
     const replyPost = (body: unknown) => new Request(

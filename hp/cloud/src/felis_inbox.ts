@@ -153,19 +153,31 @@ interface FelisInboxState {
 // (181 sampled/24h, latest that morning) even after
 // the per-request etag fix. Concurrent polls now share
 // one head/parse per key per tick window; a check
-// younger than 250ms is reused outright, and an
-// in-flight refresh is awaited instead of duplicated.
+// younger than 250ms is reused outright.
 // Read paths never mutate the cached values (they
 // filter/map into new arrays), so sharing is safe.
 // The bucket identity guards test mocks and any future
 // bucket swap from serving another bucket's value.
+//
+// Only the value is shared, never the refresh promise
+// (2026-12-28): a promise created by one request cannot
+// settle in another once its request ends (client
+// disconnects are routine for long-polls), so awaiting
+// another reader's in-flight refresh failed with
+// "This promise was created by a request that has since
+// ended" - 243 sampled errors in 24h, and a cancelled
+// creator left the dead promise in the cache poisoning
+// every later poll in the isolate. Readers that arrive
+// during a refresh wait briefly for the value to change
+// instead; a refresh older than 1s is treated as dead
+// (its creator is gone) and taken over.
 interface PollCache<T> {
   bucket: unknown;
   etag: string | null;
   value: T | null;
   loaded: boolean;
   checkedAt: number;
-  inflight: Promise<T> | null;
+  refreshingSince: number;
 }
 
 const sharedPollCaches = new Map<string, PollCache<unknown>>();
@@ -175,7 +187,7 @@ function makePollCache<T>(): PollCache<T> {
   // is the actual cache (see pollRefresh).
   return {
     bucket: null, etag: null, value: null,
-    loaded: false, checkedAt: 0, inflight: null,
+    loaded: false, checkedAt: 0, refreshingSince: 0,
   };
 }
 
@@ -192,17 +204,34 @@ async function pollRefresh<T>(
   if (!cache || cache.bucket !== bucket) {
     cache = {
       bucket, etag: null, value: null,
-      loaded: false, checkedAt: 0, inflight: null,
+      loaded: false, checkedAt: 0, refreshingSince: 0,
     };
     sharedPollCaches.set(key, cache as PollCache<unknown>);
   }
-  if (cache.loaded
-      && Date.now() - cache.checkedAt < 250) {
-    return cache.value as T;
+  const fresh = () => cache.loaded
+    && Date.now() - cache.checkedAt < 250;
+  if (fresh()) return cache.value as T;
+  if (cache.refreshingSince
+      && Date.now() - cache.refreshingSince < 1000) {
+    // Another reader is refreshing: wait for its value,
+    // not its promise (see above). Bounded so a dead
+    // creator cannot hold this reader past one tick.
+    const deadline = cache.refreshingSince + 1000;
+    while (cache.refreshingSince
+        && Date.now() < deadline && !fresh()) {
+      await new Promise(r => setTimeout(r, 15));
+    }
+    if (fresh()) return cache.value as T;
+    if (cache.loaded) return cache.value as T;
+    if (cache.refreshingSince
+        && Date.now() - cache.refreshingSince < 1000) {
+      return load();
+    }
   }
-  if (cache.inflight) return cache.inflight;
   const entry = cache;
-  entry.inflight = (async () => {
+  const token = Date.now();
+  entry.refreshingSince = token;
+  try {
     let etag: string | null;
     try {
       const head = await bucket.head(key);
@@ -220,11 +249,10 @@ async function pollRefresh<T>(
     entry.loaded = true;
     entry.checkedAt = Date.now();
     return value;
-  })();
-  try {
-    return await entry.inflight;
   } finally {
-    entry.inflight = null;
+    if (entry.refreshingSince === token) {
+      entry.refreshingSince = 0;
+    }
   }
 }
 
