@@ -4824,6 +4824,14 @@ public class MainActivity extends Activity {
                 || domain.endsWith(".tripo3d.ai")) {
             return R.drawable.service_tripo3d;
         }
+        if (domain.equals("openai.com")
+                || domain.endsWith(".openai.com")) {
+            return R.drawable.service_openai;
+        }
+        if (domain.equals("kaggle.com")
+                || domain.endsWith(".kaggle.com")) {
+            return R.drawable.service_kaggle;
+        }
         // Display-name matches for senders whose address
         // domain does not carry the brand.
         if (lowerName.contains("dmm")) {

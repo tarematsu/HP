@@ -30,6 +30,9 @@ trap 'rm -rf "$WORK"' EXIT
 "$BT/aapt2" compile --dir app/src/main/res -o "$WORK/res.zip"
 # -A assets: keep assets dir in manual pipeline;
 # without it the manual pipeline silently drops assets.
+# Assets were removed in 1.8.341; an empty dir keeps aapt2 happy
+# in fresh worktrees where the untracked empty dir does not exist.
+mkdir -p app/src/main/assets
 "$BT/aapt2" link -o "$WORK/base.apk" -I "$ANDROID_JAR" \
   -A app/src/main/assets \
   --manifest app/src/main/AndroidManifest.xml \
