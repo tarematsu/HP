@@ -4,9 +4,9 @@
 <style>
 html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:hidden;touch-action:none}
 body{display:flex;align-items:center;justify-content:center}
-canvas{height:100dvh;aspect-ratio:1/2;max-width:100vw;touch-action:none}
+canvas{width:100vw;height:100dvh;touch-action:none}
 </style></head><body>
-<canvas id="c" width="560" height="1120"></canvas>
+<canvas id="c" width="720" height="1600"></canvas>
 <script type="importmap">{"imports":{
  "@ikijs/engine":"./iki-engine.mjs",
  "@ikijs/format":"./iki-format.mjs"}}</script>
@@ -21,6 +21,11 @@ try {
   const text = await (await fetch("model.iki")).text();
   const model = loadIkiModel(text);
   await player.load(model);
+  // Bust-up, larger (2026-12-27): frame head+chest instead of
+  // full body. Model units = rig px, origin centre, y up;
+  // face centre y~843, head width ~427. View width 640 puts
+  // the head at ~2/3 of screen width.
+  player.setView({x:-10, y:680, width:640, height:640});
   player.start();
   // IkiMotion bundles idle + expressions + motion clips +
   // physics springs + hair chains (2026-12-27 tuning);
