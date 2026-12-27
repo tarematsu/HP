@@ -72,29 +72,8 @@ public class LauncherActivityTest {
                 .isDockAction("com.example.app"));
     }
 
-    @Test public void meshHomeSakuraHidden() {
+    @Test public void staticAvatarHome() {
         assertFalse(LauncherActivity.SAKURA_ON_HOME);
-        assertTrue(LauncherActivity.MESH_HOME_URL
-                .startsWith("https://iki-home.local/"));
-        // Rig assets are served over the fake https
-        // origin only; file:// blocked modules/fetch.
-        org.junit.Assert.assertEquals(
-                "iki-home/model.iki",
-                LauncherActivity.ikiAssetPath(
-                        "iki-home.local",
-                        "/iki-home/model.iki"));
-        org.junit.Assert.assertNull(
-                LauncherActivity.ikiAssetPath(
-                        "example.com", "/iki-home/model.iki"));
-        org.junit.Assert.assertNull(
-                LauncherActivity.ikiAssetPath(
-                        "iki-home.local",
-                        "/iki-home/../secret"));
-        org.junit.Assert.assertEquals("text/javascript",
-                LauncherActivity.ikiMimeType(
-                        "iki-home/iki-engine.mjs"));
-        assertTrue(LauncherActivity.MESH_HOME_URL
-                .endsWith("iki-home/index.html"));
     }
 
     @Test public void bgSampleSizeCapsPixels() {

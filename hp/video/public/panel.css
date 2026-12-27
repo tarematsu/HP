@@ -708,13 +708,13 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   border-bottom: .16rem solid #7a4a21;
   border-radius: 50%;
 }
-.lidLeft { left: 34.7%; top: 28.2%; }
-.lidRight { left: 52.0%; top: 27.3%; }
+.lidLeft { left: 31.4%; top: 32.8%; }
+.lidRight { left: 43.6%; top: 31.0%; }
 #felis.blinking .felisLid { transform: scaleY(1); }
 .felisMouth {
   position: absolute;
-  left: 46.0%;
-  top: 40.2%;
+  left: 40.0%;
+  top: 41.4%;
   width: 5.6%;
   height: 2.8%;
   border-radius: 50%;

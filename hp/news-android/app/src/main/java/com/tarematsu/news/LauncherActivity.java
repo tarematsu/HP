@@ -38,12 +38,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.webkit.JavascriptInterface;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebViewClient;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -88,37 +82,6 @@ public class LauncherActivity extends Activity {
     // Felis alone, large, Iki-rigged. Flip back by
     // restoring the pair row in showHome().
     static final boolean SAKURA_ON_HOME = false;
-    // Served from assets over a fake https origin:
-    // file:///android_asset blocks ES modules + fetch
-    // in WebView (CORS), so the rig never loaded and
-    // the static fallback stayed (2026-12-27 report).
-    static final String MESH_HOME_HOST = "iki-home.local";
-    static final String MESH_HOME_URL =
-            "https://" + MESH_HOME_HOST
-                    + "/iki-home/index.html";
-
-    /** Pure (unit-tested): asset path for a rig-page
-     *  request, or null for anything off-host / unsafe. */
-    static String ikiAssetPath(String host, String path) {
-        if (!MESH_HOME_HOST.equals(host) || path == null
-                || !path.startsWith("/iki-home/")
-                || path.contains("..")) {
-            return null;
-        }
-        return path.substring(1);
-    }
-
-    static String ikiMimeType(String assetPath) {
-        if (assetPath.endsWith(".html")) return "text/html";
-        if (assetPath.endsWith(".mjs")
-                || assetPath.endsWith(".js")) {
-            return "text/javascript";
-        }
-        if (assetPath.endsWith(".iki")) {
-            return "application/json";
-        }
-        return "text/plain";
-    }
 
     private final Handler handler =
             new Handler(Looper.getMainLooper());
@@ -133,8 +96,7 @@ public class LauncherActivity extends Activity {
     private boolean rareExpanded;
     private String query = "";
     private ImageView sakuraAvatar;
-    private WebView meshView;
-    private boolean meshReady;
+    private ImageView felisAvatar;
     private final java.util.List<ObjectAnimator>
             breathing = new ArrayList<>();
     private boolean resumed;
@@ -224,31 +186,10 @@ public class LauncherActivity extends Activity {
         handler.post(clockTick);
         startBreathing();
         scheduleBlink();
-        setMeshPaused(drawerOpen);
     }
 
     @Override public void onTrimMemory(int level) {
-        super.onTrimMemory(level);
-        // The home activity stays alive; under real
-        // pressure drop the mesh renderer (static
-        // fallback stays) instead of being the process
-        // the system kills (2026-12-27 crash audit).
-        if (level >= TRIM_MEMORY_RUNNING_CRITICAL
-                && meshView != null) {
-            WebView web = meshView;
-            meshView = null;
-            meshReady = false;
-            android.view.ViewParent parent =
-                    web.getParent();
-            if (parent instanceof android.view.ViewGroup) {
-                ((android.view.ViewGroup) parent)
-                        .removeView(web);
-            }
-            try { web.destroy(); }
-            catch (Throwable ignored) {}
-        } else if (level >= TRIM_MEMORY_RUNNING_LOW) {
-            setMeshPaused(true);
-        }
+        // Static avatar: nothing heavy to drop.
     }
 
     @Override protected void onPause() {
@@ -256,7 +197,6 @@ public class LauncherActivity extends Activity {
         handler.removeCallbacks(clockTick);
         handler.removeCallbacks(blinkTick);
         stopBreathing();
-        setMeshPaused(true);
         super.onPause();
     }
 
@@ -266,7 +206,7 @@ public class LauncherActivity extends Activity {
     private void startBreathing() {
         stopBreathing();
         if (!resumed || drawerOpen) return;
-        breathe(sakuraAvatar, 0);
+        breathe(felisAvatar, 0);
     }
 
     private void breathe(View view, long delayMs) {
@@ -297,7 +237,7 @@ public class LauncherActivity extends Activity {
         }
         breathing.clear();
         for (View view : new View[]{
-                sakuraAvatar}) {
+                felisAvatar}) {
             if (view != null) {
                 view.setScaleY(1f);
                 view.setTranslationY(0f);
@@ -310,7 +250,7 @@ public class LauncherActivity extends Activity {
     private final Runnable blinkTick = new Runnable() {
         @Override public void run() {
             if (!resumed || drawerOpen) return;
-            blink(sakuraAvatar);
+            blink(felisAvatar);
             scheduleBlink();
         }
     };
@@ -376,7 +316,6 @@ public class LauncherActivity extends Activity {
         if (!drawerOpen || transitioning) return;
         transitioning = true;
         drawerOpen = false;
-        setMeshPaused(false);
         rareExpanded = false;
         query = "";
         updateClock();
@@ -447,7 +386,7 @@ public class LauncherActivity extends Activity {
         refreshBubbles();
 
         sakuraAvatar = null;
-        root.addView(meshStage(), new LinearLayout.LayoutParams(
+        root.addView(staticAvatarStage(), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         TextView hint = text("上にスワイプでアプリ一覧",
@@ -594,103 +533,19 @@ public class LauncherActivity extends Activity {
     }
 
 
-    /** Large Iki-rigged Felis (2026-12-27 request):
-     *  rig only, no static avatar behind it (removed
-     *  2026-12-27); the WebView rig fades in after
-     *  the element reports load. Idle motion gives
-     *  blink / breathing / hair sway / head turns, and
-     *  the element pauses itself off-screen; we also
-     *  pause it on drawer cover and activity pause for
-     *  battery. Touch follows head/gaze and pets her;
-     *  it does not open the app (2026-12-27). */
-    private FrameLayout meshStage() {
+    /** Static Muse avatar (2026-12-28 request):
+     *  plain ImageView, no rig / WebView. */
+    private FrameLayout staticAvatarStage() {
         FrameLayout stageView = new FrameLayout(this);
-        meshReady = false;
-        WebView web = new WebView(this);
-        meshView = web;
-        web.setBackgroundColor(Color.TRANSPARENT);
-        web.setAlpha(0f);
-        web.setContentDescription("フェリス");
-        WebSettings settings = web.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(false);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-        settings.setMediaPlaybackRequiresUserGesture(true);
-        settings.setSupportZoom(false);
-        web.setWebViewClient(new WebViewClient() {
-            @Override public WebResourceResponse
-                    shouldInterceptRequest(
-                            WebView view,
-                            WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                String asset = ikiAssetPath(
-                        uri.getHost(), uri.getPath());
-                if (asset == null) return null;
-                try {
-                    return new WebResourceResponse(
-                            ikiMimeType(asset), "utf-8",
-                            getAssets().open(asset));
-                } catch (Exception e) {
-                    return new WebResourceResponse(
-                            "text/plain", "utf-8", 404,
-                            "Not Found", null,
-                            new java.io.ByteArrayInputStream(
-                                    new byte[0]));
-                }
-            }
-            @Override public boolean onRenderProcessGone(
-                    WebView view,
-                    android.webkit.RenderProcessGoneDetail d) {
-                // Renderer died: drop the rig view.
-                meshReady = false;
-                if (meshView == view) meshView = null;
-                android.view.ViewParent parent =
-                        view.getParent();
-                if (parent instanceof android.view.ViewGroup) {
-                    ((android.view.ViewGroup) parent)
-                            .removeView(view);
-                }
-                view.destroy();
-                return true;
-            }
-        });
-        web.addJavascriptInterface(new Object() {
-            @JavascriptInterface public void ready() {
-                handler.post(() -> {
-                    if (meshView != web) return;
-                    meshReady = true;
-                    web.animate().alpha(1f)
-                            .setDuration(350).start();
-                });
-            }
-            @JavascriptInterface public void failed() {
-                handler.post(() -> {
-                    if (meshView == web) meshReady = false;
-                });
-            }
-        }, "AndroidMesh");
-        web.loadUrl(MESH_HOME_URL);
-        stageView.addView(web, new FrameLayout.LayoutParams(
+        ImageView img = new ImageView(this);
+        felisAvatar = img;
+        img.setImageResource(R.drawable.felis_home);
+        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        img.setContentDescription("フェリス");
+        stageView.addView(img, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         return stageView;
-    }
-
-    private void setMeshPaused(boolean paused) {
-        WebView web = meshView;
-        if (web == null) return;
-        if (paused) {
-            web.evaluateJavascript(
-                    "window.meshPause&&window.meshPause()",
-                    null);
-            web.onPause();
-        } else {
-            web.onResume();
-            web.evaluateJavascript(
-                    "window.meshResume&&window.meshResume()",
-                    null);
-        }
     }
 
 
@@ -970,7 +825,6 @@ public class LauncherActivity extends Activity {
         if (drawerOpen || transitioning) return;
         transitioning = true;
         drawerOpen = true;
-        setMeshPaused(true);
         stopBreathing();
         handler.removeCallbacks(blinkTick);
         LinearLayout root = new LinearLayout(this);
