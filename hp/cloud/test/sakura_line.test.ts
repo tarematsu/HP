@@ -274,8 +274,7 @@ describe("sakura line", () => {
       expect(store.size).toBe(1);
       expect(pendingWorkersAiLogCount()).toBe(0);
       const batch = JSON.parse(
-        [...store.values()][0] ?? "[]")
-        as Record<string, unknown>[];
+        [...store.values()][0] ?? "[]") as Record<string, unknown>[];
       expect(batch).toHaveLength(100);
       expect(batch[99]?.ok).toBe(false);
     });
