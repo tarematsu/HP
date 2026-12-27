@@ -49,6 +49,8 @@ import android.os.IBinder;
 public class MailIdleService extends Service {
     private static final String CHANNEL_ID = "mail-idle";
     private static final int NOTIFICATION_ID = 4300;
+    static final String ACTION_RESTORE_NOTIFICATION =
+            "com.tarematsu.news.RESTORE_RESIDENT";
 
     private volatile boolean running;
     private Thread thread;
@@ -83,10 +85,24 @@ public class MailIdleService extends Service {
         if (service == null) return;
         try {
             String title = service.notificationTitle();
-            if (title.equals(service.lastPostedTitle)) return;
             NotificationManager manager =
                     context.getSystemService(
                             NotificationManager.class);
+            boolean present = false;
+            if (manager != null) {
+                for (android.service.notification
+                        .StatusBarNotification active
+                        : manager.getActiveNotifications()) {
+                    if (active.getId() == NOTIFICATION_ID) {
+                        present = true;
+                        break;
+                    }
+                }
+            }
+            if (present
+                    && title.equals(service.lastPostedTitle)) {
+                return;
+            }
             if (manager != null) {
                 manager.notify(NOTIFICATION_ID,
                         service.buildNotification(title));
@@ -350,6 +366,16 @@ public class MailIdleService extends Service {
                 this, 4301, open,
                 PendingIntent.FLAG_UPDATE_CURRENT
                         | PendingIntent.FLAG_IMMUTABLE);
+        // Android 14 allows swiping away most foreground
+        // notifications; if dismissed, immediately restore
+        // it so the resident service stays visible/alive.
+        Intent restore = new Intent(this,
+                MailIdleService.class)
+                .setAction(ACTION_RESTORE_NOTIFICATION);
+        PendingIntent deletePending = PendingIntent.getService(
+                this, 4302, restore,
+                PendingIntent.FLAG_UPDATE_CURRENT
+                        | PendingIntent.FLAG_IMMUTABLE);
         // Weather / room line as title so it stays visible
         // collapsed, waiting text as body. Lock screen shows
         // only the generic waiting text (public version).
@@ -362,8 +388,11 @@ public class MailIdleService extends Service {
                     .setStyle(new Notification.BigTextStyle()
                             .bigText("フェリス待機中"));
         }
-        return builder
+        Notification notification = builder
                 .setOngoing(true)
+                .setAutoCancel(false)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .setDeleteIntent(deletePending)
                 .setVisibility(
                         Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(new Notification.Builder(
@@ -373,6 +402,9 @@ public class MailIdleService extends Service {
                         .build())
                 .setContentIntent(pending)
                 .build();
+        notification.flags |= Notification.FLAG_NO_CLEAR
+                | Notification.FLAG_ONGOING_EVENT;
+        return notification;
     }
 
     private static void ensureChannel(Context context) {
