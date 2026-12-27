@@ -301,7 +301,11 @@ final class FelisInbox {
                                 message.optInt(
                                         "voiceChunks", 0),
                                 "sakura".equals(message
-                                        .optString("speaker")));
+                                        .optString("speaker"))
+                                        || "alt-sakura".equals(
+                                                message
+                                                .optString(
+                                                "speaker")));
                     }
                 }
             }

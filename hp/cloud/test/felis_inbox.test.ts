@@ -315,6 +315,21 @@ describe("felis inbox", () => {
         "sakura:……また甘えてる。"]);
   });
 
+  it("keeps alternating-reply speaker as history role",
+      async () => {
+    const env = makeEnv();
+    await receiveFelisInbox(post(
+      { id: "alt-1", text: "ありがとう。そうするね。",
+        speaker: "alt-felis", voice_chunks: 2 }), env);
+    const history = await (await readFelisHistory(
+      new Request(
+        "https://example.test/v1/felis-inbox/history"),
+      env)).json() as { messages: Array<
+        { role: string; text: string }> };
+    expect(history.messages.map(m => `${m.role}:${m.text}`))
+      .toEqual(["alt-felis:ありがとう。そうするね。"]);
+  });
+
   it("streams partials to history only, cleared by final",
       async () => {
     const env = makeEnv();

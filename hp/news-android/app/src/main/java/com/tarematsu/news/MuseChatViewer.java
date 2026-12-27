@@ -217,6 +217,9 @@ final class MuseChatViewer {
         // bubble face (2026-12-27). Never part of
         // the body text, notifications, or read-aloud.
         final String emotion;
+        // Alternating-reply sentence bubbles: only the
+        // last one carries the time (2026-12-27).
+        boolean showTime = true;
 
         Message(String role, String text, long ts,
                 boolean pending) {
@@ -1480,6 +1483,7 @@ final class MuseChatViewer {
             hash = hash * 31 + (m.partial ? 1 : 0);
             hash = hash * 31 + m.text.hashCode();
             hash = hash * 31 + m.id.hashCode();
+            hash = hash * 31 + (m.showTime ? 1 : 0);
         }
         return hash;
     }
@@ -1495,11 +1499,134 @@ final class MuseChatViewer {
                 all.size() - RENDER_WINDOW, all.size()));
     }
 
+    /** Sentences of a plain-prose reply eligible for
+     *  Felis/Sakura alternation (2026-12-27 user
+     *  request), or empty to keep it single-speaker.
+     *  Mirrors the bridge splitter: markdown, links,
+     *  attachments, options, quoted sentences, and
+     *  long/many-sentence replies stay whole. */
+    static java.util.List<String> splitReplySentences(
+            String text) {
+        java.util.List<String> out =
+                new java.util.ArrayList<>();
+        String t = text == null ? "" : text.trim();
+        if (t.isEmpty() || t.length() > 800) return out;
+        String[] markers = {"```", "[image:", "[file:",
+                "[video:", "[audio:", "[document:",
+                "sandbox://", "http://", "https://",
+                "[[felis-options", "*", "`", "|"};
+        for (String marker : markers) {
+            if (t.contains(marker)) return out;
+        }
+        for (String line : t.split("\n", -1)) {
+            String s = line.trim();
+            if (s.startsWith("#") || s.startsWith(">")
+                    || s.startsWith("-")
+                    || s.startsWith("+")) {
+                return new java.util.ArrayList<>();
+            }
+            if (s.length() > 2
+                    && Character.isDigit(s.charAt(0))
+                    && (s.charAt(1) == '.'
+                            || s.charAt(1) == ')')
+                    && s.charAt(2) == ' ') {
+                return new java.util.ArrayList<>();
+            }
+        }
+        java.util.List<String> pieces =
+                new java.util.ArrayList<>();
+        int depth = 0;
+        int start = 0;
+        int i = 0;
+        while (i < t.length()) {
+            char ch = t.charAt(i);
+            if ("「『（【".indexOf(ch) >= 0) {
+                depth++;
+            } else if ("」』）】".indexOf(ch) >= 0) {
+                depth = Math.max(0, depth - 1);
+            } else if ("。！？!?\n".indexOf(ch) >= 0) {
+                if (depth > 0) {
+                    return new java.util.ArrayList<>();
+                }
+                int j = i + 1;
+                while (j < t.length()
+                        && "。！？!?…」』）】"
+                                .indexOf(t.charAt(j)) >= 0) {
+                    j++;
+                }
+                String piece =
+                        t.substring(start, j).trim();
+                if (!piece.isEmpty()) pieces.add(piece);
+                start = j;
+                i = j;
+                continue;
+            }
+            i++;
+        }
+        String tail = t.substring(start).trim();
+        if (!tail.isEmpty()) pieces.add(tail);
+        if (pieces.size() < 2 || pieces.size() > 8) {
+            return out;
+        }
+        for (String piece : pieces) {
+            if (piece.length() > 160) return out;
+            boolean alnum = false;
+            for (int k = 0; k < piece.length(); k++) {
+                if (Character.isLetterOrDigit(
+                        piece.charAt(k))) {
+                    alnum = true;
+                    break;
+                }
+            }
+            if (!alnum) return out;
+        }
+        return pieces;
+    }
+
+    /** Expand an alt-<base> reply into one bubble per
+     *  sentence, alternating Felis/Sakura starting with
+     *  the base speaker (2026-12-27 user request:
+     *  「ありがとう。そうするね。」-> Felis/Sakura).
+     *  Only the last sentence bubble carries the time. */
+    static java.util.List<Message> expandAlternating(
+            java.util.List<Message> shown) {
+        java.util.List<Message> out =
+                new java.util.ArrayList<>();
+        for (Message m : shown) {
+            if (m.role == null
+                    || !m.role.startsWith("alt-")
+                    || m.partial || m.pending) {
+                out.add(m);
+                continue;
+            }
+            String base = m.role.substring(4);
+            java.util.List<String> sentences =
+                    splitReplySentences(m.text);
+            if (sentences.size() < 2) {
+                out.add(m);
+                continue;
+            }
+            String other = "sakura".equals(base)
+                    ? "felis" : "sakura";
+            for (int i = 0; i < sentences.size(); i++) {
+                Message sub = new Message(
+                        i % 2 == 0 ? base : other,
+                        sentences.get(i), m.ts, false,
+                        false, m.id + "#alt" + i,
+                        i == 0 ? m.emotion : "");
+                sub.showTime =
+                        i == sentences.size() - 1;
+                out.add(sub);
+            }
+        }
+        return out;
+    }
+
     private void render(boolean scrollToBottom) {
         if (bubbleColumn == null) return;
         List<Message> all = merged();
-        List<Message> shown = renderWindow(
-                all, historyExpanded);
+        List<Message> shown = expandAlternating(
+                renderWindow(all, historyExpanded));
         long signature = messagesSignature(shown)
                 * 31 + all.size();
         if (signature == renderedSignature) return;
@@ -1845,11 +1972,15 @@ final class MuseChatViewer {
     }
 
     static String speakerNameForRole(String role) {
-        if ("sakura".equals(role)) return "サクラ";
+        if ("sakura".equals(role)
+                || "alt-sakura".equals(role)) {
+            return "サクラ";
+        }
         if ("llmjp".equals(role)) {
             return "フェリス（LLM-jp）";
         }
-        if ("workers".equals(role)) {
+        if ("workers".equals(role)
+                || "alt-workers".equals(role)) {
             return "フェリス（W）";
         }
         return "フェリス";
@@ -1885,9 +2016,11 @@ final class MuseChatViewer {
 
     private View bubble(Message message) {
         boolean user = "user".equals(message.role);
-        boolean sakura = "sakura".equals(message.role);
+        boolean sakura = "sakura".equals(message.role)
+                || "alt-sakura".equals(message.role);
         boolean llmjp = "llmjp".equals(message.role)
-                || "workers".equals(message.role);
+                || "workers".equals(message.role)
+                || "alt-workers".equals(message.role);
         LinearLayout wrap = col();
         // Full width, or the wrap shrinks to the bubble and
         // sits at the left edge: the user's bubble and its
@@ -2122,7 +2255,7 @@ final class MuseChatViewer {
             lastTextView.setBackgroundColor(
                     Color.TRANSPARENT);
             lastTextView.setPadding(dp(14), dp(10),
-                    dp(14), dp(24));
+                    dp(14), dp(message.showTime ? 24 : 10));
             FrameLayout bubbleFrame =
                     new FrameLayout(activity);
             bubbleFrame.setBackground(
@@ -2147,7 +2280,9 @@ final class MuseChatViewer {
                     Gravity.BOTTOM | Gravity.END;
             metaFrameParams.rightMargin = dp(12);
             metaFrameParams.bottomMargin = dp(6);
-            bubbleFrame.addView(meta, metaFrameParams);
+            if (message.showTime) {
+                bubbleFrame.addView(meta, metaFrameParams);
+            }
             content.addView(bubbleFrame, index,
                     textParams);
         } else {
@@ -2163,7 +2298,9 @@ final class MuseChatViewer {
             chipParams.gravity =
                     user ? Gravity.END : Gravity.START;
             chipParams.topMargin = dp(6);
-            content.addView(meta, chipParams);
+            if (message.showTime) {
+                content.addView(meta, chipParams);
+            }
         }
         LinearLayout bubbleRow = row();
         bubbleRow.setGravity(Gravity.BOTTOM
@@ -3043,6 +3180,7 @@ final class MuseChatViewer {
                     m.pending, m.partial, m.id, m.emotion);
             copy.failed = m.failed;
             copy.error = m.error;
+            copy.showTime = m.showTime;
             out.add(copy);
         }
         return out;

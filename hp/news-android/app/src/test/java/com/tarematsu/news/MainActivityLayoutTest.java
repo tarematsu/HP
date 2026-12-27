@@ -57,6 +57,58 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void alternatingReplySplitsSentences() {
+        assertEquals(
+                java.util.Arrays.asList(
+                        "ありがとう。", "そうするね。"),
+                MuseChatViewer.splitReplySentences(
+                        "ありがとう。そうするね。"));
+        assertEquals(3, MuseChatViewer
+                .splitReplySentences(
+                        "うん。分かった！任せてね")
+                .size());
+        // Single sentence, markdown, links, quoted
+        // sentences stay single-speaker.
+        assertTrue(MuseChatViewer.splitReplySentences(
+                "ありがとう。").isEmpty());
+        assertTrue(MuseChatViewer.splitReplySentences(
+                "**完了**したよ。次を見るね。").isEmpty());
+        assertTrue(MuseChatViewer.splitReplySentences(
+                "「行くよ。待ってて」と言った。分かった。")
+                .isEmpty());
+    }
+
+    @Test
+    public void alternatingReplyExpandsBubbles() {
+        java.util.List<MuseChatViewer.Message> shown =
+                new ArrayList<>();
+        shown.add(new MuseChatViewer.Message(
+                "alt-felis", "ありがとう。そうするね。",
+                1000L, false, false, "m1"));
+        shown.add(new MuseChatViewer.Message(
+                "alt-sakura", "あら。悪くないかしら。",
+                2000L, false, false, "m2"));
+        shown.add(new MuseChatViewer.Message(
+                "sakura", "ふーん。まあいいけど。",
+                3000L, false, false, "m3"));
+        java.util.List<MuseChatViewer.Message> out =
+                MuseChatViewer.expandAlternating(shown);
+        assertEquals(5, out.size());
+        assertEquals("felis", out.get(0).role);
+        assertEquals("ありがとう。", out.get(0).text);
+        assertFalse(out.get(0).showTime);
+        assertEquals("sakura", out.get(1).role);
+        assertEquals("そうするね。", out.get(1).text);
+        assertTrue(out.get(1).showTime);
+        assertEquals("sakura", out.get(2).role);
+        assertEquals("felis", out.get(3).role);
+        // Unmarked Sakura line never expands.
+        assertEquals("sakura", out.get(4).role);
+        assertEquals("ふーん。まあいいけど。",
+                out.get(4).text);
+    }
+
+    @Test
     public void sizedImageUrlCapsOtherCdnHosts() {
         // X media: large/orig cap to medium (1200px);
         // medium/small and avatars at display size stay.

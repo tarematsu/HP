@@ -580,10 +580,16 @@ export async function receiveFelisInbox(
     return json({ ok: true, partial: true });
   }
   const state = await loadState(env);
+  // alt-<base>: plain 2+ sentence reply alternating
+  // Felis/Sakura per sentence (2026-12-27 user request);
+  // the app expands it into sentence bubbles.
   const speaker = body.speaker === "sakura"
     ? "sakura"
     : body.speaker === "llmjp" ? "llmjp"
-    : body.speaker === "workers" ? "workers" : "";
+    : body.speaker === "workers" ? "workers"
+    : body.speaker === "alt-felis" ? "alt-felis"
+    : body.speaker === "alt-workers" ? "alt-workers"
+    : body.speaker === "alt-sakura" ? "alt-sakura" : "";
   const voiceChunks = typeof body.voice_chunks === "number"
     && Number.isInteger(body.voice_chunks)
     && body.voice_chunks > 0
@@ -957,6 +963,10 @@ export async function readFelisHistory(
               ? "sakura"
               : m.speaker === "llmjp" ? "llmjp"
               : m.speaker === "workers" ? "workers"
+              : m.speaker === "alt-felis" ? "alt-felis"
+              : m.speaker === "alt-workers"
+                ? "alt-workers"
+              : m.speaker === "alt-sakura" ? "alt-sakura"
               : "felis",
             seq: m.seq, id: m.id,
             text: m.text, ts: m.ts,
