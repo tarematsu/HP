@@ -93,19 +93,13 @@ public class MainActivityLayoutTest {
                 3000L, false, false, "m3"));
         java.util.List<MuseChatViewer.Message> out =
                 MuseChatViewer.expandAlternating(shown);
-        assertEquals(5, out.size());
+        // Sakura temporarily removed (2026-12-28):
+        // alt-felis renders whole as Felis; Sakura-main
+        // and plain Sakura bubbles are hidden.
+        assertEquals(1, out.size());
         assertEquals("felis", out.get(0).role);
-        assertEquals("ありがとう。", out.get(0).text);
-        assertFalse(out.get(0).showTime);
-        assertEquals("sakura", out.get(1).role);
-        assertEquals("そうするね。", out.get(1).text);
-        assertTrue(out.get(1).showTime);
-        assertEquals("sakura", out.get(2).role);
-        assertEquals("felis", out.get(3).role);
-        // Unmarked Sakura line never expands.
-        assertEquals("sakura", out.get(4).role);
-        assertEquals("ふーん。まあいいけど。",
-                out.get(4).text);
+        assertEquals("ありがとう。そうするね。",
+                out.get(0).text);
     }
 
     @Test
@@ -4502,7 +4496,9 @@ public class MainActivityLayoutTest {
         // and Sakura keeps her plain name (2026-12-27).
         assertEquals("フェリス（W）",
                 MuseChatViewer.speakerNameForRole("workers"));
-        assertEquals("サクラ",
+        // Sakura removed (2026-12-28): her role
+        // reads as Felis.
+        assertEquals("フェリス",
                 MuseChatViewer.speakerNameForRole("sakura"));
         CharSequence out = MuseChatViewer.indentFirstLine(
                 "あいうえお", 42);

@@ -189,6 +189,11 @@ final class MuseChatViewer {
             Color.rgb(240, 168, 188);
     private static final int SAKURA_NAME =
             Color.rgb(201, 167, 235);
+    // Sakura temporarily removed (2026-12-28 user
+    // request): her bubbles are hidden and alternating
+    // replies render as Felis only. Assets and history
+    // data stay; flip to true to restore her.
+    static final boolean SAKURA_ENABLED = false;
 
     static final class Message {
         final String role;
@@ -1651,6 +1656,27 @@ final class MuseChatViewer {
         java.util.List<Message> out =
                 new java.util.ArrayList<>();
         for (Message m : shown) {
+            if (!SAKURA_ENABLED) {
+                if ("sakura".equals(m.role)
+                        || "alt-sakura".equals(m.role)) {
+                    continue;
+                }
+                if (m.role != null
+                        && m.role.startsWith("alt-")) {
+                    Message whole = new Message(
+                            "alt-workers".equals(m.role)
+                                    ? "workers" : "felis",
+                            m.text, m.ts, m.pending,
+                            m.partial, m.id, m.emotion);
+                    whole.showTime = m.showTime;
+                    whole.failed = m.failed;
+                    whole.error = m.error;
+                    out.add(whole);
+                    continue;
+                }
+                out.add(m);
+                continue;
+            }
             if (m.role == null
                     || !m.role.startsWith("alt-")
                     || m.partial || m.pending) {
@@ -2042,8 +2068,8 @@ final class MuseChatViewer {
     }
 
     static String speakerNameForRole(String role) {
-        if ("sakura".equals(role)
-                || "alt-sakura".equals(role)) {
+        if (SAKURA_ENABLED && ("sakura".equals(role)
+                || "alt-sakura".equals(role))) {
             return "サクラ";
         }
         if ("llmjp".equals(role)) {
@@ -2086,8 +2112,9 @@ final class MuseChatViewer {
 
     private View bubble(Message message) {
         boolean user = "user".equals(message.role);
-        boolean sakura = "sakura".equals(message.role)
-                || "alt-sakura".equals(message.role);
+        boolean sakura = SAKURA_ENABLED
+                && ("sakura".equals(message.role)
+                || "alt-sakura".equals(message.role));
         boolean llmjp = "llmjp".equals(message.role)
                 || "workers".equals(message.role)
                 || "alt-workers".equals(message.role);

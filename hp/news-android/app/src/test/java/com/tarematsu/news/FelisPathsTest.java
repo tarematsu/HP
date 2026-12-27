@@ -144,14 +144,15 @@ public class FelisPathsTest {
                 context(), "m2",
                 "聞いてね\n![1](sandbox://workspace/a.mp3)",
                 0L, 0, false);
-        // Sakura notifies under her own name (2026-12-26).
+        // Sakura removed (2026-12-28): her line posts
+        // no notification; the Felis one stays.
         callPrivate("deliver",
                 new Class<?>[] {Context.class, String.class,
                         String.class, long.class, int.class,
                         boolean.class},
                 context(), "sakura-1",
                 "……また甘えてる。", 0L, 0, true);
-        assertEquals("サクラ", notifications()
+        assertEquals("フェリス", notifications()
                 .getNotification(FelisInbox.NOTIFICATION_ID)
                 .extras.getString(
                         Notification.EXTRA_TITLE));

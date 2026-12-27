@@ -54,6 +54,9 @@
 // unknown). Returns ms to wait, or null = re-check
 // later (more Felis sentences still ahead of her).
 export const SAKURA_OVERLAP_MS = 400;
+// Sakura temporarily removed (2026-12-28 user
+// request): figure hidden, her lines ignored.
+export const SAKURA_ENABLED = false;
 // Tablet muted (2026-12-26 user request): display and
 // bubbles stay, voice comes from the phone only. Silent
 // playback keeps speaking/combo timing identical. Unmute:
@@ -1738,6 +1741,7 @@ function initFelis() {
       delay == null ? 100 : Math.max(1, delay));
   }
   function queueSakura(message) {
+    if (!SAKURA_ENABLED) return;
     pendingSakura.push({ message, since: Date.now() });
     checkSakura();
   }

@@ -41,6 +41,11 @@ import java.util.function.BooleanSupplier;
  * on an unmetered/trusted network.
  */
 final class FelisInbox {
+    // Sakura temporarily removed (2026-12-28 user
+    // request): no Sakura notification or voice; any
+    // residual clip path speaks as Felis. Keep in sync
+    // with MuseChatViewer.SAKURA_ENABLED.
+    static final boolean SAKURA_ENABLED = false;
     private static final String PREFS = "felis-inbox";
     private static final String KEY_LAST_SEQ = "lastSeq";
     static final String KEY_ENABLED = "enabled";
@@ -320,6 +325,7 @@ final class FelisInbox {
     private static void deliver(Context context, String id,
             String rawText, long audioSeq, int voiceChunks,
             boolean sakura) {
+        if (sakura && !SAKURA_ENABLED) return;
         // Audio-only messages get no notification and no
         // TTS (2026-12-26 user request: delete the
         // 「音声が届いたよ」 notification). The bubble
