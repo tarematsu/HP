@@ -3,7 +3,6 @@ package com.tarematsu.news;
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.Build;
 import android.provider.Settings;
 import android.widget.Toast;
 
@@ -84,9 +83,8 @@ final class AppUpdater {
             pendingInstallFile = null;
             return;
         }
-        if (Build.VERSION.SDK_INT >= 26
-                && !activity.getPackageManager()
-                        .canRequestPackageInstalls()) {
+        if (!activity.getPackageManager()
+                .canRequestPackageInstalls()) {
             return;
         }
         pendingInstallFile = null;
@@ -460,8 +458,7 @@ final class AppUpdater {
     }
 
     private static void promptInstall(Activity activity, File file) {
-        if (Build.VERSION.SDK_INT >= 26
-                && !activity.getPackageManager().canRequestPackageInstalls()) {
+        if (!activity.getPackageManager().canRequestPackageInstalls()) {
             // Remember the APK: coming back from the setting
             // must re-prompt (resumePendingInstall), since the
             // launch check is already marked done.

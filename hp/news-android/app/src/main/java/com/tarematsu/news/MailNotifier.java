@@ -9,7 +9,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.os.Build;
 
 
 import java.util.List;
@@ -50,7 +49,6 @@ final class MailNotifier {
     }
 
     static void ensureChannel(Context context) {
-        if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
         if (manager == null) return;
@@ -63,8 +61,7 @@ final class MailNotifier {
     }
 
     static boolean canNotify(Context context) {
-        if (Build.VERSION.SDK_INT >= 33
-                && context.checkSelfPermission(
+        if (context.checkSelfPermission(
                         "android.permission.POST_NOTIFICATIONS")
                         != PackageManager.PERMISSION_GRANTED) {
             return false;
@@ -74,13 +71,11 @@ final class MailNotifier {
         if (manager == null || !manager.areNotificationsEnabled()) {
             return false;
         }
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel =
-                    manager.getNotificationChannel(CHANNEL_ID);
-            if (channel != null && channel.getImportance()
-                    == NotificationManager.IMPORTANCE_NONE) {
-                return false;
-            }
+        NotificationChannel channel =
+                manager.getNotificationChannel(CHANNEL_ID);
+        if (channel != null && channel.getImportance()
+                == NotificationManager.IMPORTANCE_NONE) {
+            return false;
         }
         return true;
     }

@@ -119,7 +119,7 @@ mkdir -p "$WORK/classes" "$WORK/gen"
 "$BT/aapt2" link -o "$WORK/resource.apk" -I "$ANDROID_JAR" \
   --manifest app/src/main/AndroidManifest.xml \
   --java "$WORK/gen" \
-  --min-sdk-version 28 --target-sdk-version 35 \
+  --min-sdk-version 34 --target-sdk-version 35 \
   "$WORK/res.zip"
 find app/src/main/java app/src/test/java "$WORK/gen" -name '*.java' \
   > "$WORK/sources.txt"

@@ -35,7 +35,7 @@ trap 'rm -rf "$WORK"' EXIT
   --manifest app/src/main/AndroidManifest.xml \
   --java "$WORK/gen" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
-  --min-sdk-version 28 --target-sdk-version 35 \
+  --min-sdk-version 34 --target-sdk-version 35 \
   "$WORK/res.zip"
 
 # No secret is embedded in the APK: cloud reads authenticate
@@ -47,11 +47,14 @@ javac -encoding UTF-8 -source 17 -target 17 -cp "$ANDROID_JAR" -d "$WORK/classes
   @"$WORK/sources.txt"
 
 # Guard: no unguarded call to an API newer than minSdk
-# (2026-12-25 NoSuchMethodError: Matcher StringBuilder
-# overloads are API 34+, device older; JVM tests cannot
-# see it). check-api-level.py checks every bytecode
+# (2026-12-25 NoSuchMethodError when minSdk was 28:
+# Matcher StringBuilder overloads are API 34+; JVM
+# tests cannot see it). minSdk is 34 since 2026-12-28
+# (AQUOS R7 / Android 14 only), so the gate now guards
+# against API 35+ calls. check-api-level.py checks
+# every bytecode
 # reference against the SDK api-versions database.
-python3 check-api-level.py "$WORK/classes" --min-sdk 28 \
+python3 check-api-level.py "$WORK/classes" --min-sdk 34 \
   --api-versions "$SDK/platforms/android-35/data/api-versions.xml" \
   --javap "$JAVA_HOME/bin/javap"
 
@@ -68,7 +71,7 @@ printf -- '-printmapping %s\n' \
 # + optimization, no obfuscation (see app/proguard-rules.pro).
 # ~50KB off the APK, which is also the self-update download.
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 \
-  --release --lib "$ANDROID_JAR" --min-api 28 \
+  --release --lib "$ANDROID_JAR" --min-api 34 \
   --pg-conf app/proguard-rules.pro \
   --pg-conf "$WORK/mapping.pro" \
   --output "$WORK/dex" \

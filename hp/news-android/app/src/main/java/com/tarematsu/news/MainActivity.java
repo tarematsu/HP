@@ -559,6 +559,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         CrashLog.install(this);
+        registerPredictiveBack();
+        preferHighRefreshRate(this);
         getWindow().setStatusBarColor(BG);
         fontScale = safeFontScale();
         // Erase any pre-encryption plaintext (XXX novel
@@ -1607,21 +1609,10 @@ public class MainActivity extends Activity {
      *  XXX immersive keeps its own full-screen root. */
     void setContentViewWithInsets(View root) {
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            // getInsets/Type are API 30+; minSdk is 28, so
-            // older devices take the legacy insets (found
-            // by check-api-level.py, 2026-12-25).
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets bars = insets.getInsets(
-                        WindowInsets.Type.systemBars());
-                v.setPadding(bars.left, bars.top, bars.right,
-                        bars.bottom);
-            } else {
-                v.setPadding(
-                        insets.getSystemWindowInsetLeft(),
-                        insets.getSystemWindowInsetTop(),
-                        insets.getSystemWindowInsetRight(),
-                        insets.getSystemWindowInsetBottom());
-            }
+            android.graphics.Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars());
+            v.setPadding(bars.left, bars.top, bars.right,
+                    bars.bottom);
             return insets;
         });
         setContentView(root);
@@ -3198,29 +3189,16 @@ public class MainActivity extends Activity {
 
     /** Hide/show the status bar (immersive inside XXX only). */
     private void setStatusBarHidden(boolean hidden) {
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController controller =
-                    getWindow().getInsetsController();
-            if (controller == null) return;
-            if (hidden) {
-                controller.setSystemBarsBehavior(
-                        WindowInsetsController
-                                .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                controller.hide(WindowInsets.Type.statusBars());
-            } else {
-                controller.show(WindowInsets.Type.statusBars());
-            }
+        WindowInsetsController controller =
+                getWindow().getInsetsController();
+        if (controller == null) return;
+        if (hidden) {
+            controller.setSystemBarsBehavior(
+                    WindowInsetsController
+                            .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            controller.hide(WindowInsets.Type.statusBars());
         } else {
-            View decor = getWindow().getDecorView();
-            int flags = decor.getSystemUiVisibility();
-            if (hidden) {
-                flags |= View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
-            } else {
-                flags &= ~(View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
-            }
-            decor.setSystemUiVisibility(flags);
+            controller.show(WindowInsets.Type.statusBars());
         }
     }
 
@@ -4755,8 +4733,7 @@ public class MainActivity extends Activity {
     }
 
     private void requestMailNotificationPermission() {
-        if (android.os.Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(
+        if (checkSelfPermission(
                         "android.permission.POST_NOTIFICATIONS")
                         != android.content.pm.PackageManager
                                 .PERMISSION_GRANTED) {
@@ -10273,6 +10250,46 @@ public class MainActivity extends Activity {
             });
         }, "news-refresh").start();
         return true;
+    }
+
+    /** Predictive back (Android 14, minSdk 34): the
+     *  manifest opts in, so gesture/button back arrives
+     *  through the dispatcher instead of onBackPressed();
+     *  delegate to the same logic so XXX/Kakuyomu
+     *  internal navigation keeps working. */
+    private void registerPredictiveBack() {
+        getOnBackInvokedDispatcher()
+                .registerOnBackInvokedCallback(
+                        android.window.OnBackInvokedDispatcher
+                                .PRIORITY_DEFAULT,
+                        this::onBackPressed);
+    }
+
+    /** AQUOS R7 high-refresh IGZO panel: ask for the
+     *  fastest mode it offers. Hint only (preferred-
+     *  RefreshRate); resolution is left alone, and a
+     *  60Hz-only display is untouched. */
+    static void preferHighRefreshRate(
+            android.app.Activity activity) {
+        try {
+            android.view.Display display =
+                    activity.getDisplay();
+            if (display == null) return;
+            float best = 0f;
+            for (android.view.Display.Mode mode
+                    : display.getSupportedModes()) {
+                best = Math.max(best,
+                        mode.getRefreshRate());
+            }
+            if (best <= 60f) return;
+            android.view.Window window =
+                    activity.getWindow();
+            android.view.WindowManager.LayoutParams lp =
+                    window.getAttributes();
+            lp.preferredRefreshRate = best;
+            window.setAttributes(lp);
+        } catch (Throwable ignored) {
+        }
     }
 
     /** Back: comments -> article -> list; on the top screen, exit. */

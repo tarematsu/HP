@@ -1884,15 +1884,10 @@ final class GmailImap {
     private static String replaceAllWith(String text,
             String regex, MatchReplacer replacer) {
         Matcher matcher = Pattern.compile(regex).matcher(text);
-        // StringBuffer, not StringBuilder: the
-        // Matcher.appendReplacement/appendTail
-        // StringBuilder overloads only exist on
-        // Android API 34+, and calling them on older
-        // devices dies with NoSuchMethodError
-        // (2026-12-25 crash, retraced via R8 mapping:
-        // GmailImap.replaceAllWith -> appendTail).
-        // The StringBuffer overloads are API 1.
-        StringBuffer out = new StringBuffer();
+        // Matcher StringBuilder overloads are API 34+,
+        // legal at minSdk 34 (they crashed older devices
+        // at minSdk 28, 2026-12-25).
+        StringBuilder out = new StringBuilder();
         while (matcher.find()) {
             matcher.appendReplacement(out, Matcher.quoteReplacement(
                     replacer.replace(matcher)));

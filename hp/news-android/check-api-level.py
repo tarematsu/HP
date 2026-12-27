@@ -2,7 +2,8 @@
 """API-level gate: catch calls to APIs newer than minSdk.
 
 2026-12-25 crash: Matcher.appendTail(StringBuilder) is
-Android API 34+, the device is older, so the mail HTML
+Android API 34+ and minSdk was 28 then (34 since
+2026-12-28), so the mail HTML
 conversion died with NoSuchMethodError. JVM/Robolectric
 tests cannot see this (the JDK has the method), and the
 standalone Android lint refuses Gradle projects, so this
@@ -18,7 +19,7 @@ checker does the NewApi job directly:
      one same-app helper call), or the source line sits
      under @RequiresApi.
 
-Usage: check-api-level.py <classes-dir> [--min-sdk 28]
+Usage: check-api-level.py <classes-dir> [--min-sdk 34]
        [--api-versions PATH] [--javap PATH]
 Exit 1 and print one FAIL line per violation; otherwise
 print a single ok line. Reflection by name is not covered.
@@ -165,7 +166,7 @@ def source_line(lines, offset):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('classes')
-    ap.add_argument('--min-sdk', type=int, default=28)
+    ap.add_argument('--min-sdk', type=int, default=34)
     ap.add_argument('--api-versions', required=True)
     ap.add_argument('--javap', default='javap')
     args = ap.parse_args()

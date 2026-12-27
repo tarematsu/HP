@@ -8,7 +8,6 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.net.wifi.WifiInfo;
-import android.os.Build;
 
 import org.json.JSONArray;
 
@@ -154,18 +153,15 @@ final class TrustedWifi {
                 == PackageManager.PERMISSION_GRANTED) {
             return true;
         }
-        return Build.VERSION.SDK_INT >= 33
-                && context.checkSelfPermission(
+        return context.checkSelfPermission(
                         "android.permission.NEARBY_WIFI_DEVICES")
-                        == PackageManager.PERMISSION_GRANTED;
+                == PackageManager.PERMISSION_GRANTED;
     }
 
-    /** The single permission to ask for on this Android
-     *  version (nearby-Wi-Fi on 13+, fine location below). */
+    /** The single permission to ask for (nearby-Wi-Fi,
+     *  Android 13+; minSdk is 34). */
     static String permissionToRequest() {
-        return Build.VERSION.SDK_INT >= 33
-                ? "android.permission.NEARBY_WIFI_DEVICES"
-                : "android.permission.ACCESS_FINE_LOCATION";
+        return "android.permission.NEARBY_WIFI_DEVICES";
     }
 
     /**
@@ -208,59 +204,27 @@ final class TrustedWifi {
                                             .NET_CAPABILITY_INTERNET)
                             .build();
             ConnectivityManager.NetworkCallback callback =
-                    Build.VERSION.SDK_INT >= 31
-                            ? new ConnectivityManager
-                                    .NetworkCallback(
-                                            ConnectivityManager
-                                                    .NetworkCallback
-                                                    .FLAG_INCLUDE_LOCATION_INFO) {
-                                // Only constructed under the
-                                // SDK >= 31 guard above; the
-                                // initializer keeps that guard
-                                // visible to check-api-level
-                                // in this synthetic constructor.
-                                { noteApi31(); }
+                    new ConnectivityManager.NetworkCallback(
+                            ConnectivityManager.NetworkCallback
+                                    .FLAG_INCLUDE_LOCATION_INFO) {
+                        @Override
+                        public void onCapabilitiesChanged(
+                                Network network,
+                                NetworkCapabilities caps) {
+                            noteCapabilities(network, caps);
+                        }
 
-                                @Override
-                                public void onCapabilitiesChanged(
-                                        Network network,
-                                        NetworkCapabilities caps) {
-                                    noteCapabilities(
-                                            network, caps);
-                                }
-
-                                @Override
-                                public void onLost(
-                                        Network network) {
-                                    noteLost(network);
-                                }
-                            }
-                            : new ConnectivityManager
-                                    .NetworkCallback() {
-                                @Override
-                                public void onCapabilitiesChanged(
-                                        Network network,
-                                        NetworkCapabilities caps) {
-                                    noteCapabilities(
-                                            network, caps);
-                                }
-
-                                @Override
-                                public void onLost(
-                                        Network network) {
-                                    noteLost(network);
-                                }
-                            };
+                        @Override
+                        public void onLost(Network network) {
+                            noteLost(network);
+                        }
+                    };
             cm.registerNetworkCallback(request, callback);
         } catch (RuntimeException ignored) {
             // Tracking is best-effort; the persisted
             // verified-handle cache still covers the
             // background case for a live connection.
         }
-    }
-
-    private static boolean noteApi31() {
-        return Build.VERSION.SDK_INT >= 31;
     }
 
     private static void noteCapabilities(Network network,
@@ -271,9 +235,7 @@ final class TrustedWifi {
             return;
         }
         String ssid = null;
-        if (Build.VERSION.SDK_INT >= 29
-                && caps.getTransportInfo()
-                        instanceof WifiInfo) {
+        if (caps.getTransportInfo() instanceof WifiInfo) {
             ssid = normalizeSsid(((WifiInfo) caps
                     .getTransportInfo()).getSSID());
         }
@@ -355,9 +317,8 @@ final class TrustedWifi {
                     long handle =
                             network.getNetworkHandle();
                     String ssid = null;
-                    if (Build.VERSION.SDK_INT >= 29
-                            && caps.getTransportInfo()
-                                    instanceof WifiInfo) {
+                    if (caps.getTransportInfo()
+                            instanceof WifiInfo) {
                         ssid = normalizeSsid(((WifiInfo) caps
                                 .getTransportInfo()).getSSID());
                     }

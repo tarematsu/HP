@@ -11,7 +11,6 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.os.Build;
 import android.os.IBinder;
 
 /**
@@ -104,11 +103,7 @@ public class MailIdleService extends Service {
         try {
             Intent intent = new Intent(context,
                     MailIdleService.class);
-            if (Build.VERSION.SDK_INT >= 26) {
-                context.startForegroundService(intent);
-            } else {
-                context.startService(intent);
-            }
+            context.startForegroundService(intent);
         } catch (Exception ignored) {
             // Background-start restriction (e.g. from boot
             // or the periodic job): the 15-minute job covers
@@ -205,10 +200,6 @@ public class MailIdleService extends Service {
         String title = notificationTitle();
         Notification notification = buildNotification(title);
         lastPostedTitle = title;
-        if (Build.VERSION.SDK_INT < 29) {
-            startForeground(NOTIFICATION_ID, notification);
-            return;
-        }
         int remote = ServiceInfo
                 .FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING;
         int type = remote;
@@ -385,7 +376,6 @@ public class MailIdleService extends Service {
     }
 
     private static void ensureChannel(Context context) {
-        if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
         if (manager == null) return;

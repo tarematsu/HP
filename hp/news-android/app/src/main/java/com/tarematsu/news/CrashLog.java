@@ -4,7 +4,6 @@ import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.os.Build;
 
 import java.util.List;
 
@@ -66,7 +65,6 @@ final class CrashLog {
      *  ApplicationExitInfo, readable on the next launch
      *  (2026-12-26 report: dies sometimes, log empty). */
     private static void captureExitInfo(Context context) {
-        if (Build.VERSION.SDK_INT < 30) return;
         try {
             ActivityManager am = (ActivityManager) context
                     .getSystemService(

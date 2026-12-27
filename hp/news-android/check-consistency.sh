@@ -103,41 +103,19 @@ check "trampoline new task" "FLAG_ACTIVITY_NEW_TASK" FelisNotificationActivity.j
 check "resume consumes felis tap" "FelisNotificationActivity.consumePending" MainActivity.java present
 check "render window" "RENDER_WINDOW" MuseChatViewer.java present
 check "audio prepared identity guard" "audioPlayer != player" MuseChatViewer.java present
-# Matcher.appendReplacement/appendTail StringBuilder
-# overloads are Android API 34+ only; on older devices
-# they die with NoSuchMethodError (2026-12-25 crash in
-# GmailImap.replaceAllWith). Every variable passed to
-# them must be declared StringBuffer.
-python3 - "$src" <<'PYEOF'
-import pathlib, re, sys
-bad = []
-for f in pathlib.Path(sys.argv[1]).glob('*.java'):
-    text = f.read_text()
-    decls = [(m.start(), m.group(1), m.group(2))
-             for m in re.finditer(
-                 r'(StringBuilder|StringBuffer)\s+(\w+)\s*=',
-                 text)]
-    for use in re.finditer(
-            r'\.append(?:Replacement|Tail)\((\w+)', text):
-        prior = [d for d in decls
-                 if d[2] == use.group(1)
-                 and d[0] < use.start()]
-        if prior and prior[-1][1] == 'StringBuilder':
-            bad.append(f'{f.name}: {use.group(1)}')
-if bad:
-    print('FAIL matcher stringbuffer:', ', '.join(bad))
-    sys.exit(1)
-print('ok   matcher stringbuffer')
-PYEOF
-[ $? -ne 0 ] && fail=1
+# Matcher StringBuilder overloads are API 34+ and
+# legal since minSdk 34 (2026-12-28); the old
+# StringBuffer-only check is retired. The API-level
+# gate below still catches API 35+ calls.
+echo "ok   matcher stringbuilder (minSdk 34)"
 # History 200/side needs a read cap that fits it.
 check "history read cap 8MB" "8 \* 1024 \* 1024" MuseChatViewer.java present
 # API-level gate (2026-12-25): no unguarded call to an
 # API newer than minSdk. Compiles the app the same way
 # publish-update.sh does and checks every bytecode
 # reference against the SDK api-versions database.
-# Self-test first: the pre-fix Matcher StringBuilder
-# call (API 34+) must be caught, or the gate is blind.
+# Self-test first: an unguarded API 35 call must be
+# caught at minSdk 34, or the gate is blind.
 SDK="${ANDROID_SDK:-$HOME/workspace/tools/android-sdk}"
 BT="$SDK/build-tools/35.0.0"
 ANDROID_JAR="$SDK/platforms/android-35/android.jar"
@@ -146,35 +124,32 @@ export PATH="$JAVA_HOME/bin:$BT:$PATH"
 API_WORK=$(mktemp -d)
 trap 'rm -rf "$API_WORK"' EXIT
 mkdir -p "$API_WORK/selftest"
-cat > "$API_WORK/selftest/OldMatcher.java" <<'EOF'
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-class OldMatcher {
-    String run(String s) {
-        Matcher m = Pattern.compile("x").matcher(s);
-        StringBuilder out = new StringBuilder();
-        m.appendTail(out);
-        return out.toString();
+cat > "$API_WORK/selftest/Api35Probe.java" <<'EOF'
+import android.view.View;
+class Api35Probe {
+    void run(View view) {
+        // View.setRequestedFrameRate is API 35+.
+        view.setRequestedFrameRate(120f);
     }
 }
 EOF
 javac -cp "$ANDROID_JAR" -d "$API_WORK/selftest" \
-  "$API_WORK/selftest/OldMatcher.java" 2>/dev/null
+  "$API_WORK/selftest/Api35Probe.java" 2>/dev/null
 if python3 check-api-level.py "$API_WORK/selftest" \
-    --min-sdk 28 \
+    --min-sdk 34 \
     --api-versions "$SDK/platforms/android-35/data/api-versions.xml" \
     --javap "$JAVA_HOME/bin/javap" > /dev/null 2>&1; then
-  echo "FAIL api-level self-test: API 34 Matcher call not caught"
+  echo "FAIL api-level self-test: API 35 call not caught"
   fail=1
 else
-  echo "ok   api-level self-test (old Matcher caught)"
+  echo "ok   api-level self-test (API 35 probe caught)"
 fi
 "$BT/aapt2" compile --dir app/src/main/res \
   -o "$API_WORK/res.zip" 2>/dev/null
 "$BT/aapt2" link -o "$API_WORK/base.apk" -I "$ANDROID_JAR" \
   --manifest app/src/main/AndroidManifest.xml \
   --java "$API_WORK/gen" \
-  --min-sdk-version 28 --target-sdk-version 35 \
+  --min-sdk-version 34 --target-sdk-version 35 \
   "$API_WORK/res.zip" 2>/dev/null
 mkdir -p "$API_WORK/classes"
 find app/src/main/java "$API_WORK/gen" -name '*.java' \
@@ -183,7 +158,7 @@ if javac -encoding UTF-8 -source 17 -target 17 \
     -cp "$ANDROID_JAR" -d "$API_WORK/classes" \
     @"$API_WORK/sources.txt" 2>/dev/null; then
   python3 check-api-level.py "$API_WORK/classes" \
-    --min-sdk 28 \
+    --min-sdk 34 \
     --api-versions "$SDK/platforms/android-35/data/api-versions.xml" \
     --javap "$JAVA_HOME/bin/javap" || fail=1
 else
@@ -364,6 +339,21 @@ check "home breathing" "startBreathing" LauncherActivity.java present
 check "home blink" "scheduleBlink" LauncherActivity.java present
 check "drawer slide" "Drawer slides up" LauncherActivity.java present
 check "tap bounce" "tapBounce" LauncherActivity.java present
+# Android 14 only (2026-12-28): minSdk 34 everywhere,
+# predictive back opted in + dispatcher registered in
+# both activities, fastest refresh rate requested, and
+# no SDK_INT compatibility branch left behind.
+check "minSdk 34 gradle" "minSdk 34" ../../../../../../build.gradle present
+check "predictive back manifest" "enableOnBackInvokedCallback" ../../../../AndroidManifest.xml present
+check "predictive back main" "registerOnBackInvokedCallback" MainActivity.java present
+check "predictive back launcher" "registerOnBackInvokedCallback" LauncherActivity.java present
+check "high refresh rate" "preferredRefreshRate" MainActivity.java present
+if grep -rn "SDK_INT" "$src" --include='*.java' > /dev/null; then
+  echo "FAIL sdk-int branch left: $(grep -rn SDK_INT "$src" --include='*.java' | head -3)"
+  fail=1
+else
+  echo "ok   no SDK_INT branches"
+fi
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

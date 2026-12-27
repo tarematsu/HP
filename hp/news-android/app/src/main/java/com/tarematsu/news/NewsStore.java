@@ -9,7 +9,6 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.location.Location;
 import android.location.LocationManager;
-import android.os.Build;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -8884,7 +8883,7 @@ final class NewsStore {
             }
         }
         // Code blocks first: keep lines, drop highlight spans.
-        StringBuffer buf = new StringBuffer();
+        StringBuilder buf = new StringBuilder();
         Matcher pre = Pattern.compile(
                 "(?is)<pre\\b[^>]*>(.*?)</pre>").matcher(scope);
         while (pre.find()) {
@@ -9473,9 +9472,7 @@ final class NewsStore {
                         + "[^\"]*\"[^>]*>.*?</a>", " ");
         Matcher tables = Pattern.compile(
                 "(?is)<table\\b[^>]*>.*?</table>").matcher(scope);
-        // StringBuffer: Matcher StringBuilder overloads
-        // are API 34+ only (see GmailImap.replaceAllWith).
-        StringBuffer noAffiliate = new StringBuffer();
+        StringBuilder noAffiliate = new StringBuilder();
         while (tables.find()) {
             tables.appendReplacement(noAffiliate,
                     Matcher.quoteReplacement(
@@ -10227,10 +10224,7 @@ final class NewsStore {
                     || "image/png".equals(mime)
                     || "image/webp".equals(mime);
             Bitmap.CompressFormat format = webp
-                    ? (Build.VERSION.SDK_INT
-                                    >= Build.VERSION_CODES.R
-                            ? Bitmap.CompressFormat.WEBP_LOSSY
-                            : Bitmap.CompressFormat.WEBP)
+                    ? Bitmap.CompressFormat.WEBP_LOSSY
                     : Bitmap.CompressFormat.JPEG;
             ByteArrayOutputStream out =
                     new ByteArrayOutputStream();
@@ -12376,7 +12370,7 @@ final class NewsStore {
         // character references (&#x65E5; / &#26085;).
         Matcher hex = Pattern.compile("&#x([0-9a-fA-F]+);",
                 Pattern.CASE_INSENSITIVE).matcher(out);
-        StringBuffer sb = new StringBuffer();
+        StringBuilder sb = new StringBuilder();
         while (hex.find()) {
             hex.appendReplacement(sb, Matcher.quoteReplacement(
                     numericEntity(hex.group(1), 16,
@@ -12384,7 +12378,7 @@ final class NewsStore {
         }
         hex.appendTail(sb);
         Matcher dec = Pattern.compile("&#(\\d+);").matcher(sb.toString());
-        StringBuffer sb2 = new StringBuffer();
+        StringBuilder sb2 = new StringBuilder();
         while (dec.find()) {
             dec.appendReplacement(sb2, Matcher.quoteReplacement(
                     numericEntity(dec.group(1), 10,

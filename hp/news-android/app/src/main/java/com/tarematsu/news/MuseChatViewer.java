@@ -1121,26 +1121,15 @@ final class MuseChatViewer {
         // here; without it the keyboard overlays the input
         // row and the layout jumps as it animates.
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            // getInsets/Type are API 30+; minSdk is 28, so
-            // older devices take the legacy insets, whose
-            // bottom already covers the IME (found by
-            // check-api-level.py, 2026-12-25).
-            int pl, pt, pr, pb;
-            if (android.os.Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets bars = insets.getInsets(
-                        android.view.WindowInsets.Type
-                                .systemBars());
-                android.graphics.Insets ime = insets.getInsets(
-                        android.view.WindowInsets.Type.ime());
-                pl = bars.left; pt = bars.top;
-                pr = bars.right;
-                pb = Math.max(bars.bottom, ime.bottom);
-            } else {
-                pl = insets.getSystemWindowInsetLeft();
-                pt = insets.getSystemWindowInsetTop();
-                pr = insets.getSystemWindowInsetRight();
-                pb = insets.getSystemWindowInsetBottom();
-            }
+            android.graphics.Insets bars = insets.getInsets(
+                    android.view.WindowInsets.Type
+                            .systemBars());
+            android.graphics.Insets ime = insets.getInsets(
+                    android.view.WindowInsets.Type.ime());
+            int pl = bars.left;
+            int pt = bars.top;
+            int pr = bars.right;
+            int pb = Math.max(bars.bottom, ime.bottom);
             // IME animation fires this per frame; an
             // unchanged padding must not request layout
             // of the whole bubble column each frame.

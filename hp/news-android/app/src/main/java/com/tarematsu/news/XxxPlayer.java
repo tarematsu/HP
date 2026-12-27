@@ -7,7 +7,6 @@ import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.hardware.biometrics.BiometricPrompt;
 import android.net.Uri;
-import android.os.Build;
 import android.os.CancellationSignal;
 import android.view.Gravity;
 import android.view.Surface;
@@ -310,19 +309,7 @@ final class XxxPlayer {
         BiometricPrompt.Builder b = new BiometricPrompt.Builder(activity)
                 .setTitle("認証")
                 .setConfirmationRequired(true);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            b.setDeviceCredentialAllowed(true);
-        } else {
-            b.setNegativeButton(activity.getString(
-                    android.R.string.cancel), executor,
-                    (d, w) -> {
-                        if (generation == authGeneration
-                                && authPromptActive) {
-                            authPromptActive = false;
-                            host.onXxxAuthCancelled();
-                        }
-                    });
-        }
+        b.setDeviceCredentialAllowed(true);
         try {
             b.build().authenticate(cancellationSignal, executor,
                     new AuthCallback(generation));
