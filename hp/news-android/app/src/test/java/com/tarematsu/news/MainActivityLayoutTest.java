@@ -57,52 +57,6 @@ public class MainActivityLayoutTest {
     }
 
     @Test
-    public void alternatingReplySplitsSentences() {
-        assertEquals(
-                java.util.Arrays.asList(
-                        "ありがとう。", "そうするね。"),
-                MuseChatViewer.splitReplySentences(
-                        "ありがとう。そうするね。"));
-        assertEquals(3, MuseChatViewer
-                .splitReplySentences(
-                        "うん。分かった！任せてね")
-                .size());
-        // Single sentence, markdown, links, quoted
-        // sentences stay single-speaker.
-        assertTrue(MuseChatViewer.splitReplySentences(
-                "ありがとう。").isEmpty());
-        assertTrue(MuseChatViewer.splitReplySentences(
-                "**完了**したよ。次を見るね。").isEmpty());
-        assertTrue(MuseChatViewer.splitReplySentences(
-                "「行くよ。待ってて」と言った。分かった。")
-                .isEmpty());
-    }
-
-    @Test
-    public void alternatingReplyExpandsBubbles() {
-        java.util.List<MuseChatViewer.Message> shown =
-                new ArrayList<>();
-        shown.add(new MuseChatViewer.Message(
-                "alt-felis", "ありがとう。そうするね。",
-                1000L, false, false, "m1"));
-        shown.add(new MuseChatViewer.Message(
-                "alt-sakura", "あら。悪くないかしら。",
-                2000L, false, false, "m2"));
-        shown.add(new MuseChatViewer.Message(
-                "sakura", "ふーん。まあいいけど。",
-                3000L, false, false, "m3"));
-        java.util.List<MuseChatViewer.Message> out =
-                MuseChatViewer.expandAlternating(shown);
-        // Sakura temporarily removed (2026-12-28):
-        // alt-felis renders whole as Felis; Sakura-main
-        // and plain Sakura bubbles are hidden.
-        assertEquals(1, out.size());
-        assertEquals("felis", out.get(0).role);
-        assertEquals("ありがとう。そうするね。",
-                out.get(0).text);
-    }
-
-    @Test
     public void sizedImageUrlCapsOtherCdnHosts() {
         // X media: large/orig cap to medium (1200px);
         // medium/small and avatars at display size stay.
@@ -439,22 +393,16 @@ public class MainActivityLayoutTest {
         }
         layout(activity);
 
-        // Yahoo! is 主要 only: plain service tab, no genre row
-        // and no selection sheet.
-        TextView tab = findText(activity, "Yahoo!");
-        assertNotNull("Yahoo! tab missing", tab);
-        assertOnScreen("Yahoo! tab", tab);
-        assertTrue("service tab should be near the top",
-                topOf(tab) < H / 4);
+        // ニュース is Yahoo! only: no service row, no genre row.
+        assertTrue("Yahoo! service row gone",
+                findText(activity, "Yahoo!") == null);
         for (String genre : new String[]{"主要", "国内", "経済",
                 "国際", "IT", "科学", "エンタメ"}) {
             assertTrue("genre row gone: " + genre,
                     findText(activity, genre) == null);
         }
-        // Carousel: the selected service sits at screen center.
         assertEquals(40, MainActivity.centeredTabScrollX(540, 80, 1080));
         assertEquals(0, MainActivity.centeredTabScrollX(10, 80, 1080));
-        assertTabCentered(activity, "Yahoo!");
 
         // スポーツ/ライフ/地域 categories were removed.
         assertTrue("スポーツ tab should be gone",
@@ -511,13 +459,9 @@ public class MainActivityLayoutTest {
                 bottomOf(home) > H * 3 / 4);
         for (String service : new String[]{"Yahoo!", "5chまとめ",
                 "匿名", "Qiita", "Zenn", "Togetter", "Gigazine"}) {
-            assertNotNull("news service " + service + " missing",
-                    findText(activity, service));
+            assertTrue("news service row gone: " + service,
+                    findText(activity, service) == null);
         }
-        // Gigazine lives inside ニュース, not in the bottom nav.
-        TextView gigazine = findText(activity, "Gigazine");
-        assertTrue("Gigazine is a news service, not a bottom tab",
-                bottomOf(gigazine) < H * 3 / 4);
 
         assertTrue("note tab removed", findText(activity, "note") == null);
         assertTrue("はてブ tab removed",
@@ -533,7 +477,7 @@ public class MainActivityLayoutTest {
         // Every bottom tab except XXX uses a monochrome image
         // icon (content description = tab label), not a glyph.
         for (String label : new String[]{"家計簿", "天気",
-                "ニュース", "フェリス", "メール", "カクヨム"}) {
+                "ニュース", "Museアプリを開く", "メール", "カクヨム"}) {
             assertTrue("bottom tab icon missing: " + label,
                     countByDescription(activity, label) >= 1);
         }
@@ -880,111 +824,31 @@ public class MainActivityLayoutTest {
     }
 
     @Test
-    public void qiitaAndZennTabsShowCachedArticles()
-            throws Exception {
-        seedQiitaZennCache();
+    public void newsIsYahooOnlyNoCategories() throws Exception {
+        seedCache();
         MainActivity activity =
                 Robolectric.buildActivity(MainActivity.class).create().get();
-        // Qiita/Zenn/Togetter/Gigazine are services inside
-        // ニュース; the bottom nav has seven tabs.
         assertEquals("ニュース", MainActivity.SOURCES[2]);
         assertEquals(7, MainActivity.SOURCES.length);
-        assertEquals("[Yahoo!, AI, 5chまとめ, 匿名はてな, Qiita,"
-                + " Zenn, Togetter, Gigazine, デイリーポータルZ,"
-                + " NHK特集]",
-                java.util.Arrays.toString(
-                        MainActivity.NEWS_SERVICES));
-        TextView tab = null;
-        for (int i = 0; i < 100 && tab == null; i++) {
-            shadowOf(Looper.getMainLooper()).idle();
-            layout(activity);
-            tab = findText(activity, "Qiita");
-            if (tab == null) Thread.sleep(50);
-        }
-        assertNotNull("Qiita service missing", tab);
-        tab.performClick();
-        android.widget.ListView list = null;
+        assertEquals("[Yahoo!]", java.util.Arrays.toString(
+                MainActivity.NEWS_SERVICES));
         for (int i = 0; i < 100; i++) {
             shadowOf(Looper.getMainLooper()).idle();
             layout(activity);
-            list = findView(activity, android.widget.ListView.class);
-            if (list != null && list.getChildCount() > 0
-                    && findText(activity, "Qiita人気記事") != null) {
-                break;
-            }
+            if (findText(activity, "テスト見出し") != null) break;
             Thread.sleep(50);
         }
-        assertNotNull("qiita list missing", list);
-        assertTrue("qiita row missing", list.getChildCount() > 0);
-        // No subcategory row for non-Yahoo! services.
-        assertTrue("Qiita 人気/新着 row should be gone",
-                findText(activity, "人気") == null
-                        && findText(activity, "新着") == null);
-        list.performItemClick(list.getChildAt(0), 0,
-                list.getAdapter().getItemId(0));
-        shadowOf(Looper.getMainLooper()).idle();
-        layout(activity);
-        assertNotNull("qiita body missing",
-                findContaining(activity, "Qiita本文です"));
-        activity.onBackPressed();
-        shadowOf(Looper.getMainLooper()).idle();
-        layout(activity);
-        TextView zennTab = findText(activity, "Zenn");
-        assertNotNull("Zenn service missing", zennTab);
-        zennTab.performClick();
-        for (int i = 0; i < 100; i++) {
-            shadowOf(Looper.getMainLooper()).idle();
-            layout(activity);
-            if (findText(activity, "Zennトレンド記事") != null) break;
-            Thread.sleep(50);
+        // No service row and no category row inside ニュース.
+        for (String gone : new String[]{"AI", "5chまとめ", "匿名",
+                "Qiita", "Zenn", "Togetter", "Gigazine",
+                "デイリーポータルZ", "NHK特集", "主要"}) {
+            assertTrue(gone + " row should be gone",
+                    findText(activity, gone) == null);
         }
-        assertNotNull("zenn row missing",
-                findText(activity, "Zennトレンド記事"));
-        assertTrue("Zenn Tech/Idea row should be gone",
-                findText(activity, "Tech") == null
-                        && findText(activity, "Idea") == null);
-    }
-
-    @Test
-    public void togetterPostHeaderIsLeftAligned() throws Exception {
-        seedTogetterCache();
-        MainActivity activity =
-                Robolectric.buildActivity(MainActivity.class).create().get();
-        TextView tab = null;
-        for (int i = 0; i < 100 && tab == null; i++) {
-            shadowOf(Looper.getMainLooper()).idle();
-            layout(activity);
-            tab = findText(activity, "Togetter");
-            if (tab == null) Thread.sleep(50);
-        }
-        assertNotNull("Togetter tab missing", tab);
-        tab.performClick();
-        android.widget.ListView list = null;
-        for (int i = 0; i < 100; i++) {
-            shadowOf(Looper.getMainLooper()).idle();
-            layout(activity);
-            list = findView(activity, android.widget.ListView.class);
-            if (list != null && list.getChildCount() > 0
-                    && findText(activity, "まとめ見出し") != null) break;
-            Thread.sleep(50);
-        }
-        assertNotNull("togetter list missing", list);
-        assertTrue("togetter row missing", list.getChildCount() > 0);
-        list.performItemClick(list.getChildAt(0), 0,
-                list.getAdapter().getItemId(0));
-        shadowOf(Looper.getMainLooper()).idle();
-        layout(activity);
-        TextView name = findText(activity, "具志堅 用高");
-        TextView meta = findContaining(activity, "@Real_Gushiken");
-        assertNotNull("post name missing", name);
-        assertNotNull("post handle/time missing", meta);
-        // X layout: @handle · time immediately right of the
-        // name (left-aligned run), not pushed to the right edge.
-        int gap = meta.getLeft() - (name.getLeft() + name.getWidth());
-        assertTrue("handle should sit right after name, gap=" + gap,
-                gap >= 0 && gap <= 40);
-        assertTrue("handle should not be at the right edge",
-                meta.getLeft() + meta.getWidth() < W - 40);
+        assertTrue(MainActivity.newsSwipeTarget("Yahoo!", "主要", 1)
+                == null);
+        assertTrue(MainActivity.newsSwipeTarget("Yahoo!", "主要", -1)
+                == null);
     }
 
     @Test
@@ -1070,83 +934,23 @@ public class MainActivityLayoutTest {
         assertNotNull("list missing", list);
         layout(activity);
         long t = android.os.SystemClock.uptimeMillis();
-        // Swipe left: Yahoo! -> AI (service movement only;
-        // Yahoo! genres are sheet-only).
+        // ニュース is Yahoo! only: horizontal swipe clamps,
+        // stays on the same list, and opens no article.
         dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
                 t, 500f, 500f);
         dispatchXY(list, android.view.MotionEvent.ACTION_MOVE,
                 t + 16, 200f, 510f);
-        assertTrue("list follows horizontal swipe",
-                list.getTranslationX() < 0);
         dispatchXY(list, android.view.MotionEvent.ACTION_UP,
                 t + 32, 200f, 510f);
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        assertNotNull("swipe left should select AI",
-                findText(activity, "AI"));
-        // Carousel: after the swipe the new selected tab has
-        // shifted into the same screen center.
-        shadowOf(Looper.getMainLooper()).idleFor(400,
-                java.util.concurrent.TimeUnit.MILLISECONDS);
-        assertTabCentered(activity, "AI");
+        assertNotNull("still on Yahoo! list",
+                findText(activity, "テスト見出し"));
+        assertTrue("AI service gone", findText(activity, "AI") == null);
         assertTrue("swipe must not open the article",
                 findContaining(activity, "十分な長さの本文です") == null);
-        // Swipe right on the new list: AI -> Yahoo!.
-        list = findView(activity, android.widget.ListView.class);
-        assertNotNull("list missing after swipe", list);
-        layout(activity);
-        dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
-                t + 100, 200f, 500f);
-        dispatchXY(list, android.view.MotionEvent.ACTION_MOVE,
-                t + 116, 500f, 490f);
-        dispatchXY(list, android.view.MotionEvent.ACTION_UP,
-                t + 132, 500f, 490f);
-        shadowOf(Looper.getMainLooper()).idle();
-        layout(activity);
-        assertNotNull("swipe right should select Yahoo!",
-                findText(activity, "Yahoo!"));
-        // Medium swipe (40dp: above the halved 36dp threshold,
-        // below the old 72dp) switches Yahoo! -> 5chまとめ.
         assertTrue("swipe threshold halved to 36dp",
                 MainActivity.SWIPE_SWITCH_THRESHOLD_DP == 36);
-        float medium = 40f * activity.getResources()
-                .getDisplayMetrics().density;
-        list = findView(activity, android.widget.ListView.class);
-        layout(activity);
-        dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
-                t + 150, 500f, 500f);
-        dispatchXY(list, android.view.MotionEvent.ACTION_MOVE,
-                t + 166, 500f - medium, 505f);
-        dispatchXY(list, android.view.MotionEvent.ACTION_UP,
-                t + 182, 500f - medium, 505f);
-        shadowOf(Looper.getMainLooper()).idle();
-        layout(activity);
-        assertNotNull("40dp swipe should select 5chまとめ",
-                findText(activity, "5chまとめ"));
-        list = findView(activity, android.widget.ListView.class);
-        layout(activity);
-        dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
-                t + 190, 200f, 500f);
-        dispatchXY(list, android.view.MotionEvent.ACTION_MOVE,
-                t + 196, 200f + medium, 495f);
-        dispatchXY(list, android.view.MotionEvent.ACTION_UP,
-                t + 198, 200f + medium, 495f);
-        shadowOf(Looper.getMainLooper()).idle();
-        layout(activity);
-        assertNotNull("40dp swipe back should select Yahoo!",
-                findText(activity, "Yahoo!"));
-        // Short horizontal wiggle: no switch (tap/scroll unaffected).
-        list = findView(activity, android.widget.ListView.class);
-        dispatchXY(list, android.view.MotionEvent.ACTION_DOWN,
-                t + 200, 500f, 500f);
-        dispatchXY(list, android.view.MotionEvent.ACTION_MOVE,
-                t + 216, 470f, 505f);
-        dispatchXY(list, android.view.MotionEvent.ACTION_UP,
-                t + 232, 470f, 505f);
-        shadowOf(Looper.getMainLooper()).idle();
-        layout(activity);
-        assertNotNull("short swipe must not switch category",
-                findText(activity, "Yahoo!"));
     }
 
     @Test
@@ -1553,19 +1357,15 @@ public class MainActivityLayoutTest {
 
         assertFalse("はてブ removed",
                 NewsStore.isSupportedCategory("はてブ"));
-        assertTrue("external sources supported",
-                NewsStore.isSupportedCategory("5chまとめ")
-                        && NewsStore.isSupportedCategory("Gigazine")
-                        && NewsStore.isSupportedCategory("Qiita")
-                        && !NewsStore.isSupportedCategory("Qiita:新着")
-                        && NewsStore.isSupportedCategory("Zenn")
-                        && !NewsStore.isSupportedCategory("Zenn:Idea")
-                        && NewsStore.isSupportedCategory("Togetter")
-                        && !NewsStore.isSupportedCategory("Togetter:人気")
-                        && !NewsStore.isSupportedCategory("Gigazine:社会")
-                        && !NewsStore.isSupportedCategory("5chまとめ:痛いニュース")
-                        && !NewsStore.isSupportedCategory("匿名はてな:注目")
-                        && NewsStore.isSupportedCategory("匿名はてな")
+        assertTrue("news is Yahoo! only; 資産 categories stay",
+                !NewsStore.isSupportedCategory("5chまとめ")
+                        && !NewsStore.isSupportedCategory("Gigazine")
+                        && !NewsStore.isSupportedCategory("Qiita")
+                        && !NewsStore.isSupportedCategory("Zenn")
+                        && !NewsStore.isSupportedCategory("Togetter")
+                        && !NewsStore.isSupportedCategory("匿名はてな")
+                        && !NewsStore.isSupportedCategory("AI")
+                        && NewsStore.isSupportedCategory("主要")
                         && NewsStore.isSupportedCategory("資産:株価")
                         && NewsStore.isSupportedCategory("資産"));
         // GIGAZINE RSS 2.0: CDATA description, dc:date, no comments.
@@ -1632,8 +1432,8 @@ public class MainActivityLayoutTest {
                 && nhkItems.get(0).optLong("pubEpoch")
                         > nhkItems.get(1).optLong("pubEpoch")
                 && nhkItems.get(0).optBoolean("commentsDisabled"));
-        assertTrue(NewsStore.isSupportedCategory("デイリーポータルZ")
-                && NewsStore.isSupportedCategory("NHK特集"));
+        assertFalse(NewsStore.isSupportedCategory("デイリーポータルZ")
+                || NewsStore.isSupportedCategory("NHK特集"));
     }
 
     @Test
@@ -2260,13 +2060,13 @@ public class MainActivityLayoutTest {
                     NewsStore.backgroundBatchSize(cycle) * runs
                             >= keys);
         }
-        assertEquals(8, NewsStore.backgroundBatchSize(
+        assertEquals(4, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(1)));
-        assertEquals(6, NewsStore.backgroundBatchSize(
+        assertEquals(3, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(3)));
-        assertEquals(6, NewsStore.backgroundBatchSize(
+        assertEquals(3, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(6)));
-        assertEquals(6, NewsStore.backgroundBatchSize(
+        assertEquals(3, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(12)));
         assertEquals(0, NewsStore.backgroundBatchSize(
                 NewsStore.syncCycleMs(0)));
@@ -2499,12 +2299,11 @@ public class MainActivityLayoutTest {
         assertEquals(0,
                 NewsStore.sourceCategoryLabels("睡眠").length);
         assertEquals("Yahoo!", MainActivity.DEFAULT_SOURCE);
-        assertTrue(MainActivity.isNewsService("Togetter"));
-        assertTrue(MainActivity.isNewsService("Gigazine"));
+        assertTrue(MainActivity.isNewsService("Yahoo!"));
+        assertFalse(MainActivity.isNewsService("Togetter"));
+        assertFalse(MainActivity.isNewsService("Gigazine"));
         assertEquals("ニュース",
-                MainActivity.bottomTabOf("Qiita"));
-        assertEquals("ニュース",
-                MainActivity.bottomTabOf("Gigazine"));
+                MainActivity.bottomTabOf("Yahoo!"));
         // Olive normal unpaid appears in 口座別一覧 as a negative
         // estimate from the mail aggregation (electricity incl.),
         // and is reflected in debt/net.
@@ -3583,7 +3382,7 @@ public class MainActivityLayoutTest {
         // + 天気 1, no duplicates.
         // Removed genres/subcategories leave auto-refresh.
         assertTrue("all keys covered: " + keys.size(),
-                keys.size() == 16);
+                keys.size() == 7);
         assertTrue(new java.util.HashSet<>(keys).size()
                 == keys.size());
         assertTrue(keys.contains("主要"));
@@ -3594,17 +3393,17 @@ public class MainActivityLayoutTest {
         }
         assertFalse(keys.contains("はてブ:ゲーム"));
         assertFalse(keys.contains("note"));
-        assertTrue(keys.contains("5chまとめ"));
+        assertFalse(keys.contains("5chまとめ"));
         assertFalse(keys.contains("5chまとめ:痛いニュース"));
-        assertTrue(keys.contains("Gigazine"));
+        assertFalse(keys.contains("Gigazine"));
         assertFalse(keys.contains("Gigazine:社会"));
-        assertTrue(keys.contains("Qiita"));
+        assertFalse(keys.contains("Qiita"));
         assertFalse(keys.contains("Qiita:新着"));
-        assertTrue(keys.contains("Zenn"));
+        assertFalse(keys.contains("Zenn"));
         assertFalse(keys.contains("Zenn:Idea"));
-        assertTrue(keys.contains("Togetter"));
+        assertFalse(keys.contains("Togetter"));
         assertFalse(keys.contains("Togetter:ネタ"));
-        assertTrue(keys.contains("匿名はてな"));
+        assertFalse(keys.contains("匿名はてな"));
         assertFalse(keys.contains("匿名はてな:注目"));
         assertTrue(keys.contains("資産:株価"));
         assertTrue(keys.contains("資産"));
@@ -3784,11 +3583,11 @@ public class MainActivityLayoutTest {
                 new java.util.HashMap<>();
         for (String key : keys) fetched.put(key, now - hour);
         fetched.put("主要", 0L);            // never opened
-        fetched.put("5chまとめ", now - 6 * hour); // stalest fetched
-        fetched.put("Gigazine", now - 6 * hour);
-        errors.put("Gigazine", now - 10 * 60 * 1000); // in backoff
-        fetched.put("Qiita", now - 6 * hour);
-        errors.put("Qiita", now - 2 * hour); // backoff expired
+        fetched.put("資産", now - 6 * hour); // stalest fetched
+        fetched.put("メール", now - 6 * hour);
+        errors.put("メール", now - 10 * 60 * 1000); // in backoff
+        fetched.put("天気", now - 6 * hour);
+        errors.put("天気", now - 2 * hour); // backoff expired
         java.util.List<String> due = NewsStore.dueAutoRefreshKeys(
                 now, fetched, errors,
                 NewsStore.BACKGROUND_MIN_AGE_MS);
@@ -3796,11 +3595,11 @@ public class MainActivityLayoutTest {
         assertTrue("never-fetched first",
                 "主要".equals(due.get(0)));
         assertTrue("failing category backed off",
-                !due.contains("Gigazine"));
+                !due.contains("メール"));
         assertTrue("expired backoff due again",
-                due.contains("Qiita"));
+                due.contains("天気"));
         assertTrue("fresh categories not due",
-                !due.contains("Zenn"));
+                !due.contains("資産:株価"));
     }
 
     @Test
@@ -4080,731 +3879,31 @@ public class MainActivityLayoutTest {
     }
 
     @Test
-    public void felisTabShowsChatInputAndPairingNote()
-            throws Exception {
+    public void felisTabOpensMuseAppNoChat() throws Exception {
         MainActivity activity = Robolectric
                 .buildActivity(MainActivity.class).create().get();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         TextView tab = findLastText(activity, "フェリス");
         assertNotNull("bottom nav フェリス missing", tab);
-        // The tab item (icon+label column) owns the click.
         View item = (View) tab.getParent();
+        assertEquals("Museアプリを開く",
+                item.getContentDescription());
         assertTrue(item.performClick());
         shadowOf(Looper.getMainLooper()).idle();
+        // Muse is not installed under Robolectric, so the
+        // store fallback intent fires; no chat screen opens.
+        android.content.Intent started =
+                shadowOf(activity).getNextStartedActivity();
+        assertNotNull("Muse/store intent missing", started);
+        assertTrue(String.valueOf(started.getData())
+                .contains(MainActivity.MUSE_APP_PACKAGE));
         layout(activity);
-        assertNotNull("フェリス chat title missing",
-                findText(activity, "フェリス"));
-        assertNotNull("フェリス chat input missing",
+        assertTrue("chat input should be gone",
                 findByDescription(activity,
-                        "フェリスにメッセージ"));
-        assertNotNull("フェリス send button missing",
-                findByDescription(activity, "送信"));
-        assertNotNull("フェリス attach button missing",
-                findByDescription(activity,
-                        "ファイルを添付"));
-        // Unpaired in the test environment: guidance, no
-        // history fetch, and the bottom nav stays visible.
-        assertNotNull("pairing note missing",
-                findContaining(activity, "未ペアリング"));
-        assertNotNull("bottom nav lost in フェリス tab",
+                        "フェリスにメッセージ") == null);
+        assertNotNull("bottom nav lost",
                 findLastText(activity, "ニュース"));
-        // Keyboard behaviour (2026-12-25 report): the input
-        // declares Japanese to the IME so a connection
-        // restart does not flip to alphabetic, and a touch
-        // in the message area (outside the input row)
-        // dismisses the keyboard / drops input focus.
-        android.widget.EditText chatInput =
-                (android.widget.EditText) findByDescription(
-                        activity, "フェリスにメッセージ");
-        assertNotNull(chatInput.getImeHintLocales());
-        assertEquals("ja", chatInput.getImeHintLocales()
-                .get(0).getLanguage());
-        assertTrue(chatInput.requestFocus());
-        assertTrue(chatInput.hasFocus());
-        android.widget.ScrollView scroll =
-                findView(activity,
-                        android.widget.ScrollView.class);
-        assertNotNull("chat scroll missing", scroll);
-        long nowMs = android.os.SystemClock.uptimeMillis();
-        android.view.MotionEvent down =
-                android.view.MotionEvent.obtain(
-                        nowMs, nowMs,
-                        android.view.MotionEvent.ACTION_DOWN,
-                        10f, 10f, 0);
-        scroll.dispatchTouchEvent(down);
-        down.recycle();
-        assertFalse("touch outside input kept focus",
-                chatInput.hasFocus());
-    }
-
-    @Test
-    public void bubbleTextLongPressCopyKeepsImeFocus() {
-        // Long-press copy (2026-12-25 bug check): the
-        // 1.8.233 focusableInTouchMode=false made the
-        // framework cancel selection at start, so copy
-        // never worked on device. Selectable bubbles
-        // must stay touch-focusable; keyboard dismissal
-        // on message-area touch is covered separately.
-        TextView body = new TextView(
-                RuntimeEnvironment.getApplication());
-        body.setText("コピーできる本文");
-        MuseChatViewer.makeSelectable(body);
-        assertTrue(body.isTextSelectable());
-        assertTrue(body.isLongClickable());
-        assertFalse(body.isFocusableInTouchMode());
-        // Long-press grants touch focus for selection.
-        // (Parent needed: performLongClick falls through
-        // to showContextMenu on the parent.)
-        android.widget.FrameLayout parent =
-                new android.widget.FrameLayout(
-                        RuntimeEnvironment.getApplication());
-        parent.addView(body);
-        body.performLongClick();
-        assertTrue(body.isFocusableInTouchMode());
-        assertTrue(body.isFocusable());
-        // Link handling must not use LinkMovementMethod,
-        // which consumes touches and breaks selection.
-        assertTrue(new MuseChatViewer
-                .LinkAwareMovementMethod()
-                instanceof android.text.method
-                        .ArrowKeyMovementMethod);
-    }
-
-    @Test
-    public void workPanelTextShowsRunningOnly() throws Exception {
-        long now = 1_800_000_000_000L;
-        // Idle: empty text hides the floating panel.
-        assertEquals("", MuseChatViewer.activityPanelText(
-                java.util.List.of(), now));
-        assertEquals("", MuseChatViewer.activityPanelText(
-                MuseChatViewer.parseActivity(null), now));
-        org.json.JSONArray array = new org.json.JSONArray(
-                "[{\"id\":\"t1\",\"title\":\"くらし修正\","
-                + "\"state\":\"作業中\",\"started\":"
-                + (now - 180_000L) + "},"
-                + "{\"id\":\"t2\",\"title\":\"  \"},"
-                + "{\"id\":\"t3\",\"title\":\"調査\","
-                + "\"started\":" + now + "}]");
-        java.util.List<MuseChatViewer.WorkItem> items =
-                MuseChatViewer.parseActivity(array);
-        assertEquals(2, items.size());
-        String text = MuseChatViewer.activityPanelText(
-                items, now);
-        assertTrue(text.startsWith("作業中 2件"));
-        // Elapsed only (2026-12-25): no bullet (spinner
-        // view instead), no state, no start clock.
-        assertTrue(text.contains("くらし修正（3分経過）"));
-        assertTrue(text.contains("調査（0秒経過）"));
-        assertFalse(text.contains("●"));
-        assertFalse(text.contains("開始"));
-        assertEquals("45秒経過",
-                MuseChatViewer.elapsedLabel(now - 45_000, now));
-        assertEquals("11分経過", MuseChatViewer.elapsedLabel(
-                now - 11 * 60_000, now));
-        assertEquals("2時間15分経過",
-                MuseChatViewer.elapsedLabel(
-                        now - 135 * 60_000, now));
-        assertEquals("2時間経過", MuseChatViewer.elapsedLabel(
-                now - 120 * 60_000, now));
-        // Fallback labels: フェリス→Muse,
-        // サブ作業→Muse1 (2026-12-27 numbered panel).
-        org.json.JSONArray labels = new org.json.JSONArray(
-                "[{\"id\":\"root\",\"title\":\"フェリス\","
-                + "\"state\":\"返答中\",\"started\":" + now + "},"
-                + "{\"id\":\"sub\",\"title\":\"サブ作業\","
-                + "\"state\":\"作業中\",\"started\":" + now + "}]");
-        String labelText = MuseChatViewer.activityPanelText(
-                MuseChatViewer.parseActivity(labels), now);
-        assertTrue(labelText.contains("Muse（0秒経過）"));
-        assertTrue(labelText.contains("Muse1（0秒経過）"));
-        // Numbered bridge titles pass through as-is.
-        org.json.JSONArray numbered = new org.json.JSONArray(
-                "[{\"id\":\"a\",\"title\":\"Muse2：修正\","
-                + "\"started\":" + now + "},"
-                + "{\"id\":\"b\",\"title\":\"LLM-jp1：サクラ\","
-                + "\"started\":" + now + "}]");
-        String numberedText = MuseChatViewer.activityPanelText(
-                MuseChatViewer.parseActivity(numbered), now);
-        assertTrue(numberedText.contains("Muse2：修正（0秒経過）"));
-        assertTrue(numberedText.contains(
-                "LLM-jp1：サクラ（0秒経過）"));
-        // Concrete step detail renders as a second line
-        // (2026-12-27); duplicate of the title is dropped.
-        org.json.JSONArray detailed = new org.json.JSONArray(
-                "[{\"id\":\"c\",\"title\":\"Muse1：修正\","
-                + "\"detail\":\"Running tests\","
-                + "\"started\":" + now + "},"
-                + "{\"id\":\"d\",\"title\":\"Muse2：修正\","
-                + "\"detail\":\"修正\","
-                + "\"started\":" + now + "}]");
-        String detailedText = MuseChatViewer.activityPanelText(
-                MuseChatViewer.parseActivity(detailed), now);
-        assertTrue(detailedText.contains(
-                "Muse1：修正（0秒経過）"
-                + "\n　いま：Running tests"));
-        assertFalse(detailedText.contains("\n　いま：修正"));
-        // No detail/state still gets a current-step line
-        // (2026-12-27: bare title was unreadable).
-        assertTrue(detailedText.contains(
-                "Muse2：修正（0秒経過）\n　いま：実行中"));
-        // Duplicate task ids collapse to the first row;
-        // unknown (0) and future started hide elapsed
-        // instead of showing another job's time / 0秒
-        // (2026-12-28 identity redesign).
-        org.json.JSONArray dup = new org.json.JSONArray(
-                "[{\"id\":\"same\",\"title\":\"Muse1：本物\","
-                + "\"started\":" + (now - 60_000L) + "},"
-                + "{\"id\":\"same\",\"title\":\"Muse1：別作業\","
-                + "\"started\":" + now + "},"
-                + "{\"id\":\"replay\",\"title\":\"Muse2\","
-                + "\"started\":0},"
-                + "{\"id\":\"skew\",\"title\":\"Muse3\","
-                + "\"started\":" + (now + 3_600_000L) + "}]");
-        java.util.List<MuseChatViewer.WorkItem> dupItems =
-                MuseChatViewer.parseActivity(dup);
-        assertEquals(3, dupItems.size());
-        String dupText = MuseChatViewer.activityPanelText(
-                dupItems, now);
-        assertTrue(dupText.contains("Muse1：本物（1分経過）"));
-        assertFalse(dupText.contains("別作業"));
-        assertTrue(dupText.contains("Muse2\n"));
-        assertTrue(dupText.contains("Muse3\n"));
-        assertFalse(labelText.contains("フェリス"));
-        assertFalse(labelText.contains("サブ作業"));
-    }
-
-@Test
-    public void weeklyTokenPercentParsesAndExpires()
-            throws Exception {
-        long now = 1_800_000_000_000L;
-        String fresh = java.time.Instant.ofEpochMilli(now)
-                .toString();
-        assertEquals(42.4, MuseChatViewer
-                .parseWeeklyTokenPercent(
-                        new org.json.JSONObject(
-                                "{\"weeklyPercent\":42.44,"
-                                + "\"updatedAt\":\"" + fresh
-                                + "\"}"), now), 0.001);
-        assertEquals("12/24〜 42.4%",
-                MuseChatViewer.tokenUsageLabel(
-                        42.4, "12/24〜"));
-        assertEquals("今期 42%",
-                MuseChatViewer.tokenUsageLabel(42, ""));
-        assertEquals("", MuseChatViewer
-                .tokenUsageLabel(-1, "12/24〜"));
-        // Period start (24th-anchored cycle) in JST.
-        assertEquals("12/24〜", MuseChatViewer
-                .parseTokenPeriodLabel(
-                        new org.json.JSONObject(
-                                "{\"periodStart\":"
-                                + "\"2026-12-24T03:50:00Z\"}")));
-        assertEquals("", MuseChatViewer
-                .parseTokenPeriodLabel(
-                        new org.json.JSONObject("{}")));
-        // Stale (>72h), missing and out-of-range hide.
-        String stale = java.time.Instant.ofEpochMilli(
-                now - 73L * 60 * 60 * 1000).toString();
-        assertEquals(-1, MuseChatViewer
-                .parseWeeklyTokenPercent(
-                        new org.json.JSONObject(
-                                "{\"weeklyPercent\":42,"
-                                + "\"updatedAt\":\"" + stale
-                                + "\"}"), now), 0.001);
-        assertEquals(-1, MuseChatViewer
-                .parseWeeklyTokenPercent(null, now), 0.001);
-        assertEquals(-1, MuseChatViewer
-                .parseWeeklyTokenPercent(
-                        new org.json.JSONObject(
-                                "{\"weeklyPercent\":101}"),
-                        now), 0.001);
-    }
-
-    @Test
-    public void tokenGraphResetLabelAndFill()
-            throws Exception {
-        // Three-row header (2026-12-26): horizontal bar
-        // on a 100% scale, reset date on the left,
-        // percent on the right.
-        org.json.JSONObject json = new org.json.JSONObject(
-                "{\"periodStart\":\"2026-12-24T03:50:00Z\","
-                + "\"periodEnd\":\"2026-12-31T03:50:00Z\"}");
-        assertEquals("12/31リセット", MuseChatViewer
-                .parseTokenResetLabel(json));
-        assertEquals("", MuseChatViewer
-                .parseTokenResetLabel(
-                        new org.json.JSONObject("{}")));
-        assertEquals("44%",
-                MuseChatViewer.tokenPercentLabel(44));
-        assertEquals("42.4%",
-                MuseChatViewer.tokenPercentLabel(42.4));
-        assertEquals(44f, MuseChatViewer
-                .tokenBarFillPercent(44), 0.001);
-        assertEquals(0f, MuseChatViewer
-                .tokenBarFillPercent(-1), 0.001);
-        assertEquals(100f, MuseChatViewer
-                .tokenBarFillPercent(120), 0.001);
-    }
-
-    @Test
-    public void workersAiUsageParsesAndLabels()
-            throws Exception {
-        long now = java.time.Instant
-                .parse("2026-12-27T03:00:00Z")
-                .toEpochMilli();
-        org.json.JSONObject json = new org.json.JSONObject(
-                "{\"workersAi\":{\"day\":\"2026-12-27\","
-                + "\"neurons\":123.4,\"limit\":10000}}");
-        assertEquals(123.4, MuseChatViewer
-                .parseWorkersAiNeurons(json, now), 0.001);
-        assertEquals("Workers AI使用量",
-                MuseChatViewer.workersAiLabel(123.4));
-        assertEquals("1.2%", MuseChatViewer
-                .workersAiPercentLabel(123.4));
-        assertEquals("", MuseChatViewer
-                .workersAiPercentLabel(-1));
-        assertEquals("", MuseChatViewer
-                .workersAiLabel(-1));
-        // UTC midnight reset = 9:00 JST, no date.
-        assertEquals("9:00リセット", MuseChatViewer
-                .workersAiResetLabel());
-        assertEquals(1.234f, MuseChatViewer
-                .workersAiBarFillPercent(123.4), 0.001);
-        assertEquals(100f, MuseChatViewer
-                .workersAiBarFillPercent(20000), 0.001);
-        // Yesterday's stored day reads as 0 today.
-        org.json.JSONObject old = new org.json.JSONObject(
-                "{\"workersAi\":{\"day\":\"2026-12-26\","
-                + "\"neurons\":9000}}");
-        assertEquals(0, MuseChatViewer
-                .parseWorkersAiNeurons(old, now), 0.001);
-        assertEquals(-1, MuseChatViewer
-                .parseWorkersAiNeurons(
-                        new org.json.JSONObject("{}"), now),
-                0.001);
-        assertEquals(-1, MuseChatViewer
-                .parseWorkersAiNeurons(null, now), 0.001);
-    }
-
-    @Test
-    public void bubbleWidthNoTimeColumn() {
-        // Time lives inside the bubble frame
-        // (2026-12-27): cap = screen - padding(24),
-        // clamped to [180, 320].
-        assertEquals(320,
-                MuseChatViewer.bubbleMaxWidthDp(360));
-        assertEquals(320,
-                MuseChatViewer.bubbleMaxWidthDp(412));
-        assertEquals(296,
-                MuseChatViewer.bubbleMaxWidthDp(320));
-        assertEquals(216,
-                MuseChatViewer.bubbleMaxWidthDp(240));
-    }
-
-    @Test
-    public void timeInsideBubbleFrame() {
-        // Timestamp inside the bubble, bottom-right
-        // (2026-12-27 user request).
-        assertTrue(MuseChatViewer.timeInsideBubble());
-    }
-
-    @Test
-    public void faceBesideWidthAndIcons() {
-        // Felis/Sakura bubbles reserve the 72dp face
-        // beside them, flush with no gap; the time is
-        // inside the bubble so no column is reserved
-        // (2026-12-27): 360-16-72.
-        assertEquals(320,
-                MuseChatViewer.bubbleMaxWidthDp(360, true));
-        assertEquals(272,
-                MuseChatViewer.bubbleMaxWidthDp(360, false));
-        assertTrue(MuseChatViewer.faceIconRes(false) != 0);
-        assertTrue(MuseChatViewer.faceIconRes(true) != 0);
-        assertTrue(MuseChatViewer.faceIconRes(false)
-                != MuseChatViewer.faceIconRes(true));
-    }
-
-
-
-    @Test
-    public void bubbleRightEdgeAndCenteredSet() {
-        // Face+bubble set centered horizontally; the
-        // user's bubble right edge matches the set's
-        // right edge at its widest (2026-12-27).
-        assertEquals(android.view.Gravity
-                        .CENTER_HORIZONTAL,
-                MuseChatViewer.assistantSetGravity());
-        assertEquals(344, MuseChatViewer
-                .assistantSetMaxWidthDp(360));
-        assertEquals(0, MuseChatViewer
-                .userBubbleRightMarginDp(360));
-        assertEquals(392, MuseChatViewer
-                .assistantSetMaxWidthDp(412));
-        assertEquals(2, MuseChatViewer
-                .userBubbleRightMarginDp(412));
-        assertEquals(392, MuseChatViewer
-                .assistantSetMaxWidthDp(800));
-        assertEquals(196, MuseChatViewer
-                .userBubbleRightMarginDp(800));
-        for (int w : new int[]{320, 360, 412, 800}) {
-            int set = MuseChatViewer
-                    .assistantSetMaxWidthDp(w);
-            int userRight = w - 8 - MuseChatViewer
-                    .userBubbleRightMarginDp(w);
-            int setRight = 8 + (w - 16 + set) / 2;
-            assertEquals(setRight, userRight);
-        }
-    }
-
-    @Test
-    public void bubbleAlwaysMaxWidth() {
-        // Always maximum width, height only varies
-        // (2026-12-27 user request).
-        assertTrue(MuseChatViewer
-                .bubbleAlwaysMaxWidth());
-        for (int w : new int[]{320, 360, 412, 800}) {
-            assertEquals(MuseChatViewer
-                            .bubbleMaxWidthDp(w, true),
-                    MuseChatViewer
-                            .bubbleFixedWidthDp(w, true));
-            assertEquals(MuseChatViewer
-                            .bubbleMaxWidthDp(w, false),
-                    MuseChatViewer
-                            .bubbleFixedWidthDp(w, false));
-        }
-        assertEquals(336 - 64, MuseChatViewer
-                .bubbleFixedWidthDp(360, false));
-        assertEquals(320, MuseChatViewer
-                .bubbleFixedWidthDp(360, true));
-    }
-
-    @Test
-    public void faceNamePlateAndFirstLineIndent() {
-        // Name plate labels + one-char first-line indent
-        // clear of the face (2026-12-26 user request).
-        assertEquals("フェリス",
-                MuseChatViewer.speakerName(false));
-        assertEquals("サクラ",
-                MuseChatViewer.speakerName(true));
-        // Past LLM-jp history name (compat only;
-        // mode toggle removed 2026-12-27)
-        assertEquals("フェリス（LLM-jp）",
-                MuseChatViewer.speakerNameForRole("llmjp"));
-        assertEquals("フェリス",
-                MuseChatViewer.speakerNameForRole("felis"));
-        // Workers AI answers carry (W); Muse stays plain
-        // and Sakura keeps her plain name (2026-12-27).
-        assertEquals("フェリス（W）",
-                MuseChatViewer.speakerNameForRole("workers"));
-        // Sakura removed (2026-12-28): her role
-        // reads as Felis.
-        assertEquals("フェリス",
-                MuseChatViewer.speakerNameForRole("sakura"));
-        CharSequence out = MuseChatViewer.indentFirstLine(
-                "あいうえお", 42);
-        assertEquals("あいうえお", out.toString());
-        android.text.Spanned spanned =
-                (android.text.Spanned) out;
-        android.text.style.LeadingMarginSpan[] spans =
-                spanned.getSpans(0, spanned.length(),
-                        android.text.style
-                                .LeadingMarginSpan.class);
-        assertEquals(1, spans.length);
-        assertEquals(42, spans[0].getLeadingMargin(true));
-        assertEquals(0, spans[0].getLeadingMargin(false));
-        assertEquals("", MuseChatViewer
-                .indentFirstLine("", 42).toString());
-    }
-
-    @Test
-    public void pendingSendSurvivesUntilHistoryConfirms() {
-        long now = System.currentTimeMillis();
-        MuseChatViewer.Message pending =
-                new MuseChatViewer.Message(
-                        "user", "こんにちは", now, true);
-        java.util.List<MuseChatViewer.Message> local =
-                new java.util.ArrayList<>(
-                        java.util.List.of(pending));
-        // History poll without the echo yet: bubble stays.
-        MuseChatViewer.confirmPending(
-                java.util.List.of(), local);
-        assertEquals(1, local.size());
-        assertTrue(local.get(0).pending);
-        // An older identical message does not confirm it.
-        MuseChatViewer.confirmPending(java.util.List.of(
-                new MuseChatViewer.Message("user",
-                        "こんにちは", now - 3600_000L, false)),
-                local);
-        assertEquals(1, local.size());
-        // The echo confirms exactly one bubble.
-        MuseChatViewer.confirmPending(java.util.List.of(
-                new MuseChatViewer.Message("user",
-                        "こんにちは", now + 2_000L, false)),
-                local);
-        assertEquals(0, local.size());
-        // Failed bubbles are kept for retry, never dropped.
-        MuseChatViewer.Message failed =
-                new MuseChatViewer.Message(
-                        "user", "再送して", now, false);
-        failed.failed = true;
-        java.util.List<MuseChatViewer.Message> failedLocal =
-                new java.util.ArrayList<>(
-                        java.util.List.of(failed));
-        MuseChatViewer.confirmPending(java.util.List.of(
-                new MuseChatViewer.Message("user",
-                        "再送して", now + 2_000L, false)),
-                failedLocal);
-        assertEquals(1, failedLocal.size());
-    }
-
-    @Test
-    public void felisHistoryMergeKeepsLongestText() {
-        long now = System.currentTimeMillis();
-        // Segmented reply: longer partial already shown,
-        // then a stale shorter final for the same id
-        // arrives. The shown text must not shrink
-        // (2026-12-25 truncation report).
-        java.util.List<MuseChatViewer.Message> previous =
-                java.util.List.of(new MuseChatViewer.Message(
-                        "felis", "途切れてるね。置き換えで切れて",
-                        now, false, true, "seg1"));
-        java.util.List<MuseChatViewer.Message> merged =
-                MuseChatViewer.mergeFetched(previous,
-                        java.util.List.of(
-                                new MuseChatViewer.Message(
-                                        "felis", "途切れてるね。",
-                                        now, false, false,
-                                        "seg1")));
-        assertEquals(1, merged.size());
-        assertEquals("途切れてるね。置き換えで切れて",
-                merged.get(0).text);
-        assertTrue(!merged.get(0).partial);
-        // Completed longer final wins over the partial.
-        merged = MuseChatViewer.mergeFetched(previous,
-                java.util.List.of(new MuseChatViewer.Message(
-                        "felis", "途切れてるね。置き換えで切れてたよ。",
-                        now, false, false, "seg1")));
-        assertEquals("途切れてるね。置き換えで切れてたよ。",
-                merged.get(0).text);
-        // A partial covered by its same-id final in one
-        // fetch is dropped, not shown as a second bubble.
-        merged = MuseChatViewer.mergeFetched(
-                java.util.List.of(), java.util.List.of(
-                        new MuseChatViewer.Message(
-                                "felis", "途切れてるね。",
-                                now, false, true, "seg1"),
-                        new MuseChatViewer.Message(
-                                "felis", "途切れてるね。完了。",
-                                now, false, false, "seg1")));
-        assertEquals(1, merged.size());
-        assertEquals("途切れてるね。完了。", merged.get(0).text);
-        // Snapshot with neither partial nor final (cloud
-        // cleared the partial before the final landed):
-        // the shown partial must not vanish for a beat
-        // (2026-12-25 flicker report).
-        merged = MuseChatViewer.mergeFetched(previous,
-                java.util.List.of(), now + 1_000L);
-        assertEquals(1, merged.size());
-        assertTrue(merged.get(0).partial);
-        // ...but a dead partial still expires with the
-        // cloud's 3-minute partial lifetime.
-        merged = MuseChatViewer.mergeFetched(previous,
-                java.util.List.of(), now + 181_000L);
-        assertEquals(0, merged.size());
-        // Partial -> final replacement updates the last
-        // bubble in place; a failed-state change does not.
-        java.util.List<MuseChatViewer.Message> shownPartial =
-                java.util.List.of(new MuseChatViewer.Message(
-                        "felis", "生成中だよ。", now, false,
-                        true, "s1"));
-        assertTrue(MuseChatViewer.canUpdateLastInPlace(
-                shownPartial,
-                java.util.List.of(new MuseChatViewer.Message(
-                        "felis", "生成中だよ。完了。", now,
-                        false, false, "s1"))));
-        MuseChatViewer.Message failed =
-                new MuseChatViewer.Message(
-                        "user", "送る", now, false);
-        failed.failed = true;
-        assertTrue(!MuseChatViewer.canUpdateLastInPlace(
-                java.util.List.of(new MuseChatViewer.Message(
-                        "user", "送る", now, true)),
-                java.util.List.of(failed)));
-    }
-
-    @Test
-    public void attachmentOrderResolutionAndRefUnion() {
-        // Segments keep appearance order across kinds
-        // (2026-12-26: image/video/audio/text reordered).
-        ChatAttachments.Parsed parsed = ChatAttachments.parse(
-                "![a](sandbox://workspace/a.png)\n"
-                        + "途中だよ\n"
-                        + "[v](sandbox://workspace/b.mp4)\n"
-                        + "![c](sandbox://workspace/c.png)\n"
-                        + "[m](sandbox://workspace/d.mp3)\n"
-                        + "おわり");
-        assertEquals(6, parsed.segments.size());
-        assertEquals("a.png",
-                ((ChatAttachments.Attachment)
-                        parsed.segments.get(0)).ref);
-        assertEquals("途中だよ", parsed.segments.get(1));
-        assertEquals("video", ((ChatAttachments.Attachment)
-                parsed.segments.get(2)).kind);
-        assertEquals("image", ((ChatAttachments.Attachment)
-                parsed.segments.get(3)).kind);
-        assertEquals("audio", ((ChatAttachments.Attachment)
-                parsed.segments.get(4)).kind);
-        assertEquals("おわり", parsed.segments.get(5));
-        // Decode target: 2048 long edge, never the old
-        // power-of-two collapse (2560 -> 640).
-        assertEquals(2048, MuseChatViewer
-                .attachmentTargetSize(2560, 1440)[0]);
-        assertEquals(1152, MuseChatViewer
-                .attachmentTargetSize(2560, 1440)[1]);
-        assertEquals(1920, MuseChatViewer
-                .attachmentTargetSize(1920, 1080)[0]);
-        assertEquals(2048, MuseChatViewer
-                .attachmentTargetSize(1080, 2400)[1]);
-        // Ref union: a text-only final must not erase a
-        // ref-only copy of the same message, and same-id
-        // copies in one fetch collapse to one bubble.
-        long now = System.currentTimeMillis();
-        java.util.List<MuseChatViewer.Message> merged =
-                MuseChatViewer.mergeFetched(
-                        java.util.List.of(
-                                new MuseChatViewer.Message(
-                                        "felis",
-                                        "![a.png](sandbox://"
-                                                + "workspace/"
-                                                + "a.png)",
-                                        now, false, false,
-                                        "m1")),
-                        java.util.List.of(
-                                new MuseChatViewer.Message(
-                                        "felis",
-                                        "できたよ、見てね。",
-                                        now, false, false,
-                                        "m1")));
-        assertEquals(1, merged.size());
-        assertTrue(merged.get(0).text.contains("a.png"));
-        assertTrue(merged.get(0).text.contains("できたよ"));
-        merged = MuseChatViewer.mergeFetched(
-                java.util.List.of(), java.util.List.of(
-                        new MuseChatViewer.Message(
-                                "felis", "できたよ。",
-                                now, false, false, "m2"),
-                        new MuseChatViewer.Message(
-                                "felis",
-                                "![b.mp4](sandbox://"
-                                        + "workspace/b.mp4)",
-                                now, false, false, "m2")));
-        assertEquals(1, merged.size());
-        assertTrue(merged.get(0).text.contains("b.mp4"));
-    }
-
-    @Test
-    public void chatAttachmentRefsParseOutOfText() {
-        // User upload shape seen in history (2026-12-25).
-        ChatAttachments.Parsed user = ChatAttachments.parse(
-                "[image:image/jpeg workspace/user/files/a.png]\n"
-                        + "[image:image/jpeg workspace/user/files/b.png]\n"
-                        + "直近の文が途切れてる");
-        assertEquals("直近の文が途切れてる", user.text);
-        assertEquals(2, user.attachments.size());
-        assertEquals("image", user.attachments.get(0).kind);
-        assertEquals("user/files/a.png",
-                user.attachments.get(0).ref);
-        // Two images in one message group into the
-        // horizontally scrollable strip (2026-12-25).
-        assertEquals(2, MuseChatViewer
-                .imagesOf(user.attachments).size());
-        // Felis markdown sandbox image/video/file + web link.
-        ChatAttachments.Parsed felis = ChatAttachments.parse(
-                "できたよ\n"
-                        + "![写真](sandbox://workspace/your_files/x.webp)\n"
-                        + "[動画](sandbox://workspace/your_files/y.mp4)\n"
-                        + "[資料](sandbox://workspace/your_files/z.pdf)\n"
-                        + "[公式](https://example.com/page)");
-        assertEquals(3, felis.attachments.size());
-        assertEquals("image", felis.attachments.get(0).kind);
-        assertEquals("video", felis.attachments.get(1).kind);
-        assertEquals("file", felis.attachments.get(2).kind);
-        assertTrue(felis.text.contains("公式 https://example.com/page"));
-        assertTrue(!felis.text.contains("[image"));
-        assertTrue(!felis.text.contains("sandbox://"));
-        // Audio attachments (2026-12-25: mp3 samples showed
-        // no player in the tab) parse as audio with a
-        // playable ref, markdown and tag shapes alike.
-        ChatAttachments.Parsed audio = ChatAttachments.parse(
-                "聞いてね\n"
-                        + "![1-current](sandbox://workspace/"
-                        + "your_files/voice-samples/1.mp3)\n"
-                        + "[audio:audio/wav workspace/"
-                        + "your_files/voice-samples/2.wav]");
-        assertEquals(2, audio.attachments.size());
-        assertEquals("audio", audio.attachments.get(0).kind);
-        assertEquals("your_files/voice-samples/1.mp3",
-                audio.attachments.get(0).ref);
-        assertEquals("audio", audio.attachments.get(1).kind);
-        // Audio-only gets no notification placeholder
-        // (2026-12-26 user request).
-        assertEquals("",
-                ChatAttachments.displayText(
-                        "![1](sandbox://workspace/your_files/1.mp3)"));
-        assertTrue(ChatAttachments.isAudioOnly(
-                "![1](sandbox://workspace/your_files/1.mp3)"));
-        // Media-only message gets a clean placeholder for
-        // notification/TTS instead of the raw tag.
-        assertEquals("画像が届いたよ",
-                ChatAttachments.displayText(
-                        "[image:image/png workspace/user/files/a.png]"));
-    }
-
-    @Test
-    public void outgoingAttachmentRefsRoundTrip() {
-        // くらしから送る添付 (2026-12-25): refs built for
-        // the reply queue parse back into attachments in
-        // this tab's history rendering.
-        String path = MuseChatViewer.ATTACH_PREFIX
-                + "20261225-101500-123-0-"
-                + MuseChatViewer.sanitizeName(
-                        "写真 1].jpg", "image/jpeg");
-        assertTrue(path.startsWith(
-                "user/kurashi-attachments/"));
-        assertTrue(!path.contains(" "));
-        assertTrue(!path.contains("]"));
-        String text = MuseChatViewer.buildText("これ見て",
-                java.util.List.of(
-                        MuseChatViewer.refFor(
-                                "image/jpeg", path),
-                        MuseChatViewer.refFor(
-                                "application/pdf",
-                                MuseChatViewer.ATTACH_PREFIX
-                                        + "20261225-1-doc.pdf")));
-        ChatAttachments.Parsed parsed =
-                ChatAttachments.parse(text);
-        assertEquals("これ見て", parsed.text);
-        assertEquals(2, parsed.attachments.size());
-        assertEquals("image",
-                parsed.attachments.get(0).kind);
-        assertEquals(path, parsed.attachments.get(0).ref);
-        assertEquals("file",
-                parsed.attachments.get(1).kind);
-        // Caption-less send is refs only; extension is
-        // derived from mime when the name has none.
-        assertEquals(MuseChatViewer.refFor(
-                        "video/mp4", path),
-                MuseChatViewer.buildText("", java.util.List
-                        .of(MuseChatViewer.refFor(
-                                "video/mp4", path))));
-        assertTrue(MuseChatViewer.sanitizeName(
-                "IMG_0001", "image/jpeg").endsWith(".jpg")
-                || MuseChatViewer.sanitizeName(
-                        "IMG_0001", "image/jpeg")
-                        .endsWith(".jpeg"));
-        assertTrue(MuseChatViewer.sanitizeName(
-                "../", "application/octet-stream")
-                .startsWith("file"));
     }
 
     private void layout(MainActivity activity) {
@@ -5346,73 +4445,29 @@ public class MainActivityLayoutTest {
 
     @Test
     public void externalSourceCategories() throws Exception {
-        // Non-Yahoo! ニュース services have no subcategories: one
-        // representative feed each, stored under the legacy
-        // bare-source key. Removed subcategory keys are
-        // unsupported (their cache is pruned on upgrade).
-        String[][] representative = {
-                {"5chまとめ", "総合"}, {"Gigazine", "新着"},
-                {"Qiita", "人気"}, {"Zenn", "Tech"},
-                {"Togetter", "注目"}, {"匿名はてな", "人気＋注目"},
-                {"デイリーポータルZ", "新着"}, {"NHK特集", "深掘り"},
-                {"AI", "まとめ"}};
-        for (String[] entry : representative) {
-            String source = entry[0];
-            String[] labels = NewsStore.sourceCategoryLabels(source);
-            assertEquals(source + " single feed", 1, labels.length);
-            assertEquals(entry[1], labels[0]);
-            assertEquals(source,
-                    NewsStore.sourceCategoryKey(source, labels[0]));
-            assertEquals(source, NewsStore.sourceOfKey(source));
-            assertTrue("representative feed supported",
+        // ニュース is Yahoo! only (2026-12-28): former external
+        // news sources are unsupported (cache pruned, no
+        // auto-refresh), and swipe inside ニュース clamps.
+        for (String source : new String[]{"5chまとめ", "Gigazine",
+                "Qiita", "Zenn", "Togetter", "匿名はてな",
+                "デイリーポータルZ", "NHK特集", "AI"}) {
+            assertEquals(source + " labels gone", 0,
+                    NewsStore.sourceCategoryLabels(source).length);
+            assertFalse(source + " unsupported",
                     NewsStore.isSupportedCategory(source));
-            assertFalse("removed subcategory unsupported",
-                    NewsStore.isSupportedCategory(
-                            source + ":存在しない"));
+            assertFalse(source + " not auto-refreshed",
+                    NewsStore.allAutoRefreshKeys().contains(source));
         }
+        assertTrue(NewsStore.allAutoRefreshKeys().contains("主要"));
+        assertTrue(MainActivity.newsSwipeTarget("Yahoo!", "主要", 1)
+                == null);
+        assertTrue(MainActivity.newsSwipeTarget("Yahoo!", "主要", -1)
+                == null);
         // 資産 keeps its category row; メール is one inbox
         // store with a 未読 display filter.
         assertTrue(NewsStore.sourceCategoryLabels("資産").length > 1);
         assertEquals(1,
                 NewsStore.sourceCategoryLabels("メール").length);
-        // ニュース swipe always moves between services; Yahoo!
-        // re-enters at 主要 (its only feed).
-        assertEquals("AI", MainActivity.newsSwipeTarget(
-                "Yahoo!", "主要", 1)[0]);
-        assertEquals("まとめ", MainActivity.newsSwipeTarget(
-                "Yahoo!", "主要", 1)[1]);
-        assertEquals("5chまとめ", MainActivity.newsSwipeTarget(
-                "AI", "まとめ", 1)[0]);
-        String[] back = MainActivity.newsSwipeTarget(
-                "AI", "まとめ", -1);
-        assertEquals("Yahoo!", back[0]);
-        assertEquals("主要", back[1]);
-        assertTrue("clamped at Yahoo! 主要",
-                MainActivity.newsSwipeTarget("Yahoo!", "主要", -1)
-                        == null);
-        String[] toGigazine = MainActivity.newsSwipeTarget(
-                "Togetter", "注目", 1);
-        assertEquals("Gigazine", toGigazine[0]);
-        assertEquals("新着", toGigazine[1]);
-        String[] toDpz = MainActivity.newsSwipeTarget(
-                "Gigazine", "新着", 1);
-        assertEquals("デイリーポータルZ", toDpz[0]);
-        assertEquals("新着", toDpz[1]);
-        String[] toNhk = MainActivity.newsSwipeTarget(
-                "デイリーポータルZ", "新着", 1);
-        assertEquals("NHK特集", toNhk[0]);
-        assertEquals("深掘り", toNhk[1]);
-        assertTrue("clamped at NHK特集",
-                MainActivity.newsSwipeTarget("NHK特集", "深掘り", 1)
-                        == null);
-        String[] backToTogetter = MainActivity.newsSwipeTarget(
-                "Gigazine", "新着", -1);
-        assertEquals("Togetter", backToTogetter[0]);
-        assertEquals("注目", backToTogetter[1]);
-        String[] toTogetter = MainActivity.newsSwipeTarget(
-                "Zenn", "Tech", 1);
-        assertEquals("Togetter", toTogetter[0]);
-        assertEquals("注目", toTogetter[1]);
         // 匿名 block filter.
         String anond = "<div id=\"popularentriesblock\"><ul>"
                 + "<li><a href=\"/20261217203138\">人気タイトル</a>"
@@ -7120,7 +6175,7 @@ public class MainActivityLayoutTest {
                 .create(xxxBundle).get();
         shadowOf(Looper.getMainLooper()).idle();
         assertNotNull("falls back to news tab",
-                findText(xxxRestored, "Yahoo!"));
+                findLastText(xxxRestored, "ニュース"));
 
         // Kakuyomu state validation: bogus tab/ids/URL are
         // dropped instead of trusted.
@@ -8091,70 +7146,6 @@ public class MainActivityLayoutTest {
     // onResume() completing"), killing the post and the
     // resident poll loop. The typed text must land in the
     // persisted outbox queue instead.
-    @Test
-    public void notificationReplyFinishesInOnCreateAndQueues()
-            throws Exception {
-        android.content.Context context =
-                RuntimeEnvironment.getApplication();
-        context.getSharedPreferences(
-                "felis-inbox", android.content.Context.MODE_PRIVATE)
-                .edit().clear().commit();
-        android.content.Intent intent = new android.content.Intent(
-                context, FelisReplyActivity.class);
-        intent.setAction(FelisReplyActivity.ACTION_REPLY);
-        android.os.Bundle results = new android.os.Bundle();
-        results.putCharSequence(
-                FelisReplyActivity.KEY_REPLY_TEXT, "通知テスト");
-        android.app.RemoteInput.addResultsToIntent(
-                new android.app.RemoteInput[] {
-                        new android.app.RemoteInput.Builder(
-                                FelisReplyActivity.KEY_REPLY_TEXT)
-                                .build()},
-                intent, results);
-        org.robolectric.android.controller.ActivityController<
-                FelisReplyActivity> controller =
-                Robolectric.buildActivity(
-                        FelisReplyActivity.class, intent);
-        controller.create();
-        assertTrue("reply activity must finish in onCreate",
-                controller.get().isFinishing());
-        // start/resume must not throw the NoDisplay
-        // IllegalStateException that crashed the process.
-        controller.start().resume();
-        assertEquals(java.util.Collections.singletonList("通知テスト"),
-                FelisInbox.pendingOutboxTexts(context));
-        // Unpaired in tests, so the async drain fails fast
-        // and the entry stays queued for retry; join it so
-        // no thread leaks into the next test.
-        FelisInbox.drainOutboxAsync(context).join(5000);
-        assertEquals(java.util.Collections.singletonList("通知テスト"),
-                FelisInbox.pendingOutboxTexts(context));
-    }
-
-    @Test
-    public void outboxQueueKeepsOrderAndMigratesLegacySlot() {
-        android.content.Context context =
-                RuntimeEnvironment.getApplication();
-        android.content.SharedPreferences prefs =
-                context.getSharedPreferences("felis-inbox",
-                        android.content.Context.MODE_PRIVATE);
-        prefs.edit().clear()
-                .putString("outboxId", "reply-legacy")
-                .putString("outboxText", "旧スロット")
-                .commit();
-        FelisInbox.enqueueReply(context, "1通目");
-        FelisInbox.enqueueReply(context, "2通目");
-        assertEquals(
-                java.util.Arrays.asList("旧スロット", "1通目", "2通目"),
-                FelisInbox.pendingOutboxTexts(context));
-        // A failed drain (unpaired) keeps every entry queued
-        // in order instead of dropping or overwriting.
-        assertFalse(FelisInbox.drainOutbox(context).isEmpty());
-        assertEquals(
-                java.util.Arrays.asList("旧スロット", "1通目", "2通目"),
-                FelisInbox.pendingOutboxTexts(context));
-    }
-
     private static void setField(Object target, String name,
             Object value) throws Exception {
         field(target, name).set(target, value);
@@ -8185,7 +7176,7 @@ public class MainActivityLayoutTest {
     }
 
     @Test
-    public void crashLogFormatAndRenderWindow() {
+    public void crashLogFormat() {
         // Crash record (2026-12-25 abnormal exit): class
         // chain + frames, no exception message (it can
         // carry user text).
@@ -8229,25 +7220,6 @@ public class MainActivityLayoutTest {
                 "com.tarematsu.news", "com.tarematsu.news",
                 "low memory"));
 
-        // Render window: latest slice first so a
-        // notification tap reaches the Felis screen
-        // without building 400 bubbles; expanded = all.
-        java.util.List<MuseChatViewer.Message> all =
-                new java.util.ArrayList<>();
-        for (int i = 0; i < 200; i++) {
-            all.add(new MuseChatViewer.Message(
-                    "felis", "m" + i, i, false));
-        }
-        java.util.List<MuseChatViewer.Message> window =
-                MuseChatViewer.renderWindow(all, false);
-        assertEquals(MuseChatViewer.RENDER_WINDOW,
-                window.size());
-        assertEquals("m199",
-                window.get(window.size() - 1).text);
-        assertEquals(200, MuseChatViewer
-                .renderWindow(all, true).size());
-        assertEquals(3, MuseChatViewer.renderWindow(
-                all.subList(0, 3), false).size());
     }
 
     @Test

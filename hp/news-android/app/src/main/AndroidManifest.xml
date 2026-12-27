@@ -48,8 +48,7 @@
         android:usesPermissionFlags="neverForLocation" />
     <!-- XXX tab entry authentication only. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <!-- Home launcher: see other launchable apps without
-         QUERY_ALL_PACKAGES (Android 11+ visibility). -->
+    <!-- Muse app visibility for the フェリス tab button. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -77,23 +76,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Minimal home launcher (2026-12-26): Sakura +
-             Felis home screen, two-category drawer. -->
-        <activity
-            android:name=".LauncherActivity"
-            android:clearTaskOnLaunch="true"
-            android:configChanges="keyboardHidden|keyboard|orientation|uiMode|screenSize|smallestScreenSize|fontScale|density|locale|layoutDirection|screenLayout"
-            android:excludeFromRecents="true"
-            android:exported="true"
-            android:label="フェリス ホーム"
-            android:launchMode="singleTask"
-            android:stateNotNeeded="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.HOME" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
         <!-- Notification trampoline: not exported, so only
              this app's PendingIntents can reach it. -->
         <activity
@@ -102,20 +84,10 @@
             android:exported="false"
             android:noHistory="true"
             android:theme="@android:style/Theme.NoDisplay" />
-        <!-- Felis inbox notification reply (RemoteInput):
-             not exported, only our PendingIntent reaches it.
-             NoDisplay theme: the activity must finish() in
-             onCreate or Android crashes the process at
-             onResume; the post runs off-activity, see
-             FelisReplyActivity. -->
+        <!-- Felis notification trampoline: not exported,
+             tap opens the Muse app. -->
         <activity
             android:name=".FelisNotificationActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:noHistory="true"
-            android:theme="@android:style/Theme.NoDisplay" />
-        <activity
-            android:name=".FelisReplyActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:noHistory="true"

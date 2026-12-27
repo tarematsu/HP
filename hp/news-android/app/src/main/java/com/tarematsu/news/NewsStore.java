@@ -68,9 +68,10 @@ final class NewsStore {
      * machinery applies unchanged. Yahoo categories above stay
      * inside the Yahoo! tab.
      */
+    // ニュース is Yahoo! only (2026-12-28): the former
+    // external news sources are gone, so their caches are
+    // pruned and they leave auto-refresh.
     static final String[] EXTERNAL_SOURCES = {
-        "5chまとめ", "Gigazine", "Qiita", "Zenn", "Togetter",
-        "匿名はてな", "デイリーポータルZ", "NHK特集", "AI",
         "資産", "メール", "天気",
     };
 
@@ -89,15 +90,6 @@ final class NewsStore {
      * second synced/encrypted copy of the same bodies.
      */
     static final String[][][] SOURCE_CATEGORIES = {
-        {{"総合", ""}},
-        {{"新着", ""}},
-        {{"人気", "popular"}},
-        {{"Tech", "tech"}},
-        {{"注目", "hot"}},
-        {{"人気＋注目", ""}},
-        {{"新着", ""}},
-        {{"深掘り", ""}},
-        {{"まとめ", ""}},
         {{"資産", ""}, {"支出", "spent"},
          {"口座引き落とし", "payments"}, {"株価", "market"}},
         {{"受信トレイ", ""}},

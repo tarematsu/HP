@@ -129,7 +129,7 @@ public class MainActivity extends Activity {
     // Original tab order.
 
     private enum Screen { LIST, DETAIL, SETTINGS, XXX, KAKUYOMU,
-            AI_SEARCH, MUSE }
+            AI_SEARCH }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private JSONArray articles = new JSONArray();
@@ -347,18 +347,18 @@ public class MainActivity extends Activity {
     static final String NEWS_SOURCE = "ニュース";
     static final String XXX_SOURCE = "XXX";
     // Bottom-tab order: 家計簿 / 天気 / ニュース / フェリス /
-    // メール / カクヨム / XXX (フェリス tab, formerly Muse,
-    // renamed 2026-12-25; 睡眠 tab removed the same day).
+    // メール / カクヨム / XXX. フェリス is a button tab:
+    // tap opens the Muse app (2026-12-28; chat deleted).
+    static final String FELIS_SOURCE = "フェリス";
+    static final String MUSE_APP_PACKAGE = "com.facebook.aura";
     static final String[] SOURCES = {
-        "資産", "天気", NEWS_SOURCE, MuseChatViewer.SOURCE,
+        "資産", "天気", NEWS_SOURCE, FELIS_SOURCE,
         "メール",
         KakuyomuViewer.SOURCE, XXX_SOURCE,
     };
-    static final String[] NEWS_SERVICES = {
-        YAHOO_SOURCE, "AI", "5chまとめ", "匿名はてな", "Qiita",
-        "Zenn", "Togetter", "Gigazine", "デイリーポータルZ",
-        "NHK特集",
-    };
+    // ニュース is Yahoo! only (2026-12-28): no service row,
+    // no category row.
+    static final String[] NEWS_SERVICES = {YAHOO_SOURCE};
     static final String DEFAULT_SOURCE = YAHOO_SOURCE;
     private String selectedSource = DEFAULT_SOURCE;
     // Last service shown inside the ニュース tab (remembered while
@@ -384,10 +384,6 @@ public class MainActivity extends Activity {
         return "資産".equals(source) ? "家計簿" : source;
     }
 
-    /** Display label of a ニュース service in the service row. */
-    static String newsServiceLabel(String service) {
-        return "匿名はてな".equals(service) ? "匿名" : service;
-    }
     // メール tab local search over the IMAP inbox snapshot.
     private String mailQuery = "";
     private JSONArray mailAll = new JSONArray();
@@ -432,7 +428,6 @@ public class MainActivity extends Activity {
             WindowManager.LayoutParams
                     .BRIGHTNESS_OVERRIDE_NONE;
     private KakuyomuViewer kakuyomuViewer;
-    private MuseChatViewer museChatViewer;
     // Google AI Mode (AI検索) in an in-app WebView, entered
     // from the ニュース header button or an article. The
     // conversation WebView is kept while in ニュース so
@@ -458,7 +453,6 @@ public class MainActivity extends Activity {
     // returned to after a settings login): back goes to the
     // カクヨム list instead of the news list.
     private boolean settingsReturnToKakuyomu;
-    private boolean settingsReturnToMuse;
     private String sourceBeforeXxx = DEFAULT_SOURCE;
 
     /** Category labels of the current bottom-tab source. */
@@ -618,19 +612,16 @@ public class MainActivity extends Activity {
             kakuyomuViewer.showRestored();
             return;
         }
-        if (FelisNotificationActivity.consumePending(
-                this, System.currentTimeMillis())) {
-            selectedSource = MuseChatViewer.SOURCE;
-        }
-        if (MuseChatViewer.SOURCE.equals(selectedSource)) {
-            screen = Screen.MUSE;
-            museViewer().show();
-            return;
+        boolean openMuse = FelisNotificationActivity
+                .consumePending(this,
+                        System.currentTimeMillis());
+        if (FELIS_SOURCE.equals(selectedSource)) {
+            selectedSource = DEFAULT_SOURCE;
         }
         showList();
         loadCategoryAsync(true);
         preloadMailCache();
-        preloadChatCache();
+        if (openMuse) openMuseApp();
     }
 
     /**
@@ -643,22 +634,6 @@ public class MainActivity extends Activity {
      * rememberCategory) and the stamp check on switch
      * still catches a store rewritten meanwhile.
      */
-    /**
-     * Warm the Felis chat history shortly after startup
-     * so the first chat-tab tap renders from memory
-     * instead of waiting on the first history fetch
-     * (2026-12-28 report). One background fetch; the
-     * tab's own long-poll takes over on entry.
-     */
-    private void preloadChatCache() {
-        autoHandler.postDelayed(() -> {
-            if (isFinishing() || isDestroyed()) return;
-            if (MuseChatViewer.SOURCE.equals(
-                    selectedSource)) return;
-            museViewer().preload();
-        }, 600);
-    }
-
     private void preloadMailCache() {
         if ("メール".equals(selectedSource)) return;
         final int generation = GmailImap.accountGeneration();
@@ -706,6 +681,7 @@ public class MainActivity extends Activity {
         String source = state.getString("source", "");
         String beforeXxx = state.getString("sourceBeforeXxx", "");
         if (XXX_SOURCE.equals(source)
+                || FELIS_SOURCE.equals(source)
                 || !isKnownSource(source)) {
             source = isKnownSource(beforeXxx)
                     && !XXX_SOURCE.equals(beforeXxx)
@@ -868,29 +844,14 @@ public class MainActivity extends Activity {
         }
     }
 
-    private MuseChatViewer museViewer() {
-        if (museChatViewer == null) {
-            museChatViewer = new MuseChatViewer(
-                    this, this::bottomNav, () -> {
-                        settingsReturnToMuse = true;
-                        showSettings();
-                    });
-        }
-        return museChatViewer;
-    }
-
+ 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         if (FelisNotificationActivity.consumePending(
                 this, System.currentTimeMillis())) {
-            // Felis notification tap opens the フェリス tab.
-            if (screen == Screen.MUSE) {
-                museViewer().show();
-            } else {
-                selectSource(MuseChatViewer.SOURCE);
-            }
+            openMuseApp();
             return;
         }
         long notifiedUid = MailNotificationActivity
@@ -909,9 +870,6 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode,
             int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == MuseChatViewer.REQUEST_ATTACH) {
-            museViewer().onAttachResult(resultCode, data);
-        }
         if (requestCode == 4205
                 && aiSearchFileCallback != null) {
             aiSearchFileCallback.onReceiveValue(
@@ -960,11 +918,7 @@ public class MainActivity extends Activity {
         TrustedWifi.wifiSsids(this);
         if (FelisNotificationActivity.consumePending(
                 this, System.currentTimeMillis())) {
-            if (screen == Screen.MUSE) {
-                museViewer().show();
-            } else {
-                selectSource(MuseChatViewer.SOURCE);
-            }
+            openMuseApp();
         }
         if (xxxPlayer != null) {
             // pauseTimers() is process-wide: always resume
@@ -1028,10 +982,6 @@ public class MainActivity extends Activity {
                 && screen != Screen.AI_SEARCH) {
             destroyAiSearchWebView();
         }
-        if (level >= TRIM_MEMORY_RUNNING_LOW
-                && museChatViewer != null) {
-            museChatViewer.onTrimMemory();
-        }
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
             // Decoded thumbnails are re-decodable from
             // disk; holding them under pressure is what
@@ -1064,7 +1014,6 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (xxxPlayer != null) xxxPlayer.destroy();
         if (kakuyomuViewer != null) kakuyomuViewer.destroy();
-        if (museChatViewer != null) museChatViewer.destroy();
         destroyAiSearchWebView();
         autoHandler.removeCallbacksAndMessages(null);
         if (pullSpinAnimator != null) pullSpinAnimator.cancel();
@@ -1443,10 +1392,8 @@ public class MainActivity extends Activity {
     // ---------- List ----------
 
     private void showList() {
-        if (MuseChatViewer.SOURCE.equals(selectedSource)) {
-            screen = Screen.MUSE;
-            museViewer().show();
-            return;
+        if (FELIS_SOURCE.equals(selectedSource)) {
+            selectedSource = DEFAULT_SOURCE;
         }
         screen = Screen.LIST;
         // Fixed heights for every chrome row and a fresh LayoutParams
@@ -1471,11 +1418,8 @@ public class MainActivity extends Activity {
             root.addView(topBar(), fixedRow(56));
         } else {
             root.addView(topBar(), fixedRow(56));
-            if (isNewsService(selectedSource)) {
-                // ニュース tab: service row only. Every service
-                // shows one feed (Yahoo! is 主要 only).
-                root.addView(serviceTabs(), fixedRow(48));
-            } else if (currentLabels().length > 1) {
+            if (!isNewsService(selectedSource)
+                    && currentLabels().length > 1) {
                 root.addView(categoryTabs(), fixedRow(54));
             }
         }
@@ -2194,13 +2138,6 @@ public class MainActivity extends Activity {
             return;
         }
         settingsReturnToKakuyomu = false;
-        if (settingsReturnToMuse) {
-            settingsReturnToMuse = false;
-            selectedSource = MuseChatViewer.SOURCE;
-            screen = Screen.MUSE;
-            museViewer().show();
-            return;
-        }
         showList();
     }
 
@@ -2574,7 +2511,7 @@ public class MainActivity extends Activity {
         panel.setPadding(0, dp(6), 0, 0);
         TextView receive = tv("", 14, BLUE, false);
         Runnable refreshReceive = () -> receive.setText(
-                "メインチャット受信（モバイル可）: "
+                "リアルタイム受信・読み上げ（モバイル可）: "
                         + (FelisInbox.enabled(this) ? "ON" : "OFF"));
         refreshReceive.run();
         receive.setOnClickListener(v -> {
@@ -2627,17 +2564,6 @@ public class MainActivity extends Activity {
             errorLine.setPadding(0, dp(4), 0, 0);
             panel.addView(errorLine);
         }
-        // Last notification-reply outcome (2026-12-25: the
-        // reply activity was R8-renamed out of the manifest
-        // and died silently for versions; make the next
-        // failure visible here instead).
-        String replyStatus = FelisInbox.lastReplyStatus(this);
-        TextView replyStatusLine = tv(
-                "通知返信: " + (replyStatus.isEmpty()
-                        ? "まだ受信なし" : replyStatus),
-                12, GRAY, false);
-        replyStatusLine.setPadding(0, dp(4), 0, 0);
-        panel.addView(replyStatusLine);
         // Last abnormal exit (2026-12-25 report): the
         // crash handler persists a short summary so the
         // reason is visible here instead of silent.
@@ -2662,44 +2588,6 @@ public class MainActivity extends Activity {
         exitLine.setPadding(0, dp(4), 0, 0);
         exitLine.setTextIsSelectable(true);
         panel.addView(exitLine);
-        // In-app reply (2026-12-25): notification RemoteInput
-        // alone left no visible failure reason and no way to
-        // send when the notification is gone.
-        EditText replyInput = new EditText(this);
-        replyInput.setHint("フェリスに返信");
-        replyInput.setSingleLine(true);
-        replyInput.setTextSize(15);
-        replyInput.setContentDescription("フェリスに返信");
-        LinearLayout.LayoutParams inputParams = wrap();
-        inputParams.topMargin = dp(8);
-        panel.addView(replyInput, inputParams);
-        TextView send = tv("返信を送信", 14, BLUE, true);
-        send.setGravity(Gravity.CENTER);
-        send.setPadding(dp(16), dp(8), dp(16), dp(8));
-        send.setBackground(outline(BLUE, 24));
-        TextView sendState = tv("", 13, GRAY, false);
-        send.setOnClickListener(v -> {
-            String text = replyInput.getText().toString().trim();
-            if (text.isEmpty()) return;
-            sendState.setText("送信中…");
-            new Thread(() -> {
-                String detail =
-                        FelisInbox.postReplyStatus(this, text);
-                runOnUiThread(() -> {
-                    if (detail.isEmpty()) {
-                        replyInput.setText("");
-                        sendState.setText("送信したよ");
-                    } else {
-                        sendState.setText(
-                                "送信できなかった (" + detail + ")");
-                    }
-                });
-            }, "felis-reply-ui").start();
-        });
-        LinearLayout.LayoutParams sendParams = wrap();
-        sendParams.topMargin = dp(6);
-        panel.addView(send, sendParams);
-        panel.addView(sendState);
         return panel;
     }
 
@@ -2868,41 +2756,6 @@ public class MainActivity extends Activity {
         return Math.max(0, tabLeft + tabWidth / 2 - viewportWidth / 2);
     }
 
-    /** Display label of a ニュース service tab. */
-    String newsServiceTabLabel(String service) {
-        return newsServiceLabel(service);
-    }
-
-    private String serviceOfTabLabel(String label) {
-        for (String service : NEWS_SERVICES) {
-            if (newsServiceTabLabel(service).equals(label)) {
-                return service;
-            }
-        }
-        return null;
-    }
-
-    /** ニュース service row: Yahoo! / 5chまとめ / 匿名 /
-     * Qiita / Zenn / Togetter / Gigazine / デイリーポータルZ /
-     * NHK特集. No subcategory row
-     * for any service; Yahoo! is 主要 only. Tapping another
-     * service switches to it. */
-    private HorizontalScrollView serviceTabs() {
-        String[] labels = new String[NEWS_SERVICES.length];
-        for (int i = 0; i < NEWS_SERVICES.length; i++) {
-            labels[i] = newsServiceTabLabel(NEWS_SERVICES[i]);
-        }
-        return tabRow(labels, newsServiceTabLabel(selectedSource),
-                "news-services", false, label -> {
-                    String service = serviceOfTabLabel(label);
-                    if (service == null
-                            || service.equals(selectedSource)) {
-                        return;
-                    }
-                    selectSource(service);
-                });
-    }
-
     /**
      * Boxed category tabs for every source (Yahoo categories and
      * each external source's subcategories); selected is blue.
@@ -3033,8 +2886,9 @@ public class MainActivity extends Activity {
             R.drawable.ic_tab_book, 0,
         };
         for (int i = 0; i < SOURCES.length; i++) {
-            boolean selected = SOURCES[i].equals(
-                    bottomTabOf(selectedSource));
+            boolean selected = !FELIS_SOURCE.equals(SOURCES[i])
+                    && SOURCES[i].equals(
+                            bottomTabOf(selectedSource));
             LinearLayout item = col();
             item.setGravity(Gravity.CENTER_HORIZONTAL);
             View icon;
@@ -3044,7 +2898,9 @@ public class MainActivity extends Activity {
                 image.setColorFilter(selected ? INK : GRAY);
                 image.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 image.setContentDescription(
-                        bottomTabLabel(SOURCES[i]));
+                        FELIS_SOURCE.equals(SOURCES[i])
+                                ? "Museアプリを開く"
+                                : bottomTabLabel(SOURCES[i]));
                 icon = image;
             } else {
                 TextView glyph = tv("X", 22,
@@ -3061,7 +2917,11 @@ public class MainActivity extends Activity {
             label.setGravity(Gravity.CENTER);
             label.setSingleLine(true);
             item.addView(label);
-            if (!selected) {
+            if (FELIS_SOURCE.equals(SOURCES[i])) {
+                item.setContentDescription("Museアプリを開く");
+                item.setOnClickListener(v -> openMuseApp());
+                pressable(item);
+            } else if (!selected) {
                 String source = SOURCES[i];
                 item.setOnClickListener(v -> selectSource(source));
                 pressable(item);
@@ -3074,8 +2934,35 @@ public class MainActivity extends Activity {
         return nav;
     }
 
+    /** フェリス tab button: open Muse, store if absent. */
+    void openMuseApp() {
+        Intent intent = getPackageManager()
+                .getLaunchIntentForPackage(MUSE_APP_PACKAGE);
+        if (intent != null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                startActivity(intent);
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        String[] urls = {
+                "market://details?id=" + MUSE_APP_PACKAGE,
+                "https://play.google.com/store/apps/"
+                        + "details?id=" + MUSE_APP_PACKAGE};
+        for (String url : urls) {
+            try {
+                startActivity(new Intent(
+                        Intent.ACTION_VIEW, Uri.parse(url)));
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        Toast.makeText(this, "Museアプリを開けなかったよ",
+                Toast.LENGTH_SHORT).show();
+    }
+
     private void selectSource(String source) {
-        settingsReturnToMuse = false;
         settingsReturnToKakuyomu = false;
         if (!NEWS_SOURCE.equals(source)
                 && !isNewsService(source)) {
@@ -3099,16 +2986,9 @@ public class MainActivity extends Activity {
                 && kakuyomuViewer != null) {
             kakuyomuViewer.invalidateAsync();
         }
-        if (!MuseChatViewer.SOURCE.equals(source)
-                && museChatViewer != null) {
-            museChatViewer.hide();
-        }
-        if (MuseChatViewer.SOURCE.equals(source)) {
-            requestMailNotificationPermission();
+        if (FELIS_SOURCE.equals(source)) {
             if (screen == Screen.XXX) exitXxx();
-            selectedSource = source;
-            screen = Screen.MUSE;
-            museViewer().show();
+            openMuseApp();
             return;
         }
         if (KakuyomuViewer.SOURCE.equals(source)) {

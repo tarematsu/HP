@@ -28,7 +28,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 "$BT/aapt2" compile --dir app/src/main/res -o "$WORK/res.zip"
-# -A assets: mesh-home WebView bundle (2026-12-27);
+# -A assets: keep assets dir in manual pipeline;
 # without it the manual pipeline silently drops assets.
 "$BT/aapt2" link -o "$WORK/base.apk" -I "$ANDROID_JAR" \
   -A app/src/main/assets \

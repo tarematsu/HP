@@ -4,7 +4,6 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.app.RemoteInput;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -26,26 +25,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.function.BooleanSupplier;
 
 /**
- * Felis main-chat inbox (2026-12-24 user request): the
- * resident mail service also polls the cloud inbox that the
- * tablet bridge fills with finished main-chat replies, and
- * each new reply is notified + spoken on the phone.
- * Authenticated as the paired device; no secret in the APK.
- * Lock-screen content stays generic (VISIBILITY_PRIVATE
- * with a public version that carries no message text).
- * Long polling: one GET held up to 25s server-side returns
- * as soon as a reply lands (2026-12-24 lag reduction);
- * failures back off to 1 minute. Runs on
- * mobile data too (2026-12-24 user request): unlike the
- * Wi-Fi-only auto-refresh, inbox reception is not gated
- * on an unmetered/trusted network.
+ * Realtime Felis reception + read-aloud only
+ * (2026-12-28 user request): long-poll the cloud
+ * inbox for NEW messages after the saved cursor
+ * (no chat history loaded), notify + speak each
+ * with chibi-tts. Tap opens the Muse app.
+ * No sending / reply path remains.
  */
 final class FelisInbox {
-    // Sakura temporarily removed (2026-12-28 user
-    // request): no Sakura notification or voice; any
-    // residual clip path speaks as Felis. Keep in sync
-    // with MuseChatViewer.SAKURA_ENABLED.
-    static final boolean SAKURA_ENABLED = false;
     private static final String PREFS = "felis-inbox";
     private static final String KEY_LAST_SEQ = "lastSeq";
     static final String KEY_ENABLED = "enabled";
@@ -57,45 +44,14 @@ final class FelisInbox {
     private static final String KEY_LAST_VOICE_ERROR =
             "lastVoiceError";
     private static final String TAG = "FelisInbox";
-    // Notification-reply outbox: persisted before posting
-    // so a failed/killed attempt retries with the same id
-    // (cloud dedupes) from the resident poll loop. A JSON
-    // queue (not a single slot) so rapid replies cannot
-    // overwrite each other; the pre-1.8.219 single-slot
-    // keys are migrated on read.
-    private static final String KEY_OUTBOX_QUEUE = "outboxQueue";
-    private static final String KEY_OUTBOX_ID = "outboxId";
-    private static final String KEY_OUTBOX_TEXT = "outboxText";
-    // Set while a "送信できなかった" notification is up, so
-    // a later successful retry dismisses exactly that
-    // notification instead of leaving a stale failure (or
-    // cancelling a fresh Felis message).
-    private static final String KEY_OUTBOX_FAILED =
-            "outboxFailedShown";
-    // Last notification-reply outcome, shown in settings
-    // so a dead reply path is diagnosable on device
-    // instead of silent (2026-12-25: reply was dead for
-    // versions with no visible trace anywhere).
-    private static final String KEY_LAST_REPLY_STATUS =
-            "lastReplyStatus";
 
-    static void recordReplyStatus(Context context,
-            String status) {
-        prefs(context).edit().putString(
-                KEY_LAST_REPLY_STATUS, status).apply();
-    }
-
-    static String lastReplyStatus(Context context) {
-        return prefs(context).getString(
-                KEY_LAST_REPLY_STATUS, "");
-    }
-    static final String CHANNEL_ID = "felis-inbox";
+ 
+     static final String CHANNEL_ID = "felis-inbox";
     // Distinct channel + group from mail so the shade shows
     // Felis and mail in separate sections (2026-12-25 user
     // request); channels alone still auto-group by app.
     static final String GROUP_KEY = "felis";
-    // Notification tap opens the フェリス tab (2026-12-25).
-    static final String EXTRA_OPEN_MUSE = "openMuse";
+    // Notification tap opens the Muse app.
     static final int NOTIFICATION_ID = 4400;
     static final int SUMMARY_ID = 4399;
     private static final long POLL_MS = 1_000;
@@ -143,14 +99,10 @@ final class FelisInbox {
                 .apply();
     }
 
-    /** Main thread: read-aloud playing or queued. The
-     *  chat tab's always-on voice input pauses while
-     *  this holds so Felis/Sakura never transcribe
-     *  themselves (tablet chibi-asr does the same). */
+    /** Main thread: read-aloud playing or queued. */
     static boolean voiceBusy() {
         return voicePlaying || currentPlayer != null
-                || !voiceQueue.isEmpty()
-                || !sakuraQueue.isEmpty();
+                || !voiceQueue.isEmpty();
     }
 
     static void setVoiceEnabled(Context context, boolean value) {
@@ -165,12 +117,9 @@ final class FelisInbox {
         while (keepRunning.getAsBoolean()) {
             long waitMs = POLL_MS;
             try {
-                if (Pairing.isPaired(context)) {
-                    // Replies drain even when reception is
-                    // disabled: the user typed them, sending
-                    // must not depend on the inbox toggle.
-                    drainOutbox(context);
-                    if (enabled(context)) pollOnce(context);
+                if (Pairing.isPaired(context)
+                        && enabled(context)) {
+                    pollOnce(context);
                 }
             } catch (Throwable e) {
                 // An Error must not kill the poll thread and
@@ -195,9 +144,9 @@ final class FelisInbox {
      *  the enabled toggle, reply sending does not. */
     static void checkOnce(Context context) {
         try {
-            if (Pairing.isPaired(context)) {
-                drainOutbox(context);
-                if (enabled(context)) pollOnce(context, 0);
+            if (Pairing.isPaired(context)
+                    && enabled(context)) {
+                pollOnce(context, 0);
             }
         } catch (Exception ignored) {
         }
@@ -299,17 +248,16 @@ final class FelisInbox {
                                     KEY_LAST_AUDIO_SEQ, audioSeq)
                                     .apply();
                         }
-                        deliver(context,
-                                message.optString("id", ""),
-                                text, audioSeq,
-                                message.optInt(
-                                        "voiceChunks", 0),
-                                "sakura".equals(message
+                        if (!"sakura".equals(message
                                         .optString("speaker"))
-                                        || "alt-sakura".equals(
-                                                message
-                                                .optString(
-                                                "speaker")));
+                                && !"alt-sakura".equals(message
+                                        .optString("speaker"))) {
+                            deliver(context,
+                                    message.optString("id", ""),
+                                    text, audioSeq,
+                                    message.optInt(
+                                            "voiceChunks", 0));
+                        }
                     }
                 }
             }
@@ -322,51 +270,81 @@ final class FelisInbox {
         }
     }
 
+ 
+ 
+ 
     private static void deliver(Context context, String id,
-            String rawText, long audioSeq, int voiceChunks,
-            boolean sakura) {
-        if (sakura && !SAKURA_ENABLED) return;
-        // Audio-only messages get no notification and no
-        // TTS (2026-12-26 user request: delete the
-        // 「音声が届いたよ」 notification). The bubble
-        // still appears in the フェリス tab history.
-        if (ChatAttachments.isAudioOnly(rawText)) return;
-        // Attachment refs ([image:...], sandbox links) are
-        // for the フェリス tab; notification/TTS get clean
-        // text with a short placeholder for media-only mail.
-        String text = ChatAttachments.displayText(rawText);
+            String rawText, long audioSeq, int voiceChunks) {
+        if (isAudioOnly(rawText)) return;
+        String text = displayText(rawText);
         if (text.isEmpty()) text = "新しいメッセージ";
-        notifyMessage(context, text, sakura);
+        notifyMessage(context, text);
         if (!voiceEnabled(context)) return;
-        if (sakura) {
-            // Sakura's tsukkomi queues BEHIND Felis instead
-            // of interrupting her (2026-12-26): her own
-            // chibi-tts clip (Tsukuyomi teacher, model on
-            // the tablet) plays after Felis finishes,
-            // never Felis-voiced, never Android TTS. No
-            // clip attached means bubble/notification only.
-            if (audioSeq > 0) {
-                playAudioAppend(context, audioSeq, text);
-            }
-            return;
-        }
         if (voiceChunks > 0 && mergeStreamedVoice(
                 id, voiceChunks)) {
-            // Sentences already streamed (or are queued
-            // in order); the final text must not be read
-            // again from the top.
             return;
         }
-        // Chibi-tts only (2026-12-26 user request: no
-        // platform-TTS fallback). No synthesized audio,
-        // or a failed download, means silent skip.
         if (audioSeq > 0) {
             playAudio(context, audioSeq);
         } else {
-            // Latest wins even in silence: do not keep
-            // reading the previous message aloud.
             interruptVoice();
         }
+    }
+
+    static boolean isAudioOnly(String raw) {
+        if (raw == null || !displayText(raw).isEmpty()) {
+            return false;
+        }
+        return raw.contains("[audio:")
+                || raw.matches("(?s).*\\.(mp3|wav|ogg|m4a|aac|flac)\\b.*");
+    }
+
+    static String displayText(String raw) {
+        String text = raw == null ? "" : raw;
+        boolean image = text.contains("[image:")
+                || text.matches("(?s).*\\.(png|jpe?g|gif|webp)\\b.*");
+        boolean video = text.contains("[video:")
+                || text.matches("(?s).*\\.(mp4|webm|mov|m4v)\\b.*");
+        boolean file = text.contains("[file:")
+                || text.contains("[document:");
+        text = text.replaceAll(
+                        "\\[(image|video|audio|file|document)"
+                                + ":[^\\]]*\\]", "")
+                .replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", "")
+                .replaceAll("\\[([^\\]]+)\\]"
+                        + "\\((?:https?|sandbox)://[^)]*\\)",
+                        "$1")
+                .replaceAll("sandbox://[^\\s<>\")）]+", "")
+                .replaceAll("\\[\\[felis-options:.*?\\]\\]", "")
+                .replaceAll("\\[\\[hatch_widget:[^\\]]+\\]\\]", "")
+                .replaceAll("\\n{3,}", "\n\n")
+                .trim();
+        if (!text.isEmpty()) return text;
+        if (image) return "画像が届いたよ";
+        if (video) return "動画が届いたよ";
+        if (file) return "ファイルが届いたよ";
+        return "";
+    }
+
+    static String notificationText(String raw) {
+        String out = displayText(raw);
+        String prev;
+        do {
+            prev = out;
+            out = out.replaceAll("［[^［］]*］", "")
+                    .replaceAll("【[^【】]*】", "")
+                    .replaceAll("\\[[^\\[\\]]*\\]", "");
+        } while (!out.equals(prev));
+        return out.replaceAll("(?m)^\\s*```.*$", "")
+                .replaceAll("(?m)^#{1,6}\\s+", "")
+                .replaceAll("(?m)^>\\s?", "")
+                .replaceAll("(?m)^\\s*[-*+]\\s+", "")
+                .replaceAll("\\*\\*|__|~~|`", "")
+                .replaceAll("(?<!\\*)\\*(?!\\*)", "")
+                .replaceAll("[ \\t]+", " ")
+                .replaceAll("(?m)^[ \\t]+|[ \\t]+$", "")
+                .replaceAll("\\n{3,}", "\n\n")
+                .trim();
     }
 
     // Chibi-tts playback queue. Download (one retry) on
@@ -393,16 +371,9 @@ final class FelisInbox {
     // Cleanup of the clip now playing (main thread only),
     // so a new message can abandon it mid-playback.
     private static Runnable currentDone;
-    // Sakura starts over Felis's tail (2026-12-26 user
-    // request: her start slightly overlaps Felis's end),
-    // so two clips can be active at once; activeDone
-    // roots every playing clip's cleanup and an interrupt
-    // stops all of them, not just the latest.
-    static final long SAKURA_OVERLAP_MS = 400;
     private static final java.util.Set<Runnable> activeDone =
             java.util.Collections.newSetFromMap(
                     new java.util.IdentityHashMap<>());
-    private static boolean currentIsSakura;
     // Bumped on every new utterance; a download that
     // finishes after a newer message arrived is stale
     // and must not play over it.
@@ -419,15 +390,6 @@ final class FelisInbox {
     private static int streamTotal = -1;
     private static final java.util.TreeMap<Integer, Runnable>
             streamPending = new java.util.TreeMap<>();
-    // Sakura clips waiting for Felis to finish (2026-12-26):
-    // appending straight to voiceQueue let her land between
-    // Felis sentences whose chunks had not arrived yet, so
-    // she waits here until the Felis stream is complete and
-    // the queue is idle. Main thread only.
-    private static final java.util.ArrayDeque<Runnable>
-            sakuraQueue = new java.util.ArrayDeque<>();
-    private static long sakuraWaitingSince;
-    private static Runnable sakuraRecheck;
 
     /** Pure ordering core, unit-tested: given the next
      *  expected idx and the pending idx set, which idxs
@@ -531,8 +493,6 @@ final class FelisInbox {
             if (!id.isEmpty() && id.equals(streamId)
                     && streamNextIdx > 0) {
                 streamTotal = voiceChunks;
-                // Sakura may be waiting on this total.
-                MAIN.post(FelisInbox::tryDrainSakura);
                 return true;
             }
             return false;
@@ -566,10 +526,6 @@ final class FelisInbox {
             synchronized (voiceQueue) {
                 voiceQueue.clear();
             }
-            // A newer Felis message abandons a waiting
-            // Sakura clip too (latest wins).
-            sakuraQueue.clear();
-            cancelSakuraRecheck();
             stopActiveVoice();
         });
         return gen;
@@ -608,154 +564,11 @@ final class FelisInbox {
         return true;
     }
 
-    /** Sakura clip (2026-12-26): her own chibi-tts voice,
-     *  queued behind Felis -- never interrupting, never
-     *  Felis-voiced, no platform-TTS fallback. She waits
-     *  in sakuraQueue until Felis's streamed sentences
-     *  have all landed and played; a newer Felis message
-     *  still abandons her via interruptVoice. */
-    private static void playAudioAppend(
-            Context context, long seq, String text) {
-        byte[] wav = downloadAudio(context,
-                "/audio?seq=" + seq, "sakura seq=" + seq);
-        if (wav == null) {
-            // One retry, same as the Felis whole-clip path.
-            try { Thread.sleep(1000); }
-            catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            wav = downloadAudio(context,
-                    "/audio?seq=" + seq, "sakura seq=" + seq);
-        }
-        if (wav == null) return;
-        Context app = context.getApplicationContext();
-        int gen = voiceGeneration;
-        byte[] audio = wav;
-        MAIN.post(() -> {
-            if (gen != voiceGeneration) return;
-            if (sakuraQueue.isEmpty()) {
-                sakuraWaitingSince =
-                        System.currentTimeMillis();
-            }
-            sakuraQueue.add(() -> {
-                if (gen == voiceGeneration) {
-                    playVoiceNow(app, seq, audio, gen, true);
-                } else {
-                    runNextVoice();
-                }
-            });
-            tryDrainSakura();
-        });
-    }
-
-    /** Felis's stream is complete (or never started): all
-     *  chunks enqueued, so a playing clip with an empty
-     *  queue is her final one. A stream whose final never
-     *  lands stops blocking Sakura after 20s. */
-    static boolean sakuraStreamDone(int streamNextIdx,
-            int streamTotal, long waitedMs) {
-        if (streamNextIdx == 0) return true;
-        if (streamTotal >= 0) {
-            return streamNextIdx >= streamTotal;
-        }
-        return waitedMs >= 20_000;
-    }
-
-    /** Pure gate, unit-tested: Sakura may start when idle,
-     *  or over the tail of Felis's final clip -- remaining
-     *  <= SAKURA_OVERLAP_MS -- so the two voices overlap
-     *  slightly in parallel (2026-12-26 user request).
-     *  remainingMs < 0 = no Felis clip to overlap (idle,
-     *  or Sakura herself is the one playing). */
-    static boolean sakuraMayPlay(boolean playing,
-            boolean queueEmpty, int streamNextIdx,
-            int streamTotal, long waitedMs,
-            long remainingMs) {
-        if (!queueEmpty) return false;
-        if (!sakuraStreamDone(streamNextIdx, streamTotal,
-                waitedMs)) {
-            return false;
-        }
-        if (!playing) return true;
-        return remainingMs >= 0
-                && remainingMs <= SAKURA_OVERLAP_MS;
-    }
-
-    /** Main thread only: ms left in the Felis clip now
-     *  playing, or -1 when none / Sakura is playing. */
-    private static long felisRemainingMs() {
-        MediaPlayer player = currentPlayer;
-        if (player == null || currentIsSakura) return -1;
-        try {
-            int duration = player.getDuration();
-            int position = player.getCurrentPosition();
-            if (duration <= 0) return -1;
-            return Math.max(0, duration - position);
-        } catch (Exception e) {
-            return -1;
-        }
-    }
-
-    private static void cancelSakuraRecheck() {
-        if (sakuraRecheck != null) {
-            MAIN.removeCallbacks(sakuraRecheck);
-            sakuraRecheck = null;
-        }
-    }
-
+ 
     /** Main thread only. */
-    private static void tryDrainSakura() {
-        if (sakuraQueue.isEmpty()) return;
-        boolean queueEmpty;
-        synchronized (voiceQueue) {
-            queueEmpty = voiceQueue.isEmpty();
-        }
-        int nextIdx;
-        int total;
-        synchronized (FelisInbox.class) {
-            nextIdx = streamNextIdx;
-            total = streamTotal;
-        }
-        long waited = System.currentTimeMillis()
-                - sakuraWaitingSince;
-        long remaining = felisRemainingMs();
-        if (!sakuraMayPlay(voicePlaying, queueEmpty,
-                nextIdx, total, waited, remaining)) {
-            // Wake exactly when Felis's final clip enters
-            // the overlap window; otherwise poll, since
-            // chunks/final may land without touching the
-            // queue. Rescheduling on every call keeps the
-            // wake precise when the final clip starts.
-            long delay = 1000;
-            if (voicePlaying && queueEmpty && remaining
-                    > SAKURA_OVERLAP_MS
-                    && sakuraStreamDone(nextIdx, total,
-                            waited)) {
-                delay = remaining - SAKURA_OVERLAP_MS;
-            }
-            cancelSakuraRecheck();
-            sakuraRecheck = () -> {
-                sakuraRecheck = null;
-                tryDrainSakura();
-            };
-            MAIN.postDelayed(sakuraRecheck, delay);
-            return;
-        }
-        cancelSakuraRecheck();
-        Runnable next = sakuraQueue.poll();
-        if (next == null) return;
-        if (!sakuraQueue.isEmpty()) {
-            sakuraWaitingSince = System.currentTimeMillis();
-        }
-        synchronized (voiceQueue) {
-            voicePlaying = true;
-        }
-        next.run();
-    }
-
+ 
     /** Main thread only: stop every active clip (Felis
-     *  plus an overlapping Sakura). Each cleanup removes
-     *  itself from activeDone and advances the queue. */
+     *  Each cleanup advances the queue. */
     private static void stopActiveVoice() {
         currentDone = null;
         for (Runnable done :
@@ -812,13 +625,11 @@ final class FelisInbox {
             voiceQueue.clear();
             voicePlaying = true;
         }
-        sakuraQueue.clear();
-        cancelSakuraRecheck();
         stopActiveVoice();
         synchronized (voiceQueue) {
             voicePlaying = true;
         }
-        playVoiceNow(context, seq, wav, gen, false, manual);
+        playVoiceNow(context, seq, wav, gen, manual);
     }
 
     private static void runNextVoice() {
@@ -830,32 +641,18 @@ final class FelisInbox {
             next.run();
             return;
         }
-        if (!activeDone.isEmpty()) {
-            // The other voice is still playing (Sakura over
-            // Felis's tail): stay busy until she finishes,
-            // and do not start a second Sakura over her.
-            return;
-        }
         synchronized (voiceQueue) {
             voicePlaying = false;
         }
-        // Felis finished: a waiting Sakura clip goes.
-        tryDrainSakura();
     }
 
     private static void playVoiceNow(Context context, long seq,
             byte[] wav, int gen) {
-        playVoiceNow(context, seq, wav, gen, false, false);
+        playVoiceNow(context, seq, wav, gen, false);
     }
 
     private static void playVoiceNow(Context context, long seq,
-            byte[] wav, int gen, boolean sakura) {
-        playVoiceNow(context, seq, wav, gen, sakura, false);
-    }
-
-    private static void playVoiceNow(Context context, long seq,
-            byte[] wav, int gen, boolean sakura,
-            boolean manual) {
+            byte[] wav, int gen, boolean manual) {
         // Gate at clip start too (2026-12-27 report): a
         // clip queued/streamed while on Wi-Fi must not
         // start after switching to mobile data, and XXX
@@ -867,12 +664,9 @@ final class FelisInbox {
             runNextVoice();
             return;
         }
-        // Distinct cache names: Sakura overlaps Felis's
-        // tail, so her file must not truncate Felis's.
         java.io.File file = new java.io.File(
                 context.getCacheDir(),
-                (sakura ? "sakura-voice-" : "felis-voice-")
-                        + seq + ".wav");
+                "felis-voice-" + seq + ".wav");
         AudioManager audioManager = context.getSystemService(
                 AudioManager.class);
         AudioFocusRequest focus = null;
@@ -905,7 +699,6 @@ final class FelisInbox {
             MediaPlayer player = new MediaPlayer();
             playerRef = player;
             currentPlayer = player;
-            currentIsSakura = sakura;
             player.setAudioAttributes(attrs);
             player.setDataSource(file.getAbsolutePath());
             AudioFocusRequest held = focus;
@@ -921,7 +714,6 @@ final class FelisInbox {
                 activeDone.remove(thisDone[0]);
                 if (currentPlayer == player) {
                     currentPlayer = null;
-                    currentIsSakura = false;
                 }
                 if (currentDone == thisDone[0]) {
                     currentDone = null;
@@ -965,12 +757,6 @@ final class FelisInbox {
             // for the life of the process.
             MAIN.postDelayed(done,
                     player.getDuration() + 5000L);
-            // A waiting Sakura wakes at this clip's tail
-            // (remaining = SAKURA_OVERLAP_MS), not on the
-            // 1s poll she may have scheduled earlier.
-            if (!sakura && !sakuraQueue.isEmpty()) {
-                tryDrainSakura();
-            }
         } catch (Exception e) {
             Log.w(TAG, "voice play seq=" + seq
                     + " failed: " + e);
@@ -980,7 +766,6 @@ final class FelisInbox {
             if (doneRef != null) activeDone.remove(doneRef);
             if (currentPlayer == playerRef) {
                 currentPlayer = null;
-                currentIsSakura = false;
             }
             if (currentDone == doneRef) currentDone = null;
             file.delete();
@@ -1037,19 +822,11 @@ final class FelisInbox {
                 && bytes[10] == 'V' && bytes[11] == 'E';
     }
 
+ 
+ 
     private static void notifyMessage(
             Context context, String rawText) {
-        notifyMessage(context, rawText, false);
-    }
-
-    private static void notifyMessage(
-            Context context, String rawText,
-            boolean sakura) {
-        // Notification shows plain text only: bracketed
-        // instructions and Markdown emphasis symbols are
-        // stripped here, the body stays as-is in the tab
-        // (2026-12-26 user request).
-        String text = ChatMarkdown.notificationText(rawText);
+        String text = notificationText(rawText);
         if (text.isEmpty()) text = "新しいメッセージ";
         ensureChannel(context);
         Intent open = new Intent(context,
@@ -1064,11 +841,10 @@ final class FelisInbox {
         Notification notification = new Notification.Builder(
                 context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_message)
-                .setContentTitle(sakura ? "サクラ" : "フェリス")
+                .setContentTitle("フェリス")
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle()
                         .bigText(text))
-                .addAction(replyAction(context, "child"))
                 .setAutoCancel(true)
                 .setGroup(GROUP_KEY)
                 .setGroupAlertBehavior(
@@ -1107,7 +883,6 @@ final class FelisInbox {
                         .setSmallIcon(R.drawable.ic_stat_message)
                         .setContentTitle("フェリス")
                         .setContentText("新しいメッセージ")
-                        .addAction(replyAction(context, "summary"))
                         .setContentIntent(PendingIntent.getActivity(
                                 context, 4401, open,
                                 PendingIntent.FLAG_UPDATE_CURRENT
@@ -1124,294 +899,11 @@ final class FelisInbox {
                         .build());
     }
 
-    /** Notification reply (2026-12-24 user request): type
-     *  into the notification, the text goes to the cloud
-     *  reply queue and the tablet bridge posts it into the
-     *  main chat. The PendingIntent must be mutable for
-     *  RemoteInput results to be filled in. It targets an
-     *  activity, not a broadcast receiver: the receiver
-     *  path silently failed to send on the real device
-     *  (2026-12-25 report). */
-    private static Notification.Action replyAction(
-            Context context, String surface) {
-        Intent reply = new Intent(
-                context, FelisReplyActivity.class);
-        reply.setAction(FelisReplyActivity.ACTION_REPLY);
-        // Unique identity per surface: PendingIntent
-        // equality ignores extras, so child/summary/failed
-        // sharing one PI let the RemoteInput fill-in land
-        // on the wrong (already-consumed) intent and the
-        // typed reply never arrived (2026-12-25 report,
-        // still failing after the NoDisplay fix).
-        reply.setData(android.net.Uri.parse(
-                "felis://reply/" + surface));
-        reply.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int requestCode = "summary".equals(surface) ? 4403
-                : "failed".equals(surface) ? 4404 : 4402;
-        PendingIntent pending = PendingIntent.getActivity(
-                context, requestCode, reply,
-                PendingIntent.FLAG_UPDATE_CURRENT
-                        | PendingIntent.FLAG_MUTABLE);
-        RemoteInput input = new RemoteInput.Builder(
-                FelisReplyActivity.KEY_REPLY_TEXT)
-                .setLabel("フェリスに返信")
-                .setAllowFreeFormInput(true)
-                .build();
-        return new Notification.Action.Builder(
-                R.drawable.ic_stat_message, "返信", pending)
-                .addRemoteInput(input)
-                .setAllowGeneratedReplies(false)
-                .setSemanticAction(Notification.Action
-                        .SEMANTIC_ACTION_REPLY)
-                .build();
-    }
-
-    static void notifySending(Context context) {
-        ensureChannel(context);
-        NotificationManager manager = context.getSystemService(
-                NotificationManager.class);
-        if (manager == null) return;
-        postGroupSummary(context, manager);
-        manager.notify(NOTIFICATION_ID,
-                new Notification.Builder(context, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_stat_message)
-                        .setContentTitle("フェリス")
-                        .setContentText("送信中…")
-                        .setGroup(GROUP_KEY)
-                        .setGroupAlertBehavior(
-                                Notification.GROUP_ALERT_CHILDREN)
-                        .setVisibility(
-                                Notification.VISIBILITY_PRIVATE)
-                        .build());
-    }
-
-    static void notifySendFailed(Context context, String text) {
-        notifySendFailed(context, text, "");
-    }
-
-    static void notifySendFailed(
-            Context context, String text, String detail) {
-        ensureChannel(context);
-        NotificationManager manager = context.getSystemService(
-                NotificationManager.class);
-        if (manager == null) return;
-        postGroupSummary(context, manager);
-        manager.notify(NOTIFICATION_ID,
-                new Notification.Builder(context, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_stat_message)
-                        .setContentTitle("フェリス")
-                        .setContentText("送信できなかった"
-                                + (detail.isEmpty() ? ""
-                                        : " (" + detail + ")")
-                                + ": " + text)
-                        .addAction(replyAction(context, "failed"))
-                        .setGroup(GROUP_KEY)
-                        .setGroupAlertBehavior(
-                                Notification.GROUP_ALERT_CHILDREN)
-                        .setVisibility(
-                                Notification.VISIBILITY_PRIVATE)
-                        .build());
-    }
-
-    /** Persist a notification reply before posting it.
-     *  The id prefix is "notif-" (in-app sends use
-     *  "reply-") so the cloud queue shows which path a
-     *  message actually took when diagnosing. */
-    static synchronized void enqueueReply(
-            Context context, String text) {
-        java.util.List<String[]> queue = readOutbox(context);
-        queue.add(new String[] {
-                "notif-" + System.currentTimeMillis()
-                        + "-" + (int) (Math.random()
-                                * 1_000_000),
-                text});
-        writeOutbox(context, queue);
-        prefs(context).edit()
-                .remove(KEY_OUTBOX_FAILED).commit();
-    }
-
-    /** Queued outbox entries as {id, text} pairs, oldest
-     *  first; migrates the pre-1.8.219 single slot. */
-    private static java.util.List<String[]> readOutbox(
-            Context context) {
-        java.util.List<String[]> queue =
-                new java.util.ArrayList<>();
-        try {
-            JSONArray array = new JSONArray(prefs(context)
-                    .getString(KEY_OUTBOX_QUEUE, "[]"));
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject entry = array.optJSONObject(i);
-                if (entry == null) continue;
-                String id = entry.optString("id", "");
-                String text = entry.optString("text", "");
-                if (!id.isEmpty() && !text.isEmpty()) {
-                    queue.add(new String[] {id, text});
-                }
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "outbox read failed: " + e);
-        }
-        String legacyId = prefs(context)
-                .getString(KEY_OUTBOX_ID, "");
-        String legacyText = prefs(context)
-                .getString(KEY_OUTBOX_TEXT, "");
-        if (!legacyId.isEmpty() && !legacyText.isEmpty()
-                && queue.stream().noneMatch(
-                        e -> e[0].equals(legacyId))) {
-            queue.add(0, new String[] {legacyId, legacyText});
-        }
-        return queue;
-    }
-
-    private static void writeOutbox(Context context,
-            java.util.List<String[]> queue) {
-        try {
-            JSONArray array = new JSONArray();
-            for (String[] entry : queue) {
-                array.put(new JSONObject()
-                        .put("id", entry[0])
-                        .put("text", entry[1]));
-            }
-            prefs(context).edit()
-                    .putString(KEY_OUTBOX_QUEUE,
-                            array.toString())
-                    .remove(KEY_OUTBOX_ID)
-                    .remove(KEY_OUTBOX_TEXT)
-                    .commit();
-        } catch (Exception e) {
-            Log.w(TAG, "outbox write failed: " + e);
-        }
-    }
-
-    /** Queued reply texts, oldest first (test/diagnosis). */
-    static synchronized java.util.List<String>
-            pendingOutboxTexts(Context context) {
-        java.util.List<String> texts =
-                new java.util.ArrayList<>();
-        for (String[] entry : readOutbox(context)) {
-            texts.add(entry[1]);
-        }
-        return texts;
-    }
-
-    /** Post every queued outbox reply in order, removing
-     *  each as it lands; stops at the first failure so
-     *  order is preserved for the next retry. Returns ""
-     *  when the queue is empty, else the failure detail. */
-    static synchronized String drainOutbox(Context context) {
-        java.util.List<String[]> queue = readOutbox(context);
-        while (!queue.isEmpty()) {
-            String[] head = queue.get(0);
-            String detail = postReplyStatus(
-                    context, head[0], head[1]);
-            if (!detail.isEmpty()) {
-                writeOutbox(context, queue);
-                return detail;
-            }
-            queue.remove(0);
-            writeOutbox(context, queue);
-        }
-        if (prefs(context).getBoolean(KEY_OUTBOX_FAILED,
-                false)) {
-            prefs(context).edit()
-                    .remove(KEY_OUTBOX_FAILED).commit();
-            NotificationManager manager =
-                    context.getSystemService(
-                            NotificationManager.class);
-            if (manager != null) {
-                manager.cancel(NOTIFICATION_ID);
-                manager.cancel(SUMMARY_ID);
-            }
-        }
-        return "";
-    }
-
-    /** Drain on a fresh thread and settle the shade
-     *  notification with the result: dismissed on success,
-     *  "送信できなかった (detail)" on failure (the entry
-     *  stays queued for the poll-loop/job retry, whose
-     *  eventual success dismisses the failure notice).
-     *  The reply activity must finish synchronously (see
-     *  FelisReplyActivity), so the post cannot live there;
-     *  this thread plus the persisted queue is the path. */
-    static Thread drainOutboxAsync(Context context) {
-        Context app = context.getApplicationContext();
-        Thread thread = new Thread(() -> {
-            java.util.List<String> pending =
-                    pendingOutboxTexts(app);
-            String detail = drainOutbox(app);
-            recordReplyStatus(app, detail.isEmpty()
-                    ? "通知返信を送信した"
-                    : "通知返信の送信に失敗: " + detail);
-            NotificationManager manager =
-                    app.getSystemService(
-                            NotificationManager.class);
-            if (manager == null) return;
-            if (detail.isEmpty()) {
-                manager.cancel(NOTIFICATION_ID);
-                manager.cancel(SUMMARY_ID);
-            } else {
-                prefs(app).edit()
-                        .putBoolean(KEY_OUTBOX_FAILED, true)
-                        .commit();
-                notifySendFailed(app,
-                        pending.isEmpty() ? ""
-                                : pending.get(0),
-                        detail);
-            }
-        }, "felis-reply");
-        thread.start();
-        return thread;
-    }
-
-    /** Post one typed reply; returns "" on success or a
-     *  short failure detail (HTTP code / exception) so the
-     *  UI can show why (2026-12-25 reply failure report:
-     *  queue stayed empty with no visible reason). */
-    static String postReplyStatus(Context context, String text) {
-        return postReplyStatus(context,
-                "reply-" + System.currentTimeMillis()
-                        + "-" + (int) (Math.random() * 1_000_000),
-                text);
-    }
-
-    static String postReplyStatus(
-            Context context, String id, String text) {
-        if (!Pairing.isPaired(context)) return "未ペアリング";
-        try {
-            JSONObject body = new JSONObject();
-            body.put("id", id);
-            body.put("text", text);
-            HttpURLConnection conn = (HttpURLConnection)
-                    new URL(Routes.felisInboxUrl() + "/reply")
-                            .openConnection();
-            try {
-                conn.setInstanceFollowRedirects(false);
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("User-Agent", NewsStore.UA);
-                conn.setRequestProperty("Authorization",
-                        "Bearer " + Pairing.bearer(context));
-                conn.setRequestProperty("Content-Type",
-                        "application/json");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(15000);
-                conn.setDoOutput(true);
-                try (java.io.OutputStream out =
-                        conn.getOutputStream()) {
-                    out.write(body.toString().getBytes(
-                            StandardCharsets.UTF_8));
-                }
-                int code = conn.getResponseCode();
-                return code == 200 ? "" : "HTTP " + code;
-            } finally {
-                conn.disconnect();
-            }
-        } catch (Exception e) {
-            return e.getClass().getSimpleName();
-        }
-    }
-
+ 
+ 
+ 
+ 
+ 
 
     private static void ensureChannel(Context context) {
         NotificationManager manager = context.getSystemService(
@@ -1421,7 +913,7 @@ final class FelisInbox {
                 CHANNEL_ID, "フェリス",
                 NotificationManager.IMPORTANCE_DEFAULT);
         channel.setDescription(
-                "メインチャットのフェリスの返答を受信");
+                "フェリスの返答を受信して読み上げ");
         channel.setShowBadge(false);
         channel.setLockscreenVisibility(
                 Notification.VISIBILITY_PRIVATE);
