@@ -546,6 +546,7 @@ final class MuseChatViewer {
     private final List<Message> localPending = new ArrayList<>();
     private String knownStamp = "";
     private boolean loaded;
+    private boolean preloading;
     private boolean visible;
     private int generation;
     private ScrollView scroll;
@@ -650,7 +651,7 @@ final class MuseChatViewer {
     // tap does not reach the Felis screen quickly, and an
     // abnormal exit). Render the latest slice first; the
     // full history is one tap away at the top.
-    static final int RENDER_WINDOW = 40;
+    static final int RENDER_WINDOW = 24;
     private boolean historyExpanded;
     private long renderedSignature = Long.MIN_VALUE;
     private int renderedCount = -1;
@@ -3823,7 +3824,13 @@ final class MuseChatViewer {
         new Thread(() -> {
             while (visible && gen == generation) {
                 try {
-                    fetchHistory(gen);
+                    // First fetch (nothing cached yet)
+                    // must not long-poll: wait=0 returns
+                    // the history at once. Once loaded,
+                    // the known stamp makes wait=25 hold
+                    // until something actually changes.
+                    fetchHistory(gen, loaded ? 25 : 0,
+                            false);
                 } catch (Exception e) {
                     handler.post(() -> {
                         if (visible && gen == generation) {
@@ -3837,9 +3844,39 @@ final class MuseChatViewer {
         }, "muse-chat-poll").start();
     }
 
-    private void fetchHistory(int gen) throws Exception {
+    /**
+     * Warm the history cache in the background after app
+     * startup (2026-12-28 report: first chat load felt
+     * slow -- the tab sat empty until the first history
+     * fetch landed). One wait=0 fetch fills messages /
+     * knownStamp so the first tab entry renders from
+     * memory instantly; the visible long-poll then only
+     * waits for changes. Dropped if the tab was entered
+     * meanwhile (generation moved on; its own poll owns
+     * the fetch then). History stays memory-only.
+     */
+    void preload() {
+        if (loaded || visible || preloading
+                || !Pairing.isPaired(activity)) {
+            return;
+        }
+        preloading = true;
+        final int gen = generation;
+        new Thread(() -> {
+            try {
+                fetchHistory(gen, 0, true);
+            } catch (Exception ignored) {
+                // Silent: first tab entry fetches as before.
+            } finally {
+                handler.post(() -> preloading = false);
+            }
+        }, "muse-chat-preload").start();
+    }
+
+    private void fetchHistory(int gen, int waitSec,
+            boolean preloadMode) throws Exception {
         String url = Routes.felisInboxUrl() + "/history"
-                + "?wait=25&known=" + knownStamp;
+                + "?wait=" + waitSec + "&known=" + knownStamp;
         HttpURLConnection conn = (HttpURLConnection)
                 new URL(url).openConnection();
         try {
@@ -3887,7 +3924,8 @@ final class MuseChatViewer {
                 }
             }
             handler.post(() -> {
-                if (!visible || gen != generation) return;
+                if (gen != generation) return;
+                if (!visible && !preloadMode) return;
                 knownStamp = stamp;
                 loaded = true;
                 boolean atBottom = pinnedToBottom;
@@ -3909,8 +3947,10 @@ final class MuseChatViewer {
                 activityItems = fetchedActivity;
                 activityFetchedAt =
                         System.currentTimeMillis();
-                renderWorkPanel();
-                render(atBottom);
+                if (visible) {
+                    renderWorkPanel();
+                    render(atBottom);
+                }
             });
         } finally {
             conn.disconnect();

@@ -653,7 +653,7 @@ public class FelisPathsTest {
                 false, true, false, true));
         assertFalse(MuseChatViewer.shouldDeferRender(
                 true, true, false, false));
-        assertEquals(40, MuseChatViewer.RENDER_WINDOW);
+        assertEquals(24, MuseChatViewer.RENDER_WINDOW);
         // 360dp screen: bubble keeps a usable width
         // beside the 72dp face.
         assertTrue(MuseChatViewer.bubbleMaxWidthDp(

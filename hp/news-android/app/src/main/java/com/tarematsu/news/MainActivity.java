@@ -630,6 +630,7 @@ public class MainActivity extends Activity {
         showList();
         loadCategoryAsync(true);
         preloadMailCache();
+        preloadChatCache();
     }
 
     /**
@@ -642,6 +643,22 @@ public class MainActivity extends Activity {
      * rememberCategory) and the stamp check on switch
      * still catches a store rewritten meanwhile.
      */
+    /**
+     * Warm the Felis chat history shortly after startup
+     * so the first chat-tab tap renders from memory
+     * instead of waiting on the first history fetch
+     * (2026-12-28 report). One background fetch; the
+     * tab's own long-poll takes over on entry.
+     */
+    private void preloadChatCache() {
+        autoHandler.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (MuseChatViewer.SOURCE.equals(
+                    selectedSource)) return;
+            museViewer().preload();
+        }, 600);
+    }
+
     private void preloadMailCache() {
         if ("メール".equals(selectedSource)) return;
         final int generation = GmailImap.accountGeneration();
