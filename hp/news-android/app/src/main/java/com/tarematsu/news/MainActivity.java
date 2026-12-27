@@ -346,13 +346,13 @@ public class MainActivity extends Activity {
     static final String YAHOO_SOURCE = "Yahoo!";
     static final String NEWS_SOURCE = "ニュース";
     static final String XXX_SOURCE = "XXX";
-    // Bottom-tab order: 家計簿 / 天気 / ニュース / フェリス /
-    // メール / カクヨム / XXX. フェリス is a button tab:
-    // tap opens the Muse app (2026-12-28; chat deleted).
-    static final String FELIS_SOURCE = "フェリス";
+    // Bottom-tab order: 家計簿 / 天気 / ニュース / メール /
+    // カクヨム / XXX (フェリス tab removed 2026-12-28;
+    // read-aloud + realtime reception stay in FelisInbox,
+    // and a Felis notification tap still opens Muse).
     static final String MUSE_APP_PACKAGE = "com.facebook.aura";
     static final String[] SOURCES = {
-        "資産", "天気", NEWS_SOURCE, FELIS_SOURCE,
+        "資産", "天気", NEWS_SOURCE,
         "メール",
         KakuyomuViewer.SOURCE, XXX_SOURCE,
     };
@@ -615,7 +615,7 @@ public class MainActivity extends Activity {
         boolean openMuse = FelisNotificationActivity
                 .consumePending(this,
                         System.currentTimeMillis());
-        if (FELIS_SOURCE.equals(selectedSource)) {
+        if (!isKnownSource(selectedSource)) {
             selectedSource = DEFAULT_SOURCE;
         }
         showList();
@@ -681,7 +681,6 @@ public class MainActivity extends Activity {
         String source = state.getString("source", "");
         String beforeXxx = state.getString("sourceBeforeXxx", "");
         if (XXX_SOURCE.equals(source)
-                || FELIS_SOURCE.equals(source)
                 || !isKnownSource(source)) {
             source = isKnownSource(beforeXxx)
                     && !XXX_SOURCE.equals(beforeXxx)
@@ -1392,7 +1391,7 @@ public class MainActivity extends Activity {
     // ---------- List ----------
 
     private void showList() {
-        if (FELIS_SOURCE.equals(selectedSource)) {
+        if (!isKnownSource(selectedSource)) {
             selectedSource = DEFAULT_SOURCE;
         }
         screen = Screen.LIST;
@@ -2871,7 +2870,7 @@ public class MainActivity extends Activity {
     }
 
     /** Bottom tabs, left to right: 家計簿 / 天気 /
-     * ニュース / フェリス / メール / カクヨム / XXX. Every tab except XXX
+     * ニュース / メール / カクヨム / XXX. Every tab except XXX
      * uses a bundled monochrome (white) vector icon, tinted
      * white when selected and gray otherwise; XXX keeps its
      * plain "X" glyph. News services live inside ニュース. */
@@ -2882,13 +2881,12 @@ public class MainActivity extends Activity {
         int[] icons = {
             R.drawable.ic_tab_ledger,
             R.drawable.ic_tab_weather, R.drawable.ic_tab_news,
-            R.drawable.ic_tab_muse, R.drawable.ic_tab_mail,
+            R.drawable.ic_tab_mail,
             R.drawable.ic_tab_book, 0,
         };
         for (int i = 0; i < SOURCES.length; i++) {
-            boolean selected = !FELIS_SOURCE.equals(SOURCES[i])
-                    && SOURCES[i].equals(
-                            bottomTabOf(selectedSource));
+            boolean selected = SOURCES[i].equals(
+                    bottomTabOf(selectedSource));
             LinearLayout item = col();
             item.setGravity(Gravity.CENTER_HORIZONTAL);
             View icon;
@@ -2898,9 +2896,7 @@ public class MainActivity extends Activity {
                 image.setColorFilter(selected ? INK : GRAY);
                 image.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 image.setContentDescription(
-                        FELIS_SOURCE.equals(SOURCES[i])
-                                ? "Museアプリを開く"
-                                : bottomTabLabel(SOURCES[i]));
+                        bottomTabLabel(SOURCES[i]));
                 icon = image;
             } else {
                 TextView glyph = tv("X", 22,
@@ -2917,11 +2913,7 @@ public class MainActivity extends Activity {
             label.setGravity(Gravity.CENTER);
             label.setSingleLine(true);
             item.addView(label);
-            if (FELIS_SOURCE.equals(SOURCES[i])) {
-                item.setContentDescription("Museアプリを開く");
-                item.setOnClickListener(v -> openMuseApp());
-                pressable(item);
-            } else if (!selected) {
+            if (!selected) {
                 String source = SOURCES[i];
                 item.setOnClickListener(v -> selectSource(source));
                 pressable(item);
@@ -2934,7 +2926,7 @@ public class MainActivity extends Activity {
         return nav;
     }
 
-    /** フェリス tab button: open Muse, store if absent. */
+    /** Felis notification tap: open Muse, store if absent. */
     void openMuseApp() {
         Intent intent = getPackageManager()
                 .getLaunchIntentForPackage(MUSE_APP_PACKAGE);
@@ -2985,11 +2977,6 @@ public class MainActivity extends Activity {
         if (!KakuyomuViewer.SOURCE.equals(source)
                 && kakuyomuViewer != null) {
             kakuyomuViewer.invalidateAsync();
-        }
-        if (FELIS_SOURCE.equals(source)) {
-            if (screen == Screen.XXX) exitXxx();
-            openMuseApp();
-            return;
         }
         if (KakuyomuViewer.SOURCE.equals(source)) {
             if (screen == Screen.XXX) exitXxx();
