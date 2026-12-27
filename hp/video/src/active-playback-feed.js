@@ -1,4 +1,5 @@
 import {
+  isHdVideo,
   matchesVideoOrientationFilter,
   normalizeVideoOrientationFilter
 } from './video-orientation.js';
@@ -46,13 +47,15 @@ function parseFallbackSnapshot(value) {
   if (!Number.isFinite(Date.parse(generatedAt))) return null;
   return {
     generatedAt,
-    rows: prepareWeightedRows(value.rows.map((row) => ({
-      id: Number(row.id),
-      mediaUrl: row.mediaUrl,
-      firstSeenAt: row.firstSeenAt,
-      orientation: inferVideoOrientation(row.mediaUrl),
-      classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null
-    })), Date.parse(generatedAt))
+    rows: prepareWeightedRows(value.rows
+      .filter((row) => isHdVideo(row.mediaUrl))
+      .map((row) => ({
+        id: Number(row.id),
+        mediaUrl: row.mediaUrl,
+        firstSeenAt: row.firstSeenAt,
+        orientation: inferVideoOrientation(row.mediaUrl),
+        classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null
+      })), Date.parse(generatedAt))
   };
 }
 
@@ -121,13 +124,15 @@ async function readFallbackSnapshot(db) {
   }
   const snapshot = {
     generatedAt,
-    rows: prepareWeightedRows((primed ? primed.rows : (result?.results || [])).map((row) => ({
-      id: Number(row.id),
-      mediaUrl: String(row.mediaUrl || ''),
-      firstSeenAt: String(row.firstSeenAt || ''),
-      orientation: inferVideoOrientation(String(row.mediaUrl || '')),
-      classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null
-    })).filter(validFallbackRow), Date.parse(generatedAt))
+    rows: prepareWeightedRows((primed ? primed.rows : (result?.results || []))
+      .filter((row) => isHdVideo(row?.mediaUrl, row?.width, row?.height))
+      .map((row) => ({
+        id: Number(row.id),
+        mediaUrl: String(row.mediaUrl || ''),
+        firstSeenAt: String(row.firstSeenAt || ''),
+        orientation: inferVideoOrientation(String(row.mediaUrl || '')),
+        classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null
+      })).filter(validFallbackRow), Date.parse(generatedAt))
   };
   fallbackRowsCaches.set(db, {
     snapshot,

@@ -8,6 +8,7 @@ import { feedContentHash } from './d1-compaction.js';
 import {
   FEED_CATEGORIES,
   inferVideoOrientation,
+  isHdVideo,
   matchesVideoOrientationFilter,
   videoFeedCategory
 } from './video-orientation.js';
@@ -196,9 +197,12 @@ export async function readFeedSnapshotPage(db, options, env = null) {
 
   const limit = Math.max(0, Number(options.limit) || 0);
   if (!limit) return { items: [], nextCursor: null };
+  // Snapshots published before the HD floor may still hold
+  // below-HD rows; never serve them.
+  const hdItems = snapshot.items.filter((item) => isHdVideo(item.mediaUrl));
   const candidates = orientation === 'both'
-    ? snapshot.items
-    : snapshot.items.filter((item) => (item.orientation === 'vertical' || item.orientation === 'horizontal')
+    ? hdItems
+    : hdItems.filter((item) => (item.orientation === 'vertical' || item.orientation === 'horizontal')
       ? (orientation === 'anime'
         ? item.classification === 'anime'
         : item.classification !== 'anime' && item.orientation === orientation)
@@ -223,6 +227,7 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt, f
     const id = Number(row?.videoId ?? row?.id);
     const mediaUrl = String(row?.mediaUrl || '');
     if (!Number.isSafeInteger(id) || id <= 0 || !mediaUrl || seen.has(id)) continue;
+    if (!isHdVideo(mediaUrl, row?.width, row?.height)) continue;
     seen.add(id);
     items.push({
       id,
@@ -530,14 +535,16 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
     if (primedUsable && Number.isFinite(primedAt)
         && requestedAt - primedAt >= 0
         && requestedAt - primedAt < SNAPSHOT_REFRESH_MIN_INTERVAL_MS) {
-      const hash = await feedContentHash(primed.rows);
-      await publishFeedSnapshot(env, primed.rows, hash, primed.generatedAt, primedVersion);
+      const hdPrimedRows = primed.rows.filter(
+        (row) => isHdVideo(row?.mediaUrl, row?.width, row?.height));
+      const hash = await feedContentHash(hdPrimedRows);
+      await publishFeedSnapshot(env, hdPrimedRows, hash, primed.generatedAt, primedVersion);
       if (bucket && feedEpoch != null) {
         await clearFeedDirtyGroups(env.DB, primedVersion);
       }
-      LAST_REFRESH_BY_DB.set(env.DB, { at: primedAt, rowCount: primed.rows.length });
-      logFeedSnapshotRefresh('primed', null, primed.rows.length);
-      return primed.rows.length;
+      LAST_REFRESH_BY_DB.set(env.DB, { at: primedAt, rowCount: hdPrimedRows.length });
+      logFeedSnapshotRefresh('primed', null, hdPrimedRows.length);
+      return hdPrimedRows.length;
     }
   }
   if (bucket && Number.isFinite(requestedAt)) {
@@ -650,7 +657,9 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
                 firstSeenAt: String(row.firstSeenAt || ''),
                 classification: row.classification === 'anime' || row.classification === 'other'
                   ? row.classification
-                  : null
+                  : null,
+                width: row.width ?? null,
+                height: row.height ?? null
               });
             }
             mergedRows.sort((a, b) => a.id - b.id);
@@ -663,6 +672,8 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
         mergedRows = null;
       }
       if (mergedRows) {
+        mergedRows = mergedRows.filter(
+          (row) => isHdVideo(row.mediaUrl, row.width, row.height));
         const hash = await feedContentHash(mergedRows);
         await publishFeedSnapshot(env, mergedRows, hash, generatedAt, feedVersion);
         primeActivePlaybackRows(env.DB, mergedRows, generatedAt, feedVersion);
@@ -676,7 +687,8 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
     }
   }
   const result = await activePlaybackRowsStatement(env.DB).all();
-  const rows = result?.results || [];
+  const rows = (result?.results || []).filter(
+    (row) => isHdVideo(row?.mediaUrl, row?.width, row?.height));
   const hash = await feedContentHash(rows);
   await publishFeedSnapshot(env, rows, hash, generatedAt, feedVersion);
   // Share this scan with the D1 fallback path so a snapshot-miss read

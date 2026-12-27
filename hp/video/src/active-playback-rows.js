@@ -28,9 +28,11 @@ const COMPATIBLE_RANKED_SQL = `     compatible AS (
                 ELSE groupKey
               END AS playbackGroupKey
          FROM candidates
+        WHERE width IS NULL OR height IS NULL
+           OR (MAX(width, height) >= 1280 AND MIN(width, height) >= 720)
      ),
      ranked AS (
-       SELECT id, mediaUrl, firstSeenAt, classification, status,
+       SELECT id, mediaUrl, firstSeenAt, classification, status, width, height,
               ROW_NUMBER() OVER (
                 PARTITION BY playbackGroupKey
                 ORDER BY
@@ -69,7 +71,7 @@ export const ACTIVE_PLAYBACK_ROWS_SQL = `WITH candidates AS (
          LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
         WHERE video.status = 'active'
      ),
-${COMPATIBLE_RANKED_SQL}     SELECT id, mediaUrl, firstSeenAt, classification
+${COMPATIBLE_RANKED_SQL}     SELECT id, mediaUrl, firstSeenAt, classification, width, height
        FROM ranked
       WHERE variantRank = 1 AND status = 'active'
       ORDER BY id`;
@@ -153,11 +155,12 @@ export const ACTIVE_PLAYBACK_DIRTY_ROWS_SQL = `WITH dirty AS MATERIALIZED (
               ) AS referenceDuration
          FROM scoped
      ),
-${COMPATIBLE_RANKED_SQL}     SELECT 'winner' AS kind, id, mediaUrl, firstSeenAt, classification
+${COMPATIBLE_RANKED_SQL}     SELECT 'winner' AS kind, id, mediaUrl, firstSeenAt, classification, width, height
        FROM ranked
       WHERE variantRank = 1 AND status = 'active'
      UNION ALL
-     SELECT 'member' AS kind, id, NULL AS mediaUrl, NULL AS firstSeenAt, NULL AS classification
+     SELECT 'member' AS kind, id, NULL AS mediaUrl, NULL AS firstSeenAt, NULL AS classification,
+            NULL AS width, NULL AS height
        FROM members
      ORDER BY kind, id`;
 

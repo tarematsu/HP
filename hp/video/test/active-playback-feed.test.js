@@ -26,7 +26,7 @@ function createDb(rows) {
           return {
             results: rows
               .filter((row) => row.status === 'active')
-              .map(({ id, mediaUrl, firstSeenAt, classification }) => ({ id, mediaUrl, firstSeenAt, classification }))
+              .map(({ id, mediaUrl, firstSeenAt, classification, width, height }) => ({ id, mediaUrl, firstSeenAt, classification, width, height }))
           };
         }
       };
@@ -121,7 +121,7 @@ test('orientation filters apply across the complete active-video set', async () 
   assert.equal(page.nextCursor, null);
 });
 
-test('orientation categories include every resolution and anime uses its classification', async () => {
+test('orientation categories exclude below-HD and anime uses its classification', async () => {
   const rows = [
     { id: 1, mediaUrl: 'https://cdn.example/video/360x640/a.mp4', firstSeenAt: firstSeenAt(1), status: 'active' },
     { id: 2, mediaUrl: 'https://cdn.example/video/1080x1920/b.mp4', firstSeenAt: firstSeenAt(1), status: 'active' },
@@ -141,10 +141,26 @@ test('orientation categories include every resolution and anime uses its classif
     orientation: 'anime', cursor: 'start', seed: 1, limit: 100
   });
 
-  assert.deepEqual(vertical.items.map((item) => item.id).sort((a, b) => a - b), [1, 2]);
-  assert.deepEqual(horizontal.items.map((item) => item.id).sort((a, b) => a - b), [3, 4]);
-  assert.deepEqual(anime.items.map((item) => item.id), [5]);
+  // 360x640 / 640x360 rows (including the anime one) are below HD.
+  assert.deepEqual(vertical.items.map((item) => item.id), [2]);
+  assert.deepEqual(horizontal.items.map((item) => item.id), [4]);
+  assert.deepEqual(anime.items.map((item) => item.id), []);
   assert.equal(db.sql.length, 1);
+});
+
+test('below-HD metadata and unknown resolution never reach the feed', async () => {
+  const rows = [
+    { id: 1, mediaUrl: mediaUrl(1), firstSeenAt: firstSeenAt(1), status: 'active' },
+    // HD-looking URL, but metadata says 640x360.
+    { id: 2, mediaUrl: mediaUrl(2), firstSeenAt: firstSeenAt(1), status: 'active', width: 640, height: 360 },
+    { id: 3, mediaUrl: 'https://cdn.example/video/no-dimensions/3.mp4', firstSeenAt: firstSeenAt(1), status: 'active' },
+    { id: 4, mediaUrl: 'https://cdn.example/video/720x1280/4.mp4', firstSeenAt: firstSeenAt(1), status: 'active' }
+  ];
+  const db = createDb(rows);
+  const page = await readAllActivePlaybackCursorPage(db, {
+    orientation: 'both', cursor: 'start', seed: 3, limit: 100
+  });
+  assert.deepEqual(page.items.map((item) => item.id).sort((a, b) => a - b), [1, 4]);
 });
 
 test('published R2 snapshot serves the page without a D1 full scan when env is threaded', async () => {
@@ -159,7 +175,11 @@ test('published R2 snapshot serves the page without a D1 full scan when env is t
         schemaVersion: 5,
         contentHash: `hash-${snapshotId}`,
         generatedAt: new Date().toISOString(),
-        items: [[snapshotId, mediaUrl(snapshotId), Date.now() - 86_400_000, '']]
+        items: [
+          [snapshotId, mediaUrl(snapshotId), Date.now() - 86_400_000, ''],
+          // Pre-HD-floor snapshot row: must never be served.
+          [999, 'https://cdn.example/video/640x360/999.mp4', Date.now() - 86_400_000, '']
+        ]
       });
       return { async text() { return body; } };
     }

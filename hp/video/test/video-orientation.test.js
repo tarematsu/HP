@@ -9,6 +9,7 @@ import {
 import {
   inferVideoDimensions,
   inferVideoOrientation as inferServerOrientation,
+  isHdVideo,
   matchesVideoOrientationFilter,
   normalizeVideoOrientationFilter
 } from '../src/video-orientation.js';
@@ -60,6 +61,20 @@ test('legacy player preferences migrate to the corresponding orientation', () =>
   assert.equal(normalizeVideoOrientationFilter('anime'), 'anime');
   assert.equal(normalizeVideoOrientationFilter('square'), 'both');
   assert.equal(normalizeVideoOrientationFilter(null), 'both');
+});
+
+test('HD floor keeps 720p-class and drops below-HD or unknown', () => {
+  assert.equal(isHdVideo('https://cdn.example/video/1280x720/a.mp4'), true);
+  assert.equal(isHdVideo('https://cdn.example/video/720x1280/b.mp4'), true);
+  assert.equal(isHdVideo('https://cdn.example/video/1920x1080/c.mp4'), true);
+  assert.equal(isHdVideo('https://cdn.example/video/854x480/d.mp4'), false);
+  assert.equal(isHdVideo('https://cdn.example/video/640x640/e.mp4'), false);
+  assert.equal(isHdVideo('https://cdn.example/video/720x720/f.mp4'), false);
+  assert.equal(isHdVideo('https://cdn.example/video/1280x544/g.mp4'), false);
+  assert.equal(isHdVideo('https://cdn.example/video/no-dimensions/h.mp4'), false);
+  // Metadata dimensions win over the URL segment.
+  assert.equal(isHdVideo('https://cdn.example/video/1280x720/i.mp4', 640, 360), false);
+  assert.equal(isHdVideo('https://cdn.example/video/640x360/j.mp4', 1280, 720), true);
 });
 
 test('dimension parser extracts only what is needed to determine orientation', () => {

@@ -51,6 +51,29 @@ export function inferVideoDimensions(mediaUrl) {
   return { width, height };
 }
 
+// HD floor for the playback feed: long edge >= 1280 and short
+// edge >= 720 (1280x720 / 720x1280 pass; 854x480, 720x720 and
+// 1280x544 do not). Metadata dimensions win when present, else the
+// URL dimension segment; unconfirmable resolution is not HD.
+export function isHdVideoDimensions(width, height) {
+  const w = Number(width);
+  const h = Number(height);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    return false;
+  }
+  return Math.max(w, h) >= 1280 && Math.min(w, h) >= 720;
+}
+
+export function isHdVideo(mediaUrl, width = null, height = null) {
+  if (Number(width) > 0 && Number(height) > 0) {
+    return isHdVideoDimensions(width, height);
+  }
+  const dimensions = inferVideoDimensions(mediaUrl);
+  return dimensions
+    ? isHdVideoDimensions(dimensions.width, dimensions.height)
+    : false;
+}
+
 export function inferVideoOrientation(mediaUrl) {
   const dimensions = inferVideoDimensions(mediaUrl);
   return dimensions && dimensions.height > dimensions.width ? 'vertical' : 'horizontal';
