@@ -38,6 +38,10 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -97,6 +101,9 @@ public class LauncherActivity extends Activity {
     private String query = "";
     private ImageView sakuraAvatar;
     private ImageView felisAvatar;
+    private WebView meshView;
+    static final String MESH_HOME_URL =
+            "file:///android_asset/mesh-home/index.html";
     private final java.util.List<ObjectAnimator>
             breathing = new ArrayList<>();
     private boolean resumed;
@@ -186,6 +193,7 @@ public class LauncherActivity extends Activity {
         handler.post(clockTick);
         startBreathing();
         scheduleBlink();
+        setMeshPaused(drawerOpen);
     }
 
     @Override public void onTrimMemory(int level) {
@@ -197,6 +205,7 @@ public class LauncherActivity extends Activity {
         handler.removeCallbacks(clockTick);
         handler.removeCallbacks(blinkTick);
         stopBreathing();
+        setMeshPaused(true);
         super.onPause();
     }
 
@@ -386,7 +395,7 @@ public class LauncherActivity extends Activity {
         refreshBubbles();
 
         sakuraAvatar = null;
-        root.addView(staticAvatarStage(), new LinearLayout.LayoutParams(
+        root.addView(meshHomeStage(), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         TextView hint = text("上にスワイプでアプリ一覧",
@@ -548,6 +557,67 @@ public class LauncherActivity extends Activity {
         return stageView;
     }
 
+
+
+    /** Mesh-avatar Muse avatar (2026-12-28): static
+     *  avatar shows instantly underneath, WebView mesh
+     *  fades in after load; failure keeps static. */
+    private FrameLayout meshHomeStage() {
+        FrameLayout stageView = staticAvatarStage();
+        WebView web = new WebView(this);
+        meshView = web;
+        web.setBackgroundColor(Color.TRANSPARENT);
+        web.setAlpha(0f);
+        web.setContentDescription("フェリス");
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(false);
+        settings.setAllowFileAccess(true);
+        settings.setAllowContentAccess(false);
+        settings.setMediaPlaybackRequiresUserGesture(true);
+        settings.setSupportZoom(false);
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean onRenderProcessGone(
+                    WebView view,
+                    android.webkit.RenderProcessGoneDetail d) {
+                if (meshView == view) meshView = null;
+                android.view.ViewParent parent = view.getParent();
+                if (parent instanceof android.view.ViewGroup) {
+                    ((android.view.ViewGroup) parent).removeView(view);
+                }
+                view.destroy();
+                return true;
+            }
+        });
+        web.addJavascriptInterface(new Object() {
+            @JavascriptInterface public void ready() {
+                handler.post(() -> {
+                    if (meshView != web) return;
+                    web.animate().alpha(1f).setDuration(350).start();
+                });
+            }
+            @JavascriptInterface public void failed() {}
+        }, "AndroidMesh");
+        web.loadUrl(MESH_HOME_URL);
+        stageView.addView(web, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        return stageView;
+    }
+
+    private void setMeshPaused(boolean paused) {
+        WebView web = meshView;
+        if (web == null) return;
+        if (paused) {
+            web.evaluateJavascript(
+                    "window.meshPause&&window.meshPause()", null);
+            web.onPause();
+        } else {
+            web.onResume();
+            web.evaluateJavascript(
+                    "window.meshResume&&window.meshResume()", null);
+        }
+    }
 
     private TextView bubble(int bg, int fg) {
         TextView view = text("", 15, fg, false);
