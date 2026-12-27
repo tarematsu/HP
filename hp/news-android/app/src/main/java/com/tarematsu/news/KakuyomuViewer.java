@@ -3290,6 +3290,10 @@ final class KakuyomuViewer {
     }
 
     private LinearLayout backBar(String webUrl) {
+        return backBar(webUrl, "");
+    }
+
+    private LinearLayout backBar(String webUrl, String title) {
         LinearLayout bar = row();
         bar.setPadding(dp(8), dp(6), dp(8), dp(6));
         TextView back = tv("←", 24, INK, false);
@@ -3298,9 +3302,23 @@ final class KakuyomuViewer {
         back.setOnClickListener(v -> onBackPressed());
         bar.addView(back, new LinearLayout.LayoutParams(
                 dp(48), ViewGroup.LayoutParams.MATCH_PARENT));
-        View spacer = new View(activity);
-        bar.addView(spacer, new LinearLayout.LayoutParams(
-                0, dp(1), 1f));
+        if (title != null && !title.isEmpty()) {
+            // 話タイトル pinned at the top of every
+            // screenful: the in-body title scrolls away,
+            // this one stays in the fixed bar.
+            TextView barTitle = tv(title, 14, INK, true);
+            barTitle.setGravity(Gravity.CENTER);
+            barTitle.setSingleLine(true);
+            barTitle.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            barTitle.setContentDescription("話タイトル: " + title);
+            bar.addView(barTitle, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        } else {
+            View spacer = new View(activity);
+            bar.addView(spacer, new LinearLayout.LayoutParams(
+                    0, dp(1), 1f));
+        }
         bar.addView(textSettingsButton(),
                 new LinearLayout.LayoutParams(
                         dp(44),
@@ -3733,7 +3751,8 @@ final class KakuyomuViewer {
         LinearLayout root = col();
         root.setBackgroundColor(BG);
         root.addView(backBar(
-                episodeUrl(episode.workId, episode.episodeId)),
+                episodeUrl(episode.workId, episode.episodeId),
+                episode.title),
                 fixedRow(52));
 
         LinearLayout content = col();
