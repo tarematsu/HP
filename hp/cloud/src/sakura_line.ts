@@ -6,9 +6,9 @@ import type { Env } from "./sources";
 // thick persona prompt it already builds; this endpoint
 // only runs the model. Job-token only (ASSETS_TOKEN, same
 // as felis-inbox writes), never public. No D1/Queue
-// writes; R2 holds the day usage counter and, since
-// 2026-12-27, one log object per generation/decision
-// under workers-ai-log/ (see recordWorkersAiLog).
+// writes; R2 holds the day usage counter and the
+// generation/decision log under workers-ai-log/
+// (batched, see recordWorkersAiLog).
 //
 // Billing guard: Workers Paid bills neurons past the
 // 10,000/day free allocation, so generation must fail
@@ -121,11 +121,14 @@ async function recordWorkersAiUsage(
     return null;
   }
 }
-// Utterance log (2026-12-27 user request): one R2
-// object per generation / route decision, success and
-// failure, under workers-ai-log/<UTC day>/. Per-entry
-// objects avoid read-modify-write races; one put per
-// call. Best-effort, never fails generation. Privacy:
+// Utterance log (2026-12-27 user request; batched
+// 2026-12-28): every generation / route decision,
+// success and failure, is buffered in-isolate and
+// written to R2 as one JSON-array object per 100
+// entries under workers-ai-log/<UTC day>/batch-*.json,
+// instead of one put per call. Trade-off: an isolate
+// eviction loses the <100 unflushed tail. Best-effort,
+// never fails generation. Privacy:
 // system/few-shot prompts are never stored; input text
 // only for prefiltered simple-lookup kinds (workers-
 // main*, route-clef) whose local block already screened
@@ -167,46 +170,74 @@ export interface WorkersAiLogEntry {
   error?: string | undefined;
 }
 
-export async function recordWorkersAiLog(
-  env: Env, entry: WorkersAiLogEntry,
+export const WORKERS_AI_LOG_BATCH = 100;
+
+const logBuffer: Record<string, unknown>[] = [];
+
+export function pendingWorkersAiLogCount(): number {
+  return logBuffer.length;
+}
+
+/** Flush buffered entries as one batch object. */
+export async function flushWorkersAiLogBuffer(
+  env: Env,
 ): Promise<string | null> {
-  if (!env.DATA_BUCKET) return null;
+  if (!env.DATA_BUCKET || logBuffer.length === 0) {
+    return null;
+  }
+  const batch = logBuffer.splice(0, logBuffer.length);
   try {
-    const now = new Date();
-    const ts = now.toISOString();
-    const stamp = ts.replace(/[-:]/g, "")
-      .replace(".", "");
+    const firstTs = String(batch[0]?.ts ?? "");
+    const day = /^\d{4}-\d{2}-\d{2}/.test(firstTs)
+      ? firstTs.slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+    const stamp = new Date().toISOString()
+      .replace(/[-:]/g, "").replace(".", "");
     const rand = Math.random().toString(36).slice(2, 8);
-    const kind = /^[a-z0-9-]{1,40}$/.test(entry.kind)
-      ? entry.kind : "unknown";
-    const key = WORKERS_AI_LOG_PREFIX
-      + ts.slice(0, 10) + "/" + stamp + "-" + kind
+    const key = WORKERS_AI_LOG_PREFIX + day
+      + "/batch-" + stamp + "-" + batch.length
       + "-" + rand + ".json";
-    const body: Record<string, unknown> = {
-      ts, kind, model: entry.model, ok: entry.ok,
-      ms: entry.ms,
-      neurons_est: Math.round(entry.neurons * 100) / 100,
-    };
-    if (entry.input !== undefined) {
-      body.input = redactLogText(entry.input);
-    }
-    if (entry.output !== undefined) {
-      body.output = redactLogText(entry.output);
-    }
-    if (entry.route !== undefined) body.route = entry.route;
-    if (entry.confidence !== undefined) {
-      body.confidence = entry.confidence;
-    }
-    if (entry.error !== undefined) {
-      body.error = entry.error.slice(0, 120);
-    }
-    await env.DATA_BUCKET.put(key, JSON.stringify(body), {
+    await env.DATA_BUCKET.put(key, JSON.stringify(batch), {
       httpMetadata: { contentType: "application/json" },
     });
     return key;
   } catch {
+    // Put failed: keep entries for the next flush
+    // (bounded, so a dead bucket cannot grow forever).
+    logBuffer.unshift(...batch.slice(-1000));
     return null;
   }
+}
+
+export async function recordWorkersAiLog(
+  env: Env, entry: WorkersAiLogEntry,
+): Promise<string | null> {
+  if (!env.DATA_BUCKET) return null;
+  const kind = /^[a-z0-9-]{1,40}$/.test(entry.kind)
+    ? entry.kind : "unknown";
+  const body: Record<string, unknown> = {
+    ts: new Date().toISOString(), kind,
+    model: entry.model, ok: entry.ok, ms: entry.ms,
+    neurons_est: Math.round(entry.neurons * 100) / 100,
+  };
+  if (entry.input !== undefined) {
+    body.input = redactLogText(entry.input);
+  }
+  if (entry.output !== undefined) {
+    body.output = redactLogText(entry.output);
+  }
+  if (entry.route !== undefined) body.route = entry.route;
+  if (entry.confidence !== undefined) {
+    body.confidence = entry.confidence;
+  }
+  if (entry.error !== undefined) {
+    body.error = entry.error.slice(0, 120);
+  }
+  logBuffer.push(body);
+  if (logBuffer.length >= WORKERS_AI_LOG_BATCH) {
+    return flushWorkersAiLogBuffer(env);
+  }
+  return null;
 }
 
 const MAX_MESSAGES = 40;

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   estimateNeurons, extractClefRoute, extractLine,
-  generateSakuraLine, parseSakuraLine,
-  readWorkersAiUsage, redactLogText,
+  flushWorkersAiLogBuffer, generateSakuraLine,
+  parseSakuraLine, pendingWorkersAiLogCount,
+  readWorkersAiUsage, recordWorkersAiLog, redactLogText,
   validWorkersAiUsage, WORKERS_AI_LOG_PREFIX,
 } from "../src/sakura_line";
 import type { Env } from "../src/sources";
@@ -159,7 +160,7 @@ describe("sakura line", () => {
       .toBe("@cf/cloudflare/clef-flash");
   });
 
-  it("logs generation and route decision to R2",
+  it("batches all logs to R2 every 100 entries",
     async () => {
       const store = new Map<string, string>();
       const env = {
@@ -195,10 +196,21 @@ describe("sakura line", () => {
       const route = await generateSakuraLine(
         post({ clef_route: "富士山の高さは？" }), env);
       expect(route.status).toBe(200);
-      const logs = [...store.entries()]
-        .filter(([k]) => k.startsWith(WORKERS_AI_LOG_PREFIX))
-        .map(([, v]) => JSON.parse(v) as
-          Record<string, unknown>);
+      // Buffered, not written per call.
+      expect([...store.keys()].filter(
+        (k) => k.startsWith(WORKERS_AI_LOG_PREFIX)))
+        .toHaveLength(0);
+      expect(pendingWorkersAiLogCount())
+        .toBeGreaterThanOrEqual(2);
+      await flushWorkersAiLogBuffer(env);
+      const batches = [...store.entries()]
+        .filter(([k]) => k.startsWith(WORKERS_AI_LOG_PREFIX));
+      expect(batches).toHaveLength(1);
+      expect(batches[0]?.[0]).toContain("/batch-");
+      const logs = (JSON.parse(batches[0]?.[1] ?? "[]")
+        as Record<string, unknown>[])
+        .filter((l) => l.kind === "workers-main-felis"
+          || l.kind === "route-clef");
       expect(logs).toHaveLength(2);
       const main = logs.find(
         (l) => l.kind === "workers-main-felis");
@@ -212,8 +224,11 @@ describe("sakura line", () => {
       await generateSakuraLine(post({
         messages: MESSAGES, log_kind: "sakura-tsukkomi",
       }), env);
-      const sakura = [...store.values()]
-        .map((v) => JSON.parse(v) as Record<string, unknown>)
+      await flushWorkersAiLogBuffer(env);
+      const sakura = [...store.entries()]
+        .filter(([k]) => k.startsWith(WORKERS_AI_LOG_PREFIX))
+        .flatMap(([, v]) => JSON.parse(v)
+          as Record<string, unknown>[])
         .find((l) => l.kind === "sakura-tsukkomi");
       expect(sakura?.output).toBe("3776メートルだよ。");
       expect(sakura?.input).toBeUndefined();
@@ -224,6 +239,41 @@ describe("sakura line", () => {
         .toBe("[redacted]");
       expect(redactLogText("富士山の高さは？"))
         .toBe("富士山の高さは？");
+    });
+
+  it("flushes exactly at 100 buffered entries",
+    async () => {
+      const store = new Map<string, string>();
+      const env = {
+        DATA_BUCKET: {
+          get: async () => null,
+          put: async (key: string, value: string) => {
+            store.set(key, value);
+          },
+        },
+      } as unknown as Env;
+      await flushWorkersAiLogBuffer(env);
+      for (let i = 0; i < 99; i++) {
+        await recordWorkersAiLog(env, {
+          kind: "check", model: "m", ok: true,
+          ms: 1, neurons: 0, output: "x" + i,
+        });
+      }
+      expect(store.size).toBe(0);
+      expect(pendingWorkersAiLogCount()).toBe(99);
+      const key = await recordWorkersAiLog(env, {
+        kind: "check", model: "m", ok: false,
+        ms: 1, neurons: 0, error: "boom",
+      });
+      expect(key).toContain("/batch-");
+      expect(key).toContain("-100-");
+      expect(store.size).toBe(1);
+      expect(pendingWorkersAiLogCount()).toBe(0);
+      const batch = JSON.parse(
+        [...store.values()][0] ?? "[]")
+        as Record<string, unknown>[];
+      expect(batch).toHaveLength(100);
+      expect(batch[99]?.ok).toBe(false);
     });
 
   it("503s without the AI binding, 502s on empty output",
