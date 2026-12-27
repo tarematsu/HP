@@ -1853,6 +1853,18 @@ final class MuseChatViewer {
                 + bubbleMaxWidthDp(screenWidthDp, false);
     }
 
+    /** Bubbles always take their maximum width; only
+     *  the height varies with the amount of text
+     *  (2026-12-27 user request). */
+    static boolean bubbleAlwaysMaxWidth() {
+        return true;
+    }
+
+    static int bubbleFixedWidthDp(int screenWidthDp,
+            boolean user) {
+        return bubbleMaxWidthDp(screenWidthDp, user);
+    }
+
     static int assistantSetGravity() {
         return Gravity.CENTER_HORIZONTAL;
     }
@@ -2068,8 +2080,11 @@ final class MuseChatViewer {
                         ? USER_BG
                         : sakura ? SAKURA_BG
                         : llmjp ? LLMJ_BG : FELIS_BG));
-                textView.setMaxWidth(dp(bubbleMaxWidthDp(
-                        screenWidthDp(), user)));
+                int fixedBubbleWidth = dp(
+                        bubbleFixedWidthDp(
+                                screenWidthDp(), user));
+                textView.setMinWidth(fixedBubbleWidth);
+                textView.setMaxWidth(fixedBubbleWidth);
                 lastTextView = textView;
                 view = textView;
             } else {
@@ -2106,8 +2121,11 @@ final class MuseChatViewer {
             }
             LinearLayout.LayoutParams params =
                     new LinearLayout.LayoutParams(
-                            strip ? dp(bubbleMaxWidthDp(
-                                    screenWidthDp(), user))
+                            (strip || segment
+                                    instanceof String)
+                                    ? dp(bubbleFixedWidthDp(
+                                            screenWidthDp(),
+                                            user))
                                     : ViewGroup.LayoutParams
                                             .WRAP_CONTENT,
                             ViewGroup.LayoutParams
@@ -2260,10 +2278,12 @@ final class MuseChatViewer {
                     new FrameLayout(activity);
             bubbleFrame.setBackground(
                     bubbleBg(bubbleColor));
+            textParams.width = dp(bubbleFixedWidthDp(
+                    screenWidthDp(), user));
             bubbleFrame.addView(lastTextView,
                     new FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams
-                                    .WRAP_CONTENT,
+                                    .MATCH_PARENT,
                             ViewGroup.LayoutParams
                                     .WRAP_CONTENT));
             meta.setMaxWidth(dp(Math.max(60,

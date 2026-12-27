@@ -4436,6 +4436,28 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void bubbleAlwaysMaxWidth() {
+        // Always maximum width, height only varies
+        // (2026-12-27 user request).
+        assertTrue(MuseChatViewer
+                .bubbleAlwaysMaxWidth());
+        for (int w : new int[]{320, 360, 412, 800}) {
+            assertEquals(MuseChatViewer
+                            .bubbleMaxWidthDp(w, true),
+                    MuseChatViewer
+                            .bubbleFixedWidthDp(w, true));
+            assertEquals(MuseChatViewer
+                            .bubbleMaxWidthDp(w, false),
+                    MuseChatViewer
+                            .bubbleFixedWidthDp(w, false));
+        }
+        assertEquals(336 - 64, MuseChatViewer
+                .bubbleFixedWidthDp(360, false));
+        assertEquals(320, MuseChatViewer
+                .bubbleFixedWidthDp(360, true));
+    }
+
+    @Test
     public void faceNamePlateAndFirstLineIndent() {
         // Name plate labels + one-char first-line indent
         // clear of the face (2026-12-26 user request).

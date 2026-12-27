@@ -325,6 +325,8 @@ check "time not in row" "bubbleRow.addView(meta" MuseChatViewer.java absent
 check "time width cap" "bubbleMaxWidthDp" MuseChatViewer.java present
 check "set centered" "assistantSetGravity" MuseChatViewer.java present
 check "user right edge" "userBubbleRightMarginDp" MuseChatViewer.java present
+check "bubble always max width" "bubbleAlwaysMaxWidth" MuseChatViewer.java present
+check "bubble fixed width" "bubbleFixedWidthDp" MuseChatViewer.java present
 check "time not under bubble" "wrap.addView(meta" MuseChatViewer.java absent
 
 # AI news category (2026-12-26)
