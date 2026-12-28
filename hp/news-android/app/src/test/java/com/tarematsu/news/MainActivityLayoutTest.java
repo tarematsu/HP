@@ -5246,6 +5246,66 @@ public class MainActivityLayoutTest {
         assertEquals("25", episode.commentCount);
         assertEquals("1026", episode.prevId);
         assertEquals("1028", episode.nextId);
+        // Real episode pages: h1 is the WORK title, the
+        // episode title is widget-episodeTitle. The top
+        // bar must show the episode title, never the work.
+        KakuyomuViewer.EpisodePage realEpisode =
+                KakuyomuViewer.parseEpisode(
+                        "<h1 id=\"workTitle\">勇者は、滅亡を願ふ。</h1>"
+                        + "<h2 class=\"widget-episodeTitle\">"
+                        + "第27話 日本滅亡</h2>"
+                        + "<p id=\"p1\">本文</p>",
+                        "111", "1027");
+        assertEquals("第27話 日本滅亡", realEpisode.title);
+        // Full 目次 from __NEXT_DATA__: rendered anchors
+        // only carry the open 30話 tab, the Apollo cache
+        // carries every chapter/episode + official total.
+        StringBuilder tocJson = new StringBuilder();
+        tocJson.append("<meta property=\"og:title\"")
+                .append(" content=\"長編 - カクヨム\">")
+                .append("<span>連載中 75話</span>")
+                .append("<a class=\"widget-toc-episode\"")
+                .append(" href=\"/works/333/episodes/1\">")
+                .append("第1話</a>")
+                .append("<script id=\"__NEXT_DATA__\">")
+                .append("{\"props\":{\"pageProps\":{")
+                .append("\"__APOLLO_STATE__\":{")
+                .append("\"Work:333\":{\"id\":\"333\",")
+                .append("\"totalEpisodeCount\":75,")
+                .append("\"tableOfContents\":[")
+                .append("{\"__ref\":\"TableOfContentsChapter:c1\"},")
+                .append("{\"__ref\":\"TableOfContentsChapter:c2\"}]},");
+        for (int c = 1; c <= 2; c++) {
+            tocJson.append("\"TableOfContentsChapter:c")
+                    .append(c).append("\":{\"episodeUnions\":[");
+            int from = c == 1 ? 1 : 31;
+            int to = c == 1 ? 30 : 75;
+            for (int i = from; i <= to; i++) {
+                if (i > from) tocJson.append(",");
+                tocJson.append("{\"__ref\":\"Episode:")
+                        .append(i).append("\"}");
+            }
+            tocJson.append("]},");
+        }
+        for (int i = 1; i <= 75; i++) {
+            tocJson.append("\"Episode:").append(i)
+                    .append("\":{\"__typename\":\"Episode\",")
+                    .append("\"id\":\"").append(i).append("\",")
+                    .append("\"title\":\"第").append(i)
+                    .append("話\",\"publishedAt\":")
+                    .append("\"2026-12-01T00:00:00+09:00\"}");
+            if (i < 75) tocJson.append(",");
+        }
+        tocJson.append("}}}}}</script>");
+        KakuyomuViewer.Work longWork =
+                KakuyomuViewer.parseWork(
+                        tocJson.toString(), "333");
+        assertEquals(75, longWork.episodes.size());
+        assertEquals("第75話",
+                longWork.episodes.get(74).title);
+        assertEquals(75,
+                KakuyomuViewer.displayEpisodeCount(longWork));
+        assertTrue(longWork.meta.contains("75話"));
         assertTrue(episode.nextTitle.contains("第28話"));
         // 直近更新 ordering key: update dates parse to epoch.
         assertTrue(KakuyomuViewer.parseDateEpoch(

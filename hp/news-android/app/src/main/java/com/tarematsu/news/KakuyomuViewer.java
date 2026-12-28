@@ -150,6 +150,10 @@ final class KakuyomuViewer {
         String continueEpisodeId = "";
         String continueEpisodeTitle = "";
         final List<Episode> episodes = new ArrayList<>();
+        // Official episode total (meta / __NEXT_DATA__);
+        // the 目次 header must show this, not however many
+        // TOC anchors the open chapter tab rendered.
+        int totalEpisodes;
     }
 
     static final class EpisodePage {
@@ -455,6 +459,185 @@ final class KakuyomuViewer {
             label.append("　更新 ").append(updated);
         }
         return label.toString();
+    }
+
+    /** 話数 for the 目次 header: official total when known. */
+    static int displayEpisodeCount(Work work) {
+        return Math.max(work.episodes.size(),
+                work.totalEpisodes);
+    }
+
+    /**
+     * Episode title from an episode page. The first h1 is
+     * the WORK title (id=workTitle); the episode title is
+     * the widget-episodeTitle / h2 heading, else the head
+     * of og:title ("話タイトル - 作品名（作者） - カクヨム").
+     * Never return the work title as the episode title.
+     */
+    static String episodeTitleFromHtml(String html) {
+        Matcher titled = Pattern.compile(
+                "(?is)<[^>]+class=\"[^\"]*episodeTitle[^\"]*\""
+                        + "[^>]*>(.*?)</[^>]+>")
+                .matcher(html);
+        if (titled.find()) {
+            String title = stripTags(titled.group(1)).trim();
+            if (!title.isEmpty()) return title;
+        }
+        Matcher h2 = Pattern.compile("(?is)<h2[^>]*>(.*?)</h2>")
+                .matcher(html);
+        while (h2.find()) {
+            String title = stripTags(h2.group(1)).trim();
+            if (!title.isEmpty()
+                    && !title.contains("目次")
+                    && !title.contains("関連")) {
+                return title;
+            }
+        }
+        String og = metaContent(html, "og:title")
+                .replaceAll("\\s*-\\s*カクヨム$", "").trim();
+        int sep = og.indexOf(" - ");
+        if (sep > 0) return og.substring(0, sep).trim();
+        if (!og.isEmpty()) return og;
+        Matcher h1 = Pattern.compile(
+                "(?is)<h1(?![^>]*workTitle)[^>]*>(.*?)</h1>")
+                .matcher(html);
+        return h1.find() ? stripTags(h1.group(1)).trim() : "";
+    }
+
+    /**
+     * Every episode from the __NEXT_DATA__ Apollo cache.
+     * The rendered 目次 only contains the open chapter tab
+     * (30話 chunks; 61話+ starts with later tabs closed),
+     * so anchor parsing alone truncates long works and
+     * the header count follows the truncation. The cache
+     * holds Work.tableOfContents with every chapter and
+     * Episode (id/title/publishedAt) in published order.
+     * Returns empty when the payload shape is unknown;
+     * callers fall back to anchor parsing.
+     */
+    static List<Episode> episodesFromNextData(String html,
+                                              String workId,
+                                              Work work) {
+        List<Episode> out = new ArrayList<>();
+        try {
+            Matcher script = Pattern.compile(
+                    "(?is)<script[^>]+id=\"__NEXT_DATA__\""
+                            + "[^>]*>(.*?)</script>")
+                    .matcher(html);
+            if (!script.find()) return out;
+            JSONObject root = new JSONObject(script.group(1));
+            JSONObject state = findApolloState(root);
+            if (state == null) return out;
+            JSONObject workObj = state.optJSONObject(
+                    "Work:" + workId);
+            if (workObj == null) {
+                java.util.Iterator<String> keys = state.keys();
+                while (keys.hasNext()) {
+                    JSONObject cand =
+                            state.optJSONObject(keys.next());
+                    if (cand != null
+                            && workId.equals(cand.optString("id"))
+                            && cand.has("tableOfContents")) {
+                        workObj = cand;
+                        break;
+                    }
+                }
+            }
+            if (workObj == null) return out;
+            for (String key : new String[]{"totalEpisodeCount",
+                    "episodeCount", "episodesCount",
+                    "totalEpisodes"}) {
+                int total = workObj.optInt(key, 0);
+                if (total > 0 && work != null) {
+                    work.totalEpisodes =
+                            Math.max(work.totalEpisodes, total);
+                }
+            }
+            java.util.Set<String> seen =
+                    new java.util.HashSet<>();
+            collectTocEpisodes(state,
+                    workObj.opt("tableOfContents"), out, seen, 0);
+        } catch (Exception ignored) {
+            return new ArrayList<>();
+        }
+        return out;
+    }
+
+    private static JSONObject findApolloState(Object node) {
+        if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            JSONObject state = obj.optJSONObject(
+                    "__APOLLO_STATE__");
+            if (state != null) return state;
+            java.util.Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                JSONObject found =
+                        findApolloState(obj.opt(keys.next()));
+                if (found != null) return found;
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject found =
+                        findApolloState(arr.opt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    /** Walk tableOfContents (array of chapters, or
+     *  {chapters:[...]}; chapter.episodeUnions/episodes
+     *  hold Episode refs or inline episodes) in order. */
+    private static void collectTocEpisodes(JSONObject state,
+            Object node, List<Episode> out,
+            java.util.Set<String> seen, int depth) {
+        if (node == null || depth > 8) return;
+        if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                collectTocEpisodes(state, arr.opt(i),
+                        out, seen, depth + 1);
+            }
+            return;
+        }
+        if (!(node instanceof JSONObject)) return;
+        JSONObject obj = (JSONObject) node;
+        String ref = obj.optString("__ref");
+        if (!ref.isEmpty()) {
+            JSONObject target = state.optJSONObject(ref);
+            if (target != null) {
+                collectTocEpisodes(state, target,
+                        out, seen, depth + 1);
+            }
+            return;
+        }
+        String type = obj.optString("__typename");
+        String id = obj.optString("id");
+        String title = obj.optString("title");
+        if (("Episode".equals(type)
+                || obj.has("publishedAt"))
+                && !id.isEmpty() && !title.isEmpty()
+                && seen.add(id)) {
+            Episode episode = new Episode();
+            episode.id = id;
+            episode.title = title.trim();
+            String published = obj.optString("publishedAt");
+            if (published.length() >= 10) {
+                episode.date = normalizeDateLabel(
+                        published.substring(0, 10));
+            }
+            out.add(episode);
+            return;
+        }
+        for (String key : new String[]{"chapters",
+                "episodeUnions", "episodes",
+                "tableOfContents"}) {
+            if (obj.has(key)) {
+                collectTocEpisodes(state, obj.opt(key),
+                        out, seen, depth + 1);
+            }
+        }
     }
 
     // List gesture tuning. Stricter than the ニュース tab (lock
@@ -1087,6 +1270,54 @@ final class KakuyomuViewer {
         layout.setOrientation(LinearLayout.HORIZONTAL);
         layout.setGravity(Gravity.CENTER_VERTICAL);
         return layout;
+    }
+
+    // ---- light entrance / press animations ----
+    // Fade + small rise, staggered by index and capped so
+    // a 500話 目次 never animates hundreds of rows.
+    private void animateIn(View view, int index) {
+        if (view == null || index > 14) return;
+        view.setAlpha(0f);
+        view.setTranslationY(dp(14));
+        view.animate().alpha(1f).translationY(0)
+                .setStartDelay(index * 28L)
+                .setDuration(240)
+                .setInterpolator(
+                        new android.view.animation
+                                .DecelerateInterpolator())
+                .start();
+    }
+
+    private void animatePop(View view, int index) {
+        if (view == null || index > 14) return;
+        view.setAlpha(0f);
+        view.setScaleX(0.86f);
+        view.setScaleY(0.86f);
+        view.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setStartDelay(index * 45L)
+                .setDuration(260)
+                .setInterpolator(
+                        new android.view.animation
+                                .OvershootInterpolator(1.4f))
+                .start();
+    }
+
+    /** Press feedback without stealing the click/scroll. */
+    private void pressScale(View view) {
+        view.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked()
+                    == MotionEvent.ACTION_DOWN) {
+                v.animate().scaleX(0.975f).scaleY(0.975f)
+                        .setDuration(90).start();
+            } else if (event.getActionMasked()
+                    == MotionEvent.ACTION_UP
+                    || event.getActionMasked()
+                            == MotionEvent.ACTION_CANCEL) {
+                v.animate().scaleX(1f).scaleY(1f)
+                        .setDuration(140).start();
+            }
+            return false;
+        });
     }
 
     private View divider() {
@@ -1948,8 +2179,10 @@ final class KakuyomuViewer {
                     && isAiTaggedForRanking(work)) {
                 continue;
             }
-            content.addView(workRow(work,
-                    "ランキング".equals(tab) ? rank++ : 0));
+            View rowView = workRow(work,
+                    "ランキング".equals(tab) ? rank++ : 0);
+            animateIn(rowView, content.getChildCount() / 2);
+            content.addView(rowView);
             content.addView(divider());
         }
     }
@@ -2150,6 +2383,7 @@ final class KakuyomuViewer {
             cell.addView(read, readParams);
         }
         cell.setOnClickListener(v -> openWork(work.id, work));
+        pressScale(cell);
         return cell;
     }
 
@@ -2795,6 +3029,12 @@ final class KakuyomuViewer {
                 }
             }
         }
+        into.totalEpisodes = Math.max(into.totalEpisodes,
+                from.totalEpisodes);
+        if (from.episodes.size() > into.episodes.size()) {
+            into.episodes.clear();
+            into.episodes.addAll(from.episodes);
+        }
         into.updatedAt = Math.max(into.updatedAt, from.updatedAt);
     }
 
@@ -2906,6 +3146,7 @@ final class KakuyomuViewer {
             o.put("continueEpisodeTitle", work.continueEpisodeTitle);
             o.put("tags", new JSONArray(work.tags));
             o.put("tagsKnown", work.tagsKnown);
+            o.put("totalEpisodes", work.totalEpisodes);
         } catch (Exception ignored) {
         }
         return o;
@@ -2942,6 +3183,7 @@ final class KakuyomuViewer {
                 }
             }
         }
+        work.totalEpisodes = o.optInt("totalEpisodes");
         work.tagsKnown = o.optBoolean("tagsKnown")
                 || !work.tags.isEmpty();
         return work;
@@ -3392,6 +3634,7 @@ final class KakuyomuViewer {
         TextView title = tv(work.title, WORK_TITLE_SP, INK, true);
         title.setLineSpacing(0, 1.25f);
         content.addView(title);
+        animateIn(title, 0);
         if (!work.author.isEmpty()) {
             TextView author = tv("作者 " + work.author + " ›",
                     WORK_AUTHOR_SP, GRAY, false);
@@ -3472,12 +3715,16 @@ final class KakuyomuViewer {
         content.addView(tabs);
         content.addView(divider());
 
-        TextView count = tv(tocMetaLabel(work.episodes.size(),
+        TextView count = tv(tocMetaLabel(displayEpisodeCount(work),
                         work.startedDate, work.updatedDate),
                 WORK_META_SP, GRAY, false);
         count.setGravity(Gravity.END);
         count.setPadding(0, dp(12), 0, dp(4));
         content.addView(count);
+        animateIn(count, 2);
+        tocLine.setScaleX(0f);
+        tocLine.animate().scaleX(1f).setDuration(320)
+                .setStartDelay(120).start();
         int lastReadIdx = lastReadIndex(continueIdx);
         for (int i = 0; i < work.episodes.size(); i++) {
             Episode episode = work.episodes.get(i);
@@ -3517,6 +3764,8 @@ final class KakuyomuViewer {
             cell.addView(titleRow);
             cell.setOnClickListener(
                     v -> openEpisode(work.id, episode.id));
+            pressScale(cell);
+            animateIn(cell, i);
             content.addView(cell);
             content.addView(divider());
         }
@@ -3584,6 +3833,8 @@ final class KakuyomuViewer {
                 openEpisode(work.id, episodeId);
             }
         });
+        pressScale(read);
+        animatePop(read, 1);
         actions.addView(read, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(actions);
@@ -3771,6 +4022,7 @@ final class KakuyomuViewer {
         title.setLineSpacing(0, 1.35f);
         title.setPadding(0, dp(12), 0, dp(28));
         content.addView(title);
+        animateIn(title, 0);
         TextView body = tv(
                 episode.body, textSizeSp(), INK, false);
         body.setLineSpacing(0, lineSpacing());
@@ -3779,6 +4031,7 @@ final class KakuyomuViewer {
         // ScrollView from taking over 上下スワイプ.
         bodyView = body;
         content.addView(body);
+        animateIn(body, 1);
 
         LinearLayout actions = row();
         actions.setPadding(0, dp(40), 0, dp(8));
@@ -3792,6 +4045,10 @@ final class KakuyomuViewer {
         actions.addView(actionCell("↗", "共有",
                 v -> shareUrl(episodeUrl(
                         episode.workId, episode.episodeId))));
+        for (int i = 0; i < actions.getChildCount(); i++) {
+            animatePop(actions.getChildAt(i), i);
+            pressScale(actions.getChildAt(i));
+        }
         content.addView(actions);
         content.addView(divider());
         LinearLayout counts = row();
@@ -3830,6 +4087,13 @@ final class KakuyomuViewer {
             TextView arrow = tv("↓", 20, GRAY, false);
             arrow.setGravity(Gravity.CENTER);
             next.addView(arrow);
+            arrow.animate().translationY(dp(6))
+                    .setDuration(420).setStartDelay(500)
+                    .withEndAction(() -> arrow.animate()
+                            .translationY(0).setDuration(420)
+                            .start())
+                    .start();
+            pressScale(next);
             next.setOnClickListener(v -> openEpisode(
                     episode.workId, episode.nextId));
             content.addView(next, nextParams);
@@ -5520,7 +5784,30 @@ final class KakuyomuViewer {
         // recognisable 目次 markup.
         Map<String, Episode> episodes = tocEpisodes.isEmpty()
                 ? allEpisodes : tocEpisodes;
-        work.episodes.addAll(episodes.values());
+        // Full 目次 from __NEXT_DATA__ when it knows more
+        // episodes than the rendered (open-tab) anchors;
+        // otherwise keep the anchor order/titles.
+        List<Episode> embedded =
+                episodesFromNextData(html, workId, work);
+        if (embedded.size() > episodes.size()) {
+            work.episodes.addAll(embedded);
+        } else {
+            work.episodes.addAll(episodes.values());
+        }
+        int metaTotal = firstCount(work.meta);
+        if (metaTotal > 0) {
+            work.totalEpisodes =
+                    Math.max(work.totalEpisodes, metaTotal);
+        }
+        work.totalEpisodes = Math.max(work.totalEpisodes,
+                work.episodes.size());
+        // Keep the stats line's 話数 on the official total
+        // even when the meta regex caught a smaller number.
+        if (!work.meta.isEmpty() && work.totalEpisodes > 0) {
+            work.meta = work.meta.replaceFirst(
+                    "[\\d,]+\\s*話",
+                    work.totalEpisodes + "話");
+        }
         // Work-level 連載開始 / 更新 dates for the 目次
         // header. Prefer the work page meta (the official
         // "30話 2026/12/06 公開 2026/12/19 更新" line, or
@@ -5612,15 +5899,7 @@ final class KakuyomuViewer {
         EpisodePage episode = new EpisodePage();
         episode.workId = workId;
         episode.episodeId = episodeId;
-        Matcher h1 = Pattern.compile("(?is)<h1[^>]*>(.*?)</h1>")
-                .matcher(html);
-        if (h1.find()) {
-            episode.title = stripTags(h1.group(1)).trim();
-        }
-        if (episode.title.isEmpty()) {
-            episode.title = metaContent(html, "og:title")
-                    .replaceAll("\\s*-\\s*カクヨム$", "").trim();
-        }
+        episode.title = episodeTitleFromHtml(html);
         StringBuilder body = new StringBuilder();
         Matcher paragraphs = Pattern.compile(
                 "(?is)<p[^>]+id=\"p\\d+\"[^>]*>(.*?)</p>")
