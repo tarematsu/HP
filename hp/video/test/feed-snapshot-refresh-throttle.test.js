@@ -191,9 +191,11 @@ test('publish writes the snapshot body before the checkpoint marker', async () =
     'video/active-playback/v1.refresh.json',
     'video/active-playback/v1-vertical.json',
     'video/active-playback/v1-horizontal.json',
+    'video/active-playback/v1-vertical-past.json',
+    'video/active-playback/v1-horizontal-past.json',
     'video/active-playback/v1-anime.json',
   ]);
-  assert.deepEqual(published.categoryCounts, { vertical: 1, horizontal: 1, anime: 1 });
+  assert.deepEqual(published.categoryCounts, { vertical: 1, horizontal: 1, 'vertical-past': 0, 'horizontal-past': 0, anime: 1 });
   // The horizontal anime-classified row (id 3) must not leak into
   // the horizontal feed; anime lives in the anime feed only
   // (user check 2026-12-20). Bodies are v5 tuples
@@ -201,9 +203,11 @@ test('publish writes the snapshot body before the checkpoint marker', async () =
   const categoryIds = (put) => JSON.parse(put.body).items.map((item) => item[0]);
   assert.deepEqual(categoryIds(puts[2]), [2]);
   assert.deepEqual(categoryIds(puts[3]), [1]);
-  assert.deepEqual(categoryIds(puts[4]), [3]);
-  assert.equal(puts[4].customMetadata.category, 'anime');
-  assert.equal(puts[4].customMetadata.rowCount, '1');
+  assert.deepEqual(categoryIds(puts[4]), []);
+  assert.deepEqual(categoryIds(puts[5]), []);
+  assert.deepEqual(categoryIds(puts[6]), [3]);
+  assert.equal(puts[6].customMetadata.category, 'anime');
+  assert.equal(puts[6].customMetadata.rowCount, '1');
   assert.equal(puts[1].customMetadata.feedVersion, '42');
   assert.equal(puts[1].customMetadata.contentHash, 'hash-1');
   assert.equal(puts[1].customMetadata.rowCount, '3');

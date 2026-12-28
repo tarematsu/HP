@@ -1,4 +1,6 @@
-const ORIENTATIONS = new Set(['vertical', 'horizontal', 'anime']);
+const ORIENTATIONS = new Set([
+  'vertical', 'horizontal', 'anime', 'vertical-past', 'horizontal-past'
+]);
 const LEGACY_ORIENTATION_MAP = Object.freeze({
   'vertical-720': 'vertical',
   'vertical-1080': 'vertical',
@@ -47,7 +49,7 @@ export function matchesOrientation(mediaUrl, category, classification = null) {
 export function orientationLockForCategory(category) {
   if (!ORIENTATIONS.has(String(category || '').trim().toLowerCase())) return null;
   const normalized = normalizeOrientation(category);
-  if (normalized === 'vertical') return 'portrait-primary';
-  if (normalized === 'horizontal' || normalized === 'anime') return 'landscape-primary';
+  if (normalized === 'vertical' || normalized === 'vertical-past') return 'portrait-primary';
+  if (normalized === 'horizontal' || normalized === 'horizontal-past' || normalized === 'anime') return 'landscape-primary';
   return null;
 }

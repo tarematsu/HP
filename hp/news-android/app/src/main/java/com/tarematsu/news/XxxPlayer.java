@@ -769,7 +769,8 @@ final class XxxPlayer {
         int pad = dp(2);
         bar.setPadding(pad, pad, pad, pad);
         // Mirrors the player filter menu without NG (hidden on manga).
-        String[] labels = {"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3", "小説"};
+        String[] labels = {"縦", "横", "過去縦", "過去横", "アニメ",
+                "漫画1", "漫画2", "漫画3", "小説"};
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
             TextView tab = new TextView(activity);
@@ -783,7 +784,7 @@ final class XxxPlayer {
             tab.setMinWidth(dp(40));
             tab.setMinHeight(dp(44));
             tab.setPadding(dp(6), dp(10), dp(6), dp(10));
-            boolean current = index >= 3 && index - 2 == currentPage;
+            boolean current = index >= 5 && index - 4 == currentPage;
             tab.setTextColor(current ? 0xddffffff : 0xaacccccc);
             tab.setBackgroundColor(current ? 0x992563eb : 0x00000000);
             tab.setClickable(true);
@@ -927,7 +928,7 @@ final class XxxPlayer {
     }
 
     private void onMangaTabSelected(int index) {
-        if (index == 6) {
+        if (index == 8) {
             boolean novelVisible = novelOpen && novelViewer != null
                     && novelViewer.root().getVisibility()
                             == View.VISIBLE
@@ -936,22 +937,24 @@ final class XxxPlayer {
             else revealMangaTabBar();
             return;
         }
-        if (index >= 3) {
-            if (index - 2 != mangaPage || mangaView == null
+        if (index >= 5) {
+            if (index - 4 != mangaPage || mangaView == null
                     || novelOpen) {
-                showManga(index - 2);
+                showManga(index - 4);
             } else {
                 revealMangaTabBar();
             }
             return;
         }
-        playerOrientation = index == 0
+        playerOrientation = index == 0 || index == 2
                 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
         closeManga();
         if (webView == null) return;
         String orientation = index == 0 ? "vertical"
-                : index == 1 ? "horizontal" : "anime";
+                : index == 1 ? "horizontal"
+                : index == 2 ? "vertical-past"
+                : index == 3 ? "horizontal-past" : "anime";
         host.setXxxOrientation(playerOrientation);
         webView.evaluateJavascript(
                 "document.querySelector('[data-orientation=\""

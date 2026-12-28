@@ -6,11 +6,11 @@ import {
 } from './active-playback-rows.js';
 import { feedContentHash } from './d1-compaction.js';
 import {
-  FEED_CATEGORIES,
+  FEED_SNAPSHOT_CATEGORIES,
+  feedSnapshotCategory,
   inferVideoOrientation,
   isHdVideo,
-  matchesVideoOrientationFilter,
-  videoFeedCategory
+  matchesVideoOrientationFilter
 } from './video-orientation.js';
 import { buildWeightedPlaybackPage, prepareWeightedRows } from './weighted-playback.js';
 import { applyPendingVideoBlocks } from './video-ng-queue.js';
@@ -179,7 +179,7 @@ export async function readFeedSnapshotPage(db, options, env = null) {
   const orientation = String(options.orientation || 'both');
   let snapshot = null;
   try {
-    if (FEED_CATEGORIES.includes(orientation)) {
+    if (FEED_SNAPSHOT_CATEGORIES.includes(orientation)) {
       snapshot = await readSnapshot(
         bucket,
         categorySnapshotKey(orientation),
@@ -200,13 +200,13 @@ export async function readFeedSnapshotPage(db, options, env = null) {
   // Snapshots published before the HD floor may still hold
   // below-HD rows; never serve them.
   const hdItems = snapshot.items.filter((item) => isHdVideo(item.mediaUrl));
+  // Age split is re-checked at read time against now, so a video
+  // leaves the recent feed the moment it crosses 7 days even if the
+  // snapshot was published before the boundary.
   const candidates = orientation === 'both'
     ? hdItems
-    : hdItems.filter((item) => (item.orientation === 'vertical' || item.orientation === 'horizontal')
-      ? (orientation === 'anime'
-        ? item.classification === 'anime'
-        : item.classification !== 'anime' && item.orientation === orientation)
-      : matchesVideoOrientationFilter(item.mediaUrl, orientation, item.classification));
+    : hdItems.filter((item) => matchesVideoOrientationFilter(
+      item.mediaUrl, orientation, item.classification, item.firstSeenAt));
   const snapshotTime = Date.parse(snapshot.generatedAt);
   const page = buildWeightedPlaybackPage(candidates, {
     ...options,
@@ -305,10 +305,15 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt, f
 async function publishCategorySnapshots(bucket, snapshot) {
   const counts = {};
   const snapshotDay = snapshot.generatedAt.slice(0, 10);
-  for (const category of FEED_CATEGORIES) {
-    // Each category feed caps at 2,000, newest first.
+  const generatedMs = Date.parse(snapshot.generatedAt);
+  for (const category of FEED_SNAPSHOT_CATEGORIES) {
+    // Each category feed caps at 2,000, newest first. Vertical and
+    // horizontal split into recent (<=7 days since first collection)
+    // and past (>7 days); anime is unchanged.
     const items = snapshot.items
-      .filter((item) => videoFeedCategory(item.mediaUrl, item.classification) === category)
+      .filter((item) => feedSnapshotCategory(
+        item.mediaUrl, item.classification, item.firstSeenAt,
+        Number.isFinite(generatedMs) ? generatedMs : Date.now()) === category)
       .sort((a, b) => (Date.parse(b.firstSeenAt) || 0) - (Date.parse(a.firstSeenAt) || 0)
         || b.id - a.id)
       .slice(0, 2000)
@@ -711,7 +716,7 @@ export function invalidateFeedSnapshotCache(db, env = null) {
   const cache = cacheApi();
   if (cache) {
     void cache.delete(SNAPSHOT_CACHE_URL).catch(() => {});
-    for (const category of FEED_CATEGORIES) {
+    for (const category of FEED_SNAPSHOT_CATEGORIES) {
       void cache.delete(categorySnapshotCacheUrl(category)).catch(() => {});
     }
   }

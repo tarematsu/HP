@@ -290,6 +290,8 @@ sqliteTest('incremental merge matches full-scan oracle across mutations', async 
     MARKER_KEY, SNAPSHOT_KEY, MARKER_KEY,
     'video/active-playback/v1-vertical.json',
     'video/active-playback/v1-horizontal.json',
+    'video/active-playback/v1-vertical-past.json',
+    'video/active-playback/v1-horizontal-past.json',
     'video/active-playback/v1-anime.json'
   ]);
   assert.equal(h.markerMeta().feedVersion, String(h.version()));

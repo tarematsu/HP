@@ -130,7 +130,7 @@ def collect(api_urls, direct_urls, pages=None):
         return result
     secret = SECRET_FILE.read_text().strip()
     body = json.dumps({
-        "sourceUrl": "https://twivideo.net/?trending",
+        "sourceUrl": "https://twivideo.net/?ranking",
         "urls": final_urls,
     }).encode()
     request = urllib.request.Request(

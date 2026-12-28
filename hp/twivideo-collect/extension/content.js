@@ -1,12 +1,12 @@
 // TwiVideo collection, ported from the native HomePanel
-// collector: visit trending -> ranking -> like, gather
+// collector: visit ranking only, gather
 // /api/video.php?id= links (50 per page) plus direct
 // video.twimg.com URLs, then hand them to the local relay
 // (scripts/collect-relay.py) which resolves redirects and
 // imports to the cloud. Runs only in the small dedicated
 // Chromium window launched by scripts/twivideo-window.sh.
 (() => {
-  const PAGES = ['?trending', '?ranking', '?like'];
+  const PAGES = ['?ranking'];
   const KEY = 'felis-twivideo-collect';
   const RELAY = 'http://127.0.0.1:17331/collect';
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

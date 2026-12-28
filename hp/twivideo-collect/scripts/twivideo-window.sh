@@ -1,7 +1,7 @@
 #!/bin/sh
 # Headless Chromium for TwiVideo collection.
-# Starts the loopback relay, opens twivideo.net trending;
-# the extension walks trending -> ranking -> like and posts
+# Starts the loopback relay, opens twivideo.net ranking;
+# the extension walks ranking only and posts
 # the gathered links to the relay, which imports to cloud.
 # Browser closes when the relay finishes (or after 5 min).
 # Headless (2026-12-23): no window, so nothing steals focus
@@ -23,7 +23,7 @@ chromium --password-store=basic \
   --user-agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36" \
   --no-first-run --disable-dev-shm-usage --mute-audio \
   --blink-settings=imagesEnabled=false \
-  "https://twivideo.net/?trending" &
+  "https://twivideo.net/?ranking" &
 browser_pid=$!
 # Relay is one-shot: it exits after one collect (5-min cap).
 wait "$relay_pid"

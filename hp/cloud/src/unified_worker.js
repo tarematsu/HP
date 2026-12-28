@@ -325,7 +325,8 @@ export default {
         return Response.json({ ok: false, error: 'Invalid final video URL or metadata list' }, { status: 400 });
       }
       const sourceUrl = String(body.sourceUrl || '');
-      const isTwivideo = sourceUrl === 'https://twivideo.net/?trending';
+      const isTwivideo = sourceUrl === 'https://twivideo.net/?ranking'
+        || sourceUrl === 'https://twivideo.net/?trending';
       const isKaiyoYagiMedia = sourceUrl === 'https://x.com/KaiyoYagi/media'
         && body.sourceAccount === 'KaiyoYagi'
         && body.classification === 'anime';

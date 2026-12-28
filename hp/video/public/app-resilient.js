@@ -160,6 +160,8 @@ function clearActiveItem() {
 function orientationEmptyMessage() {
   if (state.orientation === 'vertical') return '縦動画が見つかりません';
   if (state.orientation === 'horizontal') return '横動画が見つかりません';
+  if (state.orientation === 'vertical-past') return '過去の縦動画が見つかりません';
+  if (state.orientation === 'horizontal-past') return '過去の横動画が見つかりません';
   if (state.orientation === 'anime') return 'アニメ動画はまだ登録されていません';
   return '動画がまだありません';
 }

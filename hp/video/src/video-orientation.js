@@ -1,5 +1,8 @@
 const VIDEO_DIMENSION_SEGMENT = /(?:^|\/)(\d{2,5})x(\d{2,5})(?=\/|$)/gi;
-const VIDEO_FILTERS = new Set(['vertical', 'horizontal', 'anime', 'both']);
+const VIDEO_FILTERS = new Set([
+  'vertical', 'horizontal', 'anime', 'both',
+  'vertical-past', 'horizontal-past'
+]);
 
 export function normalizeVideoOrientationFilter(value) {
   const normalized = String(value || '').trim().toLowerCase();
@@ -79,17 +82,49 @@ export function inferVideoOrientation(mediaUrl) {
   return dimensions && dimensions.height > dimensions.width ? 'vertical' : 'horizontal';
 }
 
-export function matchesVideoOrientationFilter(mediaUrl, filter, classification = null) {
+// Recent feeds hold videos first collected within the last 7 days;
+// past feeds hold everything older. first_seen_at is the collection
+// time, so a video moves recent -> past exactly 7 days after it was
+// first collected, regardless of later re-collection.
+export const FEED_RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function isRecentFeedItem(firstSeenAt, nowMs = Date.now()) {
+  const seenMs = Date.parse(firstSeenAt || '');
+  return Number.isFinite(seenMs) && seenMs >= nowMs - FEED_RECENT_WINDOW_MS;
+}
+
+export function matchesVideoOrientationFilter(
+  mediaUrl, filter, classification = null, firstSeenAt = null, nowMs = Date.now()
+) {
   const normalized = normalizeVideoOrientationFilter(filter);
   if (normalized === 'both') return true;
   if (normalized === 'anime') return classification === 'anime';
-  return classification !== 'anime' && inferVideoOrientation(mediaUrl) === normalized;
+  if (classification === 'anime') return false;
+  const past = normalized.endsWith('-past');
+  const orientation = past ? normalized.slice(0, -'-past'.length) : normalized;
+  if (inferVideoOrientation(mediaUrl) !== orientation) return false;
+  // Without a first-seen time the age split cannot be decided; treat
+  // the item as recent so it never leaks into a past feed.
+  return past ? !isRecentFeedItem(firstSeenAt, nowMs) && firstSeenAt != null
+    : firstSeenAt == null || isRecentFeedItem(firstSeenAt, nowMs);
 }
 
 // Independent playback feeds: vertical / horizontal / anime each form
 // their own feed (own ranking period and snapshot), capped separately,
 // because the target videos differ per category.
 export const FEED_CATEGORIES = ['vertical', 'horizontal', 'anime'];
+// Snapshot-level categories: vertical/horizontal split by collection
+// age. Ranking-entry periods stay on FEED_CATEGORIES (no D1 change);
+// the age split lives only in R2 snapshots and read-time filtering.
+export const FEED_SNAPSHOT_CATEGORIES = [
+  'vertical', 'horizontal', 'vertical-past', 'horizontal-past', 'anime'
+];
+
+export function feedSnapshotCategory(mediaUrl, classification, firstSeenAt, nowMs) {
+  if (classification === 'anime') return 'anime';
+  const orientation = inferVideoOrientation(mediaUrl);
+  return isRecentFeedItem(firstSeenAt, nowMs) ? orientation : `${orientation}-past`;
+}
 export const LEGACY_FEED_PERIOD = '24h';
 
 export function videoFeedCategory(mediaUrl, classification = null) {

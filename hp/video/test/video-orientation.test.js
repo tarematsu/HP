@@ -84,3 +84,29 @@ test('dimension parser extracts only what is needed to determine orientation', (
   });
   assert.equal(inferVideoDimensions('not a url'), null);
 });
+
+test('recent/past feed split at exactly 7 days since first collection', async () => {
+  const { feedSnapshotCategory, FEED_RECENT_WINDOW_MS } =
+    await import('../src/video-orientation.js');
+  const now = Date.parse('2026-12-29T00:00:00.000Z');
+  const v = 'https://cdn.example/video/720x1280/a.mp4';
+  const h = 'https://cdn.example/video/1280x720/b.mp4';
+  const at = (ms) => new Date(ms).toISOString();
+  const boundary = now - FEED_RECENT_WINDOW_MS;
+  // Exactly 7 days old is still recent; 1ms older is past.
+  assert.equal(matchesVideoOrientationFilter(v, 'vertical', null, at(boundary), now), true);
+  assert.equal(matchesVideoOrientationFilter(v, 'vertical-past', null, at(boundary), now), false);
+  assert.equal(matchesVideoOrientationFilter(v, 'vertical', null, at(boundary - 1), now), false);
+  assert.equal(matchesVideoOrientationFilter(v, 'vertical-past', null, at(boundary - 1), now), true);
+  assert.equal(matchesVideoOrientationFilter(h, 'horizontal-past', null, at(boundary - 1), now), true);
+  assert.equal(matchesVideoOrientationFilter(h, 'vertical-past', null, at(boundary - 1), now), false);
+  // Anime never enters vertical/horizontal or their past feeds.
+  assert.equal(matchesVideoOrientationFilter(v, 'vertical-past', 'anime', at(boundary - 1), now), false);
+  assert.equal(matchesVideoOrientationFilter(v, 'anime', 'anime', at(boundary - 1), now), true);
+  assert.equal(feedSnapshotCategory(v, null, at(now), now), 'vertical');
+  assert.equal(feedSnapshotCategory(v, null, at(boundary - 1), now), 'vertical-past');
+  assert.equal(feedSnapshotCategory(h, null, at(boundary - 1), now), 'horizontal-past');
+  assert.equal(feedSnapshotCategory(v, 'anime', at(boundary - 1), now), 'anime');
+  assert.equal(normalizeVideoOrientationFilter('vertical-past'), 'vertical-past');
+  assert.equal(normalizeOrientation('horizontal-past'), 'horizontal-past');
+});
