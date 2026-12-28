@@ -5914,11 +5914,32 @@ final class NewsStore {
      * month as unpaid.
      */
     static long oliveNormalUnpaidYen(JSONObject card, long now) {
+        return oliveNormalUnpaidYen(card, now, "");
+    }
+
+    /**
+     * As above, but the prev-month debit is judged against
+     * the asset snapshot's balance date: once the debit day
+     * is on/before it, the debit is already inside the bank
+     * balance, so counting it as unpaid debt as well would
+     * double-subtract it from net assets.
+     */
+    static long oliveNormalUnpaidYen(JSONObject card, long now,
+            String balanceAsOf) {
         if (card == null) return 0;
         long total = Math.max(0, card.optLong("monthTotalYen", 0));
-        if (now > 0 && saneTimestamp(
+        boolean prevUnpaid = now > 0 && saneTimestamp(
                 cardUpdatedAtMs(card), now) > 0
-                && olivePrevMonthStillUnpaid(card, now)) {
+                && olivePrevMonthStillUnpaid(card, now);
+        if (prevUnpaid && balanceAsOf != null
+                && balanceAsOf.length() == 10) {
+            String due = cardDueDate(card.optString("prevMonth"));
+            if (!due.isEmpty()
+                    && due.compareTo(balanceAsOf) <= 0) {
+                prevUnpaid = false;
+            }
+        }
+        if (prevUnpaid) {
             total += Math.max(0,
                     card.optLong("prevMonthTotalYen", 0));
         }
@@ -7112,6 +7133,15 @@ final class NewsStore {
                 payment.put("amount", prevAmount);
                 payment.put("date", prevDue);
                 payment.put("bank", "三井住友銀行");
+                // Debit day on/before the balance date is
+                // already reflected in the bank balance
+                // (MF same-day debits are in the balance;
+                // the Olive debit itself may not appear in
+                // MF transactions). Show 支払い済み instead
+                // of subtracting it from cash again.
+                if (prevDue.compareTo(cardBalanceDay) <= 0) {
+                    payment.put("paid", true);
+                }
                 payments.add(payment);
             }
             long oliveAmount =
@@ -7372,7 +7402,14 @@ final class NewsStore {
                         && !payment.optBoolean("transfer")
                         && !payment.optBoolean("paid")
                         && date.length() == 10
-                        && date.compareTo(repairBalanceDay) < 0) {
+                        && date.compareTo(repairBalanceDay) <= 0) {
+                    // Balance-day debits are already inside
+                    // the MF balance (2026-12-28 measured:
+                    // same-day bank debits in both txs and
+                    // balance), so <=, not <. Otherwise a
+                    // passed debit stays unpaid and is
+                    // subtracted from cash a second time,
+                    // reading as 不足.
                     payment.put("paid", true);
                 }
                 repaired.add(payment);

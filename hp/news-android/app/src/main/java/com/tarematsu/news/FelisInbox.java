@@ -77,6 +77,10 @@ final class FelisInbox {
             "lastNotifText";
     private static final String KEY_LAST_NOTIF_STAMP =
             "last_notif_stamp";
+    private static final String KEY_PENDING_STAMP =
+            "pending_notif_stamp";
+    private static final String KEY_PENDING_STAMP_AT =
+            "pending_notif_stamp_at";
     private static final String KEY_LAST_NOTIF_AT =
             "lastNotifAt";
 
@@ -1073,6 +1077,13 @@ final class FelisInbox {
         return found;
     }
 
+    /** Pending stamp pairs only with the text right
+     *  after it (2 minutes), never a later reply. */
+    static boolean pendingStampFresh(long at, long now) {
+        return at > 0 && now - at >= 0
+                && now - at < 2 * 60 * 1000L;
+    }
+
     static boolean isImageOnlyText(String text) {
         return text == null || text.isEmpty()
                 || "画像が届いたよ".equals(text);
@@ -1152,6 +1163,34 @@ final class FelisInbox {
             Context context, String rawText, String route) {
         String text = notificationText(rawText);
         String stamp = stampName(rawText);
+        if (stamp != null && isImageOnlyText(text)) {
+            // Stamp segment can land BEFORE its chat text
+            // (measured 2026-12-29: stamp seq before text
+            // seq). Remember it so the text right after
+            // carries the stamp instead of erasing it.
+            prefs(context).edit()
+                    .putString(KEY_PENDING_STAMP, stamp)
+                    .putLong(KEY_PENDING_STAMP_AT,
+                            System.currentTimeMillis())
+                    .apply();
+        } else if (stamp == null && !text.isEmpty()
+                && !isImageOnlyText(text)) {
+            String pending = prefs(context).getString(
+                    KEY_PENDING_STAMP, "");
+            long pendingAt = prefs(context).getLong(
+                    KEY_PENDING_STAMP_AT, 0);
+            if (!pending.isEmpty()
+                    && pendingStampFresh(pendingAt,
+                            System.currentTimeMillis())) {
+                stamp = pending;
+            }
+            if (!pending.isEmpty()) {
+                prefs(context).edit()
+                        .remove(KEY_PENDING_STAMP)
+                        .remove(KEY_PENDING_STAMP_AT)
+                        .apply();
+            }
+        }
         if (stamp == null && imageRef(rawText) == null
                 && !text.isEmpty()
                 && !isImageOnlyText(text)) {

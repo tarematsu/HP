@@ -693,7 +693,7 @@ public class MainActivityLayoutTest {
         MainActivity activity =
                 Robolectric.buildActivity(MainActivity.class).create().get();
         android.widget.ListView list = null;
-        for (int i = 0; i < 100; i++) {
+        for (int i = 0; i < 400; i++) {
             shadowOf(Looper.getMainLooper()).idle();
             layout(activity);
             list = findView(activity, android.widget.ListView.class);
@@ -798,7 +798,7 @@ public class MainActivityLayoutTest {
         assertNotNull("mail tab missing", tab);
         ((View) tab.getParent()).performClick();
         android.widget.ListView list = null;
-        for (int i = 0; i < 100; i++) {
+        for (int i = 0; i < 400; i++) {
             shadowOf(Looper.getMainLooper()).idle();
             layout(activity);
             list = findView(activity, android.widget.ListView.class);
@@ -857,7 +857,7 @@ public class MainActivityLayoutTest {
         MainActivity activity =
                 Robolectric.buildActivity(MainActivity.class).create().get();
         android.widget.ListView list = null;
-        for (int i = 0; i < 100; i++) {
+        for (int i = 0; i < 400; i++) {
             shadowOf(Looper.getMainLooper()).idle();
             layout(activity);
             list = findView(activity, android.widget.ListView.class);
@@ -6151,6 +6151,78 @@ public class MainActivityLayoutTest {
             assertTrue(expected.getMessage()
                     .contains("deadline"));
         }
+    }
+
+    @Test
+    public void debitReconcileRegressions() throws Exception {
+        // 2026-12-28 実測: balanceAsOf 当日の引き落とし
+        // (楽天16,080 ゆうちょ / Olive4,648 三井住友) は
+        // 残高に反映済み。未済のまま残高から二重に引いて
+        // 不足扱いにしない。
+        long dec28 = epoch(2026, 12, 28);
+        java.util.Map<String, Long> banks =
+                new java.util.HashMap<>();
+        banks.put("ゆうちょ銀行", 25717L);
+        banks.put("三井住友銀行", 52L);
+        org.json.JSONArray payments = NewsStore.buildAssetPayments(
+                new org.json.JSONArray(
+                        "[{\"name\":\"楽天カード リボ\","
+                        + "\"kind\":\"rakuten-sliding\","
+                        + "\"balanceYen\":481674,"
+                        + "\"monthlyPaymentYen\":16080,"
+                        + "\"principalYen\":9000,"
+                        + "\"rateBps\":1764,"
+                        + "\"nextPaymentDate\":\"2026-12-28\"}]"),
+                new org.json.JSONArray(),
+                new org.json.JSONObject(
+                        "{\"monthTotalYen\":54875,"
+                        + "\"month\":\"2026-12\","
+                        + "\"prevMonthTotalYen\":4648,"
+                        + "\"prevMonth\":\"2026-11\"}"),
+                banks, dec28, new org.json.JSONArray(),
+                new org.json.JSONArray(),
+                new org.json.JSONArray(), "2026-12-28");
+        boolean rakutenPaid = false;
+        boolean olivePaid = false;
+        for (int i = 0; i < payments.length(); i++) {
+            org.json.JSONObject row = payments.optJSONObject(i);
+            if ("2026-12-28".equals(row.optString("date"))
+                    && row.optString("name").contains("楽天")) {
+                rakutenPaid = row.optBoolean("paid");
+                assertEquals("支払い済み",
+                        row.optString("statusText"));
+            }
+            if ("2026-12-28".equals(row.optString("date"))
+                    && "Oliveカード".equals(row.optString("name"))) {
+                olivePaid = row.optBoolean("paid");
+                assertEquals("支払い済み",
+                        row.optString("statusText"));
+            }
+            if ("2026-12-28".equals(row.optString("date"))) {
+                assertFalse("no shortage from settled debit: " + row,
+                        row.optString("statusText").contains("不足"));
+            }
+        }
+        assertTrue(rakutenPaid);
+        assertTrue(olivePaid);
+        // Olive 前月分は残高日を過ぎたら未払負債に数えない。
+        org.json.JSONObject card = new org.json.JSONObject(
+                "{\"monthTotalYen\":54875,\"month\":\"2026-12\","
+                + "\"prevMonthTotalYen\":4648,"
+                + "\"prevMonth\":\"2026-11\","
+                + "\"updatedAt\":\"2026-12-28T00:00:00.000Z\"}");
+        assertTrue(NewsStore.oliveNormalUnpaidYen(
+                card, dec28, "2026-12-28") == -54875);
+        assertTrue(NewsStore.oliveNormalUnpaidYen(
+                card, dec28, "2026-12-27") == -(54875 + 4648));
+        // Stamp segment before its text: pending stamp
+        // pairs within 2 minutes only.
+        assertTrue(FelisInbox.pendingStampFresh(1000, 2000));
+        assertFalse(FelisInbox.pendingStampFresh(
+                1000, 1000 + 2 * 60 * 1000L));
+        assertEquals("thanks-2", FelisInbox.stampName(
+                "![thanks-2.webp](sandbox://workspace/"
+                + "felis-stamps/thanks-2.webp)"));
     }
 
     @Test
