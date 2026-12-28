@@ -823,6 +823,7 @@ public class MainActivityLayoutTest {
         assertEquals(0, countByDescription(activity, "返信"));
         GmailImap.configuredOverrideForTest = null;
         GmailImap.configuredOverrideForTest = null;
+        GmailImap.configuredOverrideForTest = null;
     }
 
     @Test
