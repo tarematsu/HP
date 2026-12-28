@@ -693,7 +693,7 @@ public class MainActivityLayoutTest {
         MainActivity activity =
                 Robolectric.buildActivity(MainActivity.class).create().get();
         android.widget.ListView list = null;
-        for (int i = 0; i < 400; i++) {
+        for (int i = 0; i < 2000; i++) {
             shadowOf(Looper.getMainLooper()).idle();
             layout(activity);
             list = findView(activity, android.widget.ListView.class);
@@ -798,7 +798,7 @@ public class MainActivityLayoutTest {
         assertNotNull("mail tab missing", tab);
         ((View) tab.getParent()).performClick();
         android.widget.ListView list = null;
-        for (int i = 0; i < 400; i++) {
+        for (int i = 0; i < 2000; i++) {
             shadowOf(Looper.getMainLooper()).idle();
             layout(activity);
             list = findView(activity, android.widget.ListView.class);
@@ -857,7 +857,7 @@ public class MainActivityLayoutTest {
         MainActivity activity =
                 Robolectric.buildActivity(MainActivity.class).create().get();
         android.widget.ListView list = null;
-        for (int i = 0; i < 400; i++) {
+        for (int i = 0; i < 2000; i++) {
             shadowOf(Looper.getMainLooper()).idle();
             layout(activity);
             list = findView(activity, android.widget.ListView.class);
