@@ -455,24 +455,24 @@ describe("felis inbox", () => {
     }), env);
     h = await history();
     expect(h.messages[0]?.text).toContain("置き換えで");
-    // Completed continuation replaces the stored final;
-    // felisSeq bumps (history stamp) but the resident
-    // seq cursor sees no new message to re-notify.
+    // Completed continuation replaces the stored final and
+    // bumps seq so the resident re-notifies with the grown
+    // text (renotify on body growth).
     const done = await (await receiveFelisInbox(post({
       id: "seg1",
       text: "直近2件目が途切れてるね。生成中表示の置き換えで切れてたよ。",
     }), env)).json() as { seq: number; updated?: boolean };
-    expect(done).toEqual({ ok: true, seq: 1, updated: true });
+    expect(done).toEqual({ ok: true, seq: 2, updated: true });
     h = await history();
-    expect(h.felisSeq).toBe(2);
+    expect(h.felisSeq).toBe(3);
     expect(h.partialId).toBe("");
     expect(h.messages).toHaveLength(1);
     expect(h.messages[0]?.partial).toBeUndefined();
     expect(h.messages[0]?.text).toContain("切れてたよ。");
     const resident = await (await readFelisInbox(get(1), env))
       .json() as { seq: number; messages: unknown[] };
-    expect(resident.seq).toBe(2);
-    expect(resident.messages).toEqual([]);
+    expect(resident.seq).toBe(3);
+    expect(resident.messages).toHaveLength(1);
     // Late shorter partial/final copies cannot resurrect
     // or shrink the completed text.
     await receiveFelisInbox(post({
