@@ -178,6 +178,50 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void imageAfterTextPairsPrecedingChatText()
+            throws Exception {
+        // 2026-12-29 request: chat text then an image
+        // (separate messages) shows image + the preceding
+        // chat text together, no generic image wording.
+        callPrivate("notifyMessage",
+                new Class<?>[] {Context.class, String.class},
+                context(), "直前のチャット文だよ、ゆうき。");
+        callPrivate("notifyMessage",
+                new Class<?>[] {Context.class, String.class},
+                context(),
+                "![OK](sandbox://workspace/"
+                        + "felis-stamps/ok.webp)");
+        Notification child = notifications()
+                .getNotification(FelisInbox.NOTIFICATION_ID);
+        assertEquals("直前のチャット文だよ、ゆうき。",
+                child.extras.getCharSequence(
+                        Notification.EXTRA_TEXT).toString());
+        assertEquals("直前のチャット文だよ、ゆうき。",
+                child.extras.getCharSequence(
+                        Notification.EXTRA_TITLE_BIG)
+                        .toString());
+        assertNotNull(child.extras.get(
+                Notification.EXTRA_PICTURE_ICON));
+        Notification summary = notifications()
+                .getNotification(FelisInbox.SUMMARY_ID);
+        assertEquals("直前のチャット文だよ、ゆうき。",
+                summary.extras.getCharSequence(
+                        Notification.EXTRA_TEXT).toString());
+        assertNotNull(summary.extras.get(
+                Notification.EXTRA_PICTURE_ICON));
+        // General image refs are extracted for fetching;
+        // stamps stay bundled and are not fetched.
+        assertEquals("your_files/pic.png",
+                FelisInbox.imageRef("見て\n![x](sandbox://"
+                        + "workspace/your_files/pic.png)"));
+        assertNull(FelisInbox.imageRef(
+                "![OK](sandbox://workspace/"
+                        + "felis-stamps/ok.webp)"));
+        assertTrue(FelisInbox.isImageOnlyText(
+                "画像が届いたよ"));
+    }
+
+    @Test
     public void audioOnlyMessagePostsNoNotification()
             throws Exception {
         // 2026-12-26 user request: delete the

@@ -69,6 +69,14 @@ final class FelisInbox {
     // versions with no visible trace anywhere).
     private static final String KEY_LAST_REPLY_STATUS =
             "lastReplyStatus";
+    // Chat text right before an image, so an
+    // image-only follow-up notification can show
+    // image + that text together instead of only
+    // the image (2026-12-29 user request).
+    private static final String KEY_LAST_NOTIF_TEXT =
+            "lastNotifText";
+    private static final String KEY_LAST_NOTIF_AT =
+            "lastNotifAt";
 
     static void recordReplyStatus(Context context,
             String status) {
@@ -894,8 +902,13 @@ final class FelisInbox {
         java.util.regex.Matcher m = java.util.regex.Pattern
                 .compile("felis-stamps/([a-z]+)\\.webp")
                 .matcher(raw);
-        if (!m.find()) return null;
-        return stampRes(m.group(1)) != 0 ? m.group(1) : null;
+        String found = null;
+        while (m.find()) {
+            if (stampRes(m.group(1)) != 0) {
+                found = m.group(1);
+            }
+        }
+        return found;
     }
 
     private static int stampRes(String name) {
@@ -921,24 +934,137 @@ final class FelisInbox {
         }
     }
 
-    /** Collapsed: stamp as the large icon beside the
-     *  text. Expanded: BigPicture stamp with the text as
-     *  the summary under it. No stamp: BigText as before. */
+    /** Collapsed: image as the large icon beside the
+     *  text. Expanded: BigPicture image with the chat
+     *  text as the big title above it and the summary
+     *  under it, so text + image are both visible
+     *  (2026-12-29: picture alone hid the text).
+     *  No image: BigText as before. */
     private static Notification.Builder styled(
             Context context, Notification.Builder builder,
-            String text, String stamp) {
-        int res = stampRes(stamp);
-        if (res == 0) {
+            String text, Icon icon) {
+        if (icon == null) {
             return builder.setStyle(
                     new Notification.BigTextStyle()
                             .bigText(text));
         }
-        Icon icon = Icon.createWithResource(context, res);
         return builder.setLargeIcon(icon)
                 .setStyle(new Notification.BigPictureStyle()
                         .bigPicture(icon)
                         .bigLargeIcon(icon)
+                        .setBigContentTitle(text)
                         .setSummaryText(text));
+    }
+
+    private static Icon stampIcon(Context context,
+            String stamp) {
+        int res = stampRes(stamp);
+        return res == 0 ? null
+                : Icon.createWithResource(context, res);
+    }
+
+    /** Last sandbox image ref in the raw text, as the
+     *  workspace-relative path the cloud attachment
+     *  endpoint expects. Stamps are bundled, skip them. */
+    static String imageRef(String raw) {
+        if (raw == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("sandbox://(?:workspace/)?"
+                        + "([^\\s<>\")]+?\\."
+                        + "(?:png|jpe?g|gif|webp))",
+                        java.util.regex.Pattern
+                                .CASE_INSENSITIVE)
+                .matcher(raw);
+        String found = null;
+        while (m.find()) {
+            String ref = m.group(1);
+            if (!ref.startsWith("felis-stamps/")) {
+                found = ref;
+            }
+        }
+        if (found != null) return found;
+        m = java.util.regex.Pattern.compile(
+                "\\[image:[^\\s\\]]+\\s+([^\\]]+?)\\]")
+                .matcher(raw);
+        while (m.find()) {
+            String ref = m.group(1).trim()
+                    .replaceFirst("^sandbox://", "")
+                    .replaceFirst("^workspace/", "");
+            if (!ref.startsWith("felis-stamps/")) {
+                found = ref;
+            }
+        }
+        return found;
+    }
+
+    static boolean isImageOnlyText(String text) {
+        return text == null || text.isEmpty()
+                || "画像が届いたよ".equals(text);
+    }
+
+    /** Fetch a general chat image from the paired cloud
+     *  attachment store, downsampled for a notification.
+     *  Runs on the poll thread; any failure returns null
+     *  and the text notification still goes out. */
+    private static Icon fetchImageIcon(Context context,
+            String ref) {
+        if (ref == null) return null;
+        HttpURLConnection conn = null;
+        try {
+            String url = Routes.felisInboxUrl()
+                    + "/attachment?path="
+                    + java.net.URLEncoder.encode(ref,
+                            StandardCharsets.UTF_8.name());
+            conn = (HttpURLConnection)
+                    new URL(url).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent",
+                    NewsStore.UA);
+            conn.setRequestProperty("Authorization",
+                    "Bearer " + Pairing.bearer(context));
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(8000);
+            if (conn.getResponseCode() != 200) return null;
+            byte[] bytes;
+            try (InputStream in = conn.getInputStream()) {
+                bytes = NewsStore.readAll(in,
+                        8 * 1024 * 1024);
+            }
+            android.graphics.BitmapFactory.Options bounds =
+                    new android.graphics.BitmapFactory
+                            .Options();
+            bounds.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeByteArray(
+                    bytes, 0, bytes.length, bounds);
+            int sample = 1;
+            while (Math.max(bounds.outWidth,
+                    bounds.outHeight) / sample > 1024) {
+                sample *= 2;
+            }
+            android.graphics.BitmapFactory.Options opts =
+                    new android.graphics.BitmapFactory
+                            .Options();
+            opts.inSampleSize = sample;
+            android.graphics.Bitmap bitmap =
+                    android.graphics.BitmapFactory
+                            .decodeByteArray(bytes, 0,
+                                    bytes.length, opts);
+            return bitmap == null ? null
+                    : Icon.createWithBitmap(bitmap);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    /** Image for this message: bundled stamp first, else
+     *  the fetched general image. */
+    private static Icon messageIcon(Context context,
+            String rawText, String stamp) {
+        Icon icon = stampIcon(context, stamp);
+        if (icon != null) return icon;
+        return fetchImageIcon(context, imageRef(rawText));
     }
 
     private static void notifyMessage(
@@ -949,7 +1075,30 @@ final class FelisInbox {
     private static void notifyMessage(
             Context context, String rawText, String route) {
         String text = notificationText(rawText);
-        if (text.isEmpty()) text = "新しいメッセージ";
+        String stamp = stampName(rawText);
+        boolean hasImage = stamp != null
+                || imageRef(rawText) != null;
+        if (hasImage && isImageOnlyText(text)) {
+            // Image right after chat text: pair it with
+            // that text, never a generic "image received"
+            // line (2026-12-29 user request).
+            long at = prefs(context).getLong(
+                    KEY_LAST_NOTIF_AT, 0);
+            String prev = prefs(context).getString(
+                    KEY_LAST_NOTIF_TEXT, "");
+            text = System.currentTimeMillis() - at
+                    < 30 * 60 * 1000L ? prev : "";
+        } else if (!text.isEmpty()
+                && !isImageOnlyText(text)) {
+            prefs(context).edit()
+                    .putString(KEY_LAST_NOTIF_TEXT, text)
+                    .putLong(KEY_LAST_NOTIF_AT,
+                            System.currentTimeMillis())
+                    .apply();
+        }
+        if (text.isEmpty() && !hasImage) {
+            text = "新しいメッセージ";
+        }
         ensureChannel(context);
         Intent open = new Intent(context,
                 FelisNotificationActivity.class);
@@ -960,12 +1109,12 @@ final class FelisInbox {
                 context, 4401, open,
                 PendingIntent.FLAG_UPDATE_CURRENT
                         | PendingIntent.FLAG_IMMUTABLE);
-        String stamp = stampName(rawText);
+        Icon icon = messageIcon(context, rawText, stamp);
         Notification notification = styled(context,
                 new Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_message)
                 .setContentTitle("フェリス")
-                .setContentText(text), text, stamp)
+                .setContentText(text), text, icon)
                 .addAction(replyAction(context, "child", route))
                 .setAutoCancel(true)
                 .setGroup(GROUP_KEY)
@@ -983,7 +1132,7 @@ final class FelisInbox {
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
         if (manager != null) {
-            postGroupSummary(context, manager, text, stamp, route);
+            postGroupSummary(context, manager, text, icon, route);
             manager.notify(NOTIFICATION_ID, notification);
         }
     }
@@ -996,19 +1145,12 @@ final class FelisInbox {
     private static void postGroupSummary(
             Context context, NotificationManager manager) {
         postGroupSummary(context, manager,
-                "新しいメッセージ", null);
+                "新しいメッセージ", null, "main");
     }
 
     private static void postGroupSummary(
             Context context, NotificationManager manager,
-            String text, String stamp) {
-        postGroupSummary(context, manager, text, stamp,
-                "main");
-    }
-
-    private static void postGroupSummary(
-            Context context, NotificationManager manager,
-            String text, String stamp, String route) {
+            String text, Icon icon, String route) {
         Intent open = new Intent(context,
                 FelisNotificationActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
@@ -1020,7 +1162,7 @@ final class FelisInbox {
                                 context, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_stat_message)
                         .setContentTitle("フェリス")
-                        .setContentText(text), text, stamp)
+                        .setContentText(text), text, icon)
                         .addAction(replyAction(context, "summary", route))
                         .setContentIntent(PendingIntent.getActivity(
                                 context, 4401, open,
