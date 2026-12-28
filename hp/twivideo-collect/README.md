@@ -29,6 +29,6 @@ Chromiumウィンドウでやる形（2026-12-22）。ネイティブ停止後
   各ページのスクロール到達
   （steps/scrollTop/scrollHeight/atBottom）は中継結果
   `last.json` の `pages` に残る。
-- 実行タイミングはX自動いいねと同じ枠（6/12/18/20時台に
-  ランダム遅延）。`hp/x-like/scripts/x-session.sh` が
-  収集→いいねの順に実行する。
+- 実行タイミングは1日1回、6時台にランダム遅延
+  （`systemd/twivideo-collect.timer`）。X自動いいね
+  （6/12/18/20時台）とは別枠。

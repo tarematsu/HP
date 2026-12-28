@@ -1,0 +1,5 @@
+[Unit]
+Description=TwiVideo collect small window
+[Service]
+Environment=DISPLAY=:0
+ExecStart=/home/debian/.local/bin/twivideo-window.sh

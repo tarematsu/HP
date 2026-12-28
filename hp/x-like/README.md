@@ -16,8 +16,7 @@ Chromiumウィンドウでやる形（2026-12-22）。
   keep-below廃止）。初回ログイン／チャレンジ対応だけ
   `X_LIKE_KEEP_OPEN=1` で可視の小窓を開いたままにする。
   定時実行ではセッション後に自動で閉じる。
-- `scripts/x-session.sh` — 1回のセッション。先に
-  TwiVideo収集（`hp/twivideo-collect/`）、次に
-  自動いいねを順に実行する（ネイティブ時代の形）。
+- `scripts/x-session.sh` — 1回のセッション。自動いいね
+  のみ実行する（TwiVideo収集は1日1回へ分離済み）。
 - タブレットでは systemd user timer で6/12/18/20時台に
   ランダム遅延付きで起動する（`systemd/` のユニット）。

@@ -1,0 +1,8 @@
+[Unit]
+Description=TwiVideo collect once a day
+[Timer]
+OnCalendar=*-*-* 06:00:00
+RandomizedDelaySec=3600
+Persistent=false
+[Install]
+WantedBy=timers.target
