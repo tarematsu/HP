@@ -87,6 +87,8 @@ final class FelisInbox {
             "pending_notif_window";
     private static final String KEY_DELIVERED_IDS =
             "delivered_notif_ids";
+    private static final String KEY_LAST_NOTIF_ID =
+            "last_notif_id";
     private static final String KEY_LAST_NOTIF_AT =
             "lastNotifAt";
 
@@ -335,7 +337,7 @@ final class FelisInbox {
                                         routeForSpeaker(
                                                 message.optString(
                                                         "speaker")),
-                                        true);
+                                        true, mid);
                             } else {
                                 deliver(context, mid, text,
                                         audioSeq,
@@ -417,7 +419,7 @@ final class FelisInbox {
         if (isAudioOnly(rawText)) return;
         String text = displayText(rawText);
         if (text.isEmpty()) text = "新しいメッセージ";
-        notifyMessage(context, rawText, route);
+        notifyMessage(context, rawText, route, false, id);
         if (!voiceEnabled(context)) return;
         if (voiceChunks > 0 && mergeStreamedVoice(
                 id, voiceChunks)) {
@@ -1284,6 +1286,13 @@ final class FelisInbox {
     private static void notifyMessage(
             Context context, String rawText, String route,
             boolean updateOnly) {
+        notifyMessage(context, rawText, route, updateOnly,
+                "");
+    }
+
+    private static void notifyMessage(
+            Context context, String rawText, String route,
+            boolean updateOnly, String messageId) {
         long now = System.currentTimeMillis();
         String text = notificationText(rawText);
         String stamp = stampName(rawText);
@@ -1306,7 +1315,8 @@ final class FelisInbox {
             boolean pairedPrev = !prev.isEmpty()
                     && freshWithin(lastAt, now,
                             10 * 60 * 1000L);
-            prefs(context).edit()
+            SharedPreferences.Editor pendingEdit =
+                    prefs(context).edit()
                     .putString(KEY_PENDING_STAMP,
                             stamp == null ? "" : stamp)
                     .putString(KEY_PENDING_IMAGE,
@@ -1314,8 +1324,20 @@ final class FelisInbox {
                     .putLong(KEY_PENDING_STAMP_AT, now)
                     .putLong(KEY_PENDING_WINDOW,
                             pairedPrev ? 60 * 1000L
-                                    : 2 * 60 * 1000L)
-                    .commit();
+                                    : 2 * 60 * 1000L);
+            if (pairedPrev && stamp != null) {
+                // Record the stamp as the open reply's
+                // sticky stamp. Without this the final
+                // text segment (every continuation now
+                // renotifies) overwrote the stamp
+                // notification stamp-less: KEY_LAST_NOTIF_
+                // STAMP still held "" from the text
+                // segment (2026-12-29 regression).
+                pendingEdit.putString(KEY_LAST_NOTIF_STAMP,
+                        stamp).putLong(KEY_LAST_NOTIF_AT,
+                        now);
+            }
+            pendingEdit.commit();
             if (pairedPrev) {
                 text = prev;
                 update = true;
@@ -1363,10 +1385,16 @@ final class FelisInbox {
                 // so segments cannot extend it forever).
                 String prevStamp = prefs(context).getString(
                         KEY_LAST_NOTIF_STAMP, "");
+                boolean sameMessage = messageId != null
+                        && !messageId.isEmpty()
+                        && messageId.equals(prefs(context)
+                                .getString(KEY_LAST_NOTIF_ID,
+                                        ""));
                 if (!prevStamp.isEmpty()
                         && freshWithin(lastAt, now,
                                 10 * 60 * 1000L)
-                        && stickyMatch(text, prev)) {
+                        && (sameMessage
+                                || stickyMatch(text, prev))) {
                     stamp = prevStamp;
                     sticky = true;
                     update = true;
@@ -1381,7 +1409,10 @@ final class FelisInbox {
                                 .putString(
                                         KEY_LAST_NOTIF_STAMP,
                                         stamp == null ? ""
-                                                : stamp);
+                                                : stamp)
+                                .putString(KEY_LAST_NOTIF_ID,
+                                        messageId == null
+                                                ? "" : messageId);
                 if (!sticky) {
                     edit.putLong(KEY_LAST_NOTIF_AT, now);
                 }
@@ -1393,6 +1424,7 @@ final class FelisInbox {
                 prefs(context).edit()
                         .remove(KEY_LAST_NOTIF_TEXT)
                         .remove(KEY_LAST_NOTIF_STAMP)
+                        .remove(KEY_LAST_NOTIF_ID)
                         .remove(KEY_LAST_NOTIF_AT)
                         .commit();
             }

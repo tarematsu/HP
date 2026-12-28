@@ -301,6 +301,40 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void stampSurvivesFinalTextSegment()
+            throws Exception {
+        // 2026-12-29 regression: text -> stamp-only ->
+        // final text renotify erased the stamp because
+        // the image segment never recorded sticky state
+        // and the pending window had expired.
+        Class<?>[] sig = {Context.class, String.class};
+        callPrivate("notifyMessage", sig, context(),
+                "本文が先に届いた返信だよ、ゆうき。");
+        callPrivate("notifyMessage", sig, context(),
+                "![ok](sandbox://workspace/"
+                        + "felis-stamps/ok.webp)");
+        Notification child = notifications()
+                .getNotification(FelisInbox.NOTIFICATION_ID);
+        assertNotNull(child.extras.get(
+                Notification.EXTRA_LARGE_ICON));
+        // Expire/consume pending, then final text lands.
+        context().getSharedPreferences("felis-inbox",
+                Context.MODE_PRIVATE).edit()
+                .remove("pending_notif_stamp")
+                .remove("pending_notif_image").commit();
+        callPrivate("notifyMessage", sig, context(),
+                "本文が先に届いた返信だよ、ゆうき。");
+        child = notifications()
+                .getNotification(FelisInbox.NOTIFICATION_ID);
+        assertNotNull(child.extras.get(
+                Notification.EXTRA_LARGE_ICON));
+        Notification summary = notifications()
+                .getNotification(FelisInbox.SUMMARY_ID);
+        assertNotNull(summary.extras.get(
+                Notification.EXTRA_LARGE_ICON));
+    }
+
+    @Test
     public void audioOnlyMessagePostsNoNotification()
             throws Exception {
         // 2026-12-26 user request: delete the
