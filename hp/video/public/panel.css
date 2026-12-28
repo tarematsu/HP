@@ -391,8 +391,8 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   grid-template-columns: var(--card-w) 1fr var(--card-w);
   grid-template-rows: repeat(2, var(--card-h));
   grid-template-areas:
-    "energy . room"
-    "token . weather";
+    "energy mainchat room"
+    "token mainchat weather";
   gap: 1rem;
   align-content: space-between;
 }
@@ -422,6 +422,36 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 #roomCard { grid-area: room; }
 #energyCard { grid-area: energy; }
 #tokenCard { grid-area: token; }
+/* Main chat (2026-12-28 user request): recent main-chat
+   exchange in the centre column, left of Felis. Display
+   only; the dialogue bar below stays hers (chatter/pet). */
+#mainChatCard {
+  grid-area: mainchat;
+  justify-self: start;
+  width: min(27rem, 100%);
+}
+#mainChatLog {
+  flex: 1; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column;
+  justify-content: flex-end; gap: .45rem;
+}
+.mainChatMsg {
+  max-width: 92%; padding: .45rem .7rem;
+  border-radius: .9rem; font-size: .92rem;
+  line-height: 1.5; white-space: pre-wrap;
+  word-break: break-word;
+}
+.mainChatMsg.felis {
+  align-self: flex-start;
+  background: rgb(255 255 255 / .72); color: #26303c;
+  border-bottom-left-radius: .25rem;
+}
+.mainChatMsg.user {
+  align-self: flex-end;
+  background: rgb(43 126 166 / .82); color: #fff;
+  border-bottom-right-radius: .25rem;
+}
+.mainChatMsg.partial { opacity: .75; }
 #tokenCard .tokenBars {
   display: flex; align-items: flex-end; gap: .35rem;
   flex: 1; min-height: 0; margin-top: .4rem;
@@ -521,7 +551,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
     grid-template-columns: 1fr;
     grid-template-rows: none;
     align-content: start;
-    grid-template-areas: "weather" "room" "energy" "token";
+    grid-template-areas: "weather" "room" "energy" "token" "mainchat";
     /* header cluster wraps above the stacked cards */
   }
   header { grid-template-columns: 1fr auto 1fr; }

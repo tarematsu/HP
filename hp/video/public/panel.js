@@ -645,6 +645,71 @@ async function refreshTokenUsage(token) {
   } catch { /* keep the last shown value */ }
 }
 
+// Main chat on the tablet (2026-12-28 user request):
+// recent user/Felis messages from the existing paired
+// history endpoint (R2 only, no D1, no localStorage cache
+// so private text never persists on the kiosk). Sakura /
+// Workers / LLM-jp side lines are not the main chat and
+// stay out; attachment refs, sandbox links and widget
+// tokens never render. Pure for tests.
+export function mainChatMessages(payload) {
+  const byId = new Map();
+  for (const item of list(record(payload).messages)) {
+    const m = record(item);
+    if (m.role !== 'felis' && m.role !== 'user') continue;
+    if (typeof m.text !== 'string') continue;
+    const text = m.text
+      .replace(/\[\[felis-options:[^\]]*\]\]/g, '')
+      .replace(/!\[[^\]]*\]\(sandbox:\/\/[^)]*\)/g, '')
+      .replace(/\[([^\]]*)\]\(sandbox:\/\/[^)]*\)/g, '$1')
+      .replace(/sandbox:\/\/\S+/g, '')
+      .replace(/\[(?:image|file|video|audio):[^\]]*\]/g, '')
+      .replace(/^\s*\[(?:neutral|joy|shy|whisper|surprised|worried|sorrow|sleepy|thinking|anger)\]\s*/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    if (!text) continue;
+    const id = typeof m.id === 'string' && m.id
+      ? `${m.role}:${m.id}` : `${m.role}:${m.ts}:${text}`;
+    byId.set(id, {
+      role: m.role,
+      text: text.length > 300 ? `${text.slice(0, 300)}…` : text,
+      ts: num(m.ts) ?? 0,
+      partial: m.partial === true,
+    });
+  }
+  return [...byId.values()]
+    .sort((a, b) => a.ts - b.ts)
+    .slice(-8);
+}
+let mainChatStamp = '';
+function renderMainChat(payload) {
+  const log = document.getElementById('mainChatLog');
+  if (!log) return;
+  const messages = mainChatMessages(payload);
+  const stamp = messages
+    .map((m) => `${m.role}:${m.ts}:${m.text.length}`).join('|');
+  if (stamp === mainChatStamp) return;
+  mainChatStamp = stamp;
+  log.textContent = '';
+  for (const m of messages) {
+    const el = document.createElement('div');
+    el.className = `mainChatMsg ${m.role}`
+      + (m.partial ? ' partial' : '');
+    el.textContent = m.text;
+    log.append(el);
+  }
+}
+async function refreshMainChat(token) {
+  if (!token) return;
+  try {
+    const response = await fetch('/v1/felis-inbox/history', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) return;
+    renderMainChat(await response.json());
+  } catch { /* keep the last shown exchange */ }
+}
+
 function setFreshness(fetchedAt, note) {
   const node = document.getElementById('freshness');
   if (!fetchedAt) { node.textContent = note ?? ''; return; }
@@ -764,6 +829,10 @@ function init() {
   refresh(state);
   refreshTokenUsage(token);
   refreshRoomHistory(token);
+  refreshMainChat(token);
+  setInterval(() => {
+    if (!document.hidden) refreshMainChat(token);
+  }, 6000);
   setInterval(() => {
     if (!document.hidden) {
       refresh(state);

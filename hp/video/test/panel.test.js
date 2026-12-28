@@ -7,6 +7,7 @@ import {
   estimateYen,
   jstDateKey,
   latestEnvironment,
+  mainChatMessages,
   roomHistory72,
   weatherSymbol,
   yen,
@@ -99,8 +100,8 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
     assert.doesNotMatch(html, new RegExp(gone), gone);
     assert.doesNotMatch(css, new RegExp(gone), gone);
   }
-  assert.match(css, /"energy \. room"/);
-  assert.match(css, /"token \. weather"/);
+  assert.match(css, /"energy mainchat room"/);
+  assert.match(css, /"token mainchat weather"/);
   assert.match(css, /--card-w: 22rem;/);
   assert.match(css, /grid-template-columns: var\(--card-w\) 1fr var\(--card-w\);/);
   assert.doesNotMatch(html, /chatNamePlate/);
@@ -215,4 +216,19 @@ test('room history keeps the last 72 hours, sorted', () => {
   assert.equal(points.length, 2);
   assert.equal(points[0].co2, 800);
   assert.equal(points[1].temperature, 21);
+});
+
+test('main chat card shows recent main-chat exchange only', () => {
+  assert.match(html, /id="mainChatCard"/);
+  assert.match(css, /#mainChatCard \{[^}]*grid-area: mainchat/s);
+  const messages = mainChatMessages({ messages: [
+    { role: 'user', id: 'u1', text: 'おにぎり食べる', ts: 1 },
+    { role: 'sakura', id: 's1', text: '出さない', ts: 2 },
+    { role: 'workers', id: 'w1', text: '出さない', ts: 3 },
+    { role: 'felis', id: 'f1', ts: 4,
+      text: 'いいね [画像](sandbox://workspace/x.png) sandbox://workspace/y.png' },
+    { role: 'felis', id: 'f1', text: 'いいね、ゆっくりね', ts: 4 },
+  ] });
+  assert.deepEqual(messages.map((m) => m.text),
+    ['おにぎり食べる', 'いいね、ゆっくりね']);
 });
