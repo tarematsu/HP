@@ -5928,6 +5928,18 @@ final class NewsStore {
             String balanceAsOf) {
         if (card == null) return 0;
         long total = Math.max(0, card.optLong("monthTotalYen", 0));
+        // Stale card month whose debit day is already
+        // on/before the balance date: that debit is inside
+        // the bank balance, so the month total is no longer
+        // unpaid debt (double-subtract otherwise).
+        if (total > 0 && balanceAsOf != null
+                && balanceAsOf.length() == 10) {
+            String due = cardDueDate(card.optString("month"));
+            if (!due.isEmpty()
+                    && due.compareTo(balanceAsOf) <= 0) {
+                total = 0;
+            }
+        }
         boolean prevUnpaid = now > 0 && saneTimestamp(
                 cardUpdatedAtMs(card), now) > 0
                 && olivePrevMonthStillUnpaid(card, now);
@@ -7126,8 +7138,16 @@ final class NewsStore {
             String cardBalanceDay = balanceAsOf != null
                     && balanceAsOf.length() == 10
                     ? balanceAsOf : snapshotDay;
+            // Show the prev-month debit while it is still
+            // ahead of the balance date, and keep it as a
+            // 支払い済み row for the rest of its month once
+            // the balance date passes it (aggregation's paid
+            // row alone vanished on re-aggregation when the
+            // scheduled debit rolled to next month).
             if (prevAmount > 0
-                    && prevDue.compareTo(cardBalanceDay) >= 0) {
+                    && (prevDue.compareTo(cardBalanceDay) >= 0
+                        || prevDue.substring(0, 7).equals(
+                                snapshotDay.substring(0, 7)))) {
                 JSONObject payment = new JSONObject();
                 payment.put("name", "Oliveカード");
                 payment.put("amount", prevAmount);
@@ -7180,9 +7200,13 @@ final class NewsStore {
         if (paidPayments != null) {
             java.util.Set<String> scheduled = new java.util.HashSet<>();
             for (JSONObject payment : payments) {
+                // Name+date only: the scheduled amount can
+                // differ from the actual debit (estimate vs
+                // settled), and listing both double-counts
+                // the group total. The scheduled row is
+                // marked paid by the balance-day repair.
                 scheduled.add(payment.optString("name") + "|"
-                        + payment.optString("date") + "|"
-                        + payment.optLong("amount", 0));
+                        + payment.optString("date"));
             }
             for (int i = 0; i < paidPayments.length(); i++) {
                 JSONObject entry = paidPayments.optJSONObject(i);
@@ -7194,8 +7218,7 @@ final class NewsStore {
                         || date.isEmpty()) continue;
                 // Never double-list a payment that is still
                 // also scheduled for the same date/amount.
-                if (scheduled.contains(name + "|" + date + "|"
-                        + amount)) continue;
+                if (scheduled.contains(name + "|" + date)) continue;
                 JSONObject payment = new JSONObject();
                 payment.put("name", name);
                 payment.put("amount", amount);

@@ -6226,6 +6226,53 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void debitAuditRegressions() throws Exception {
+        // 残高日を過ぎても Olive 前月分は当月中は支払い済み行で残る。
+        long dec29 = epoch(2026, 12, 29);
+        java.util.Map<String, Long> banks =
+                new java.util.HashMap<>();
+        banks.put("ゆうちょ銀行", 25717L);
+        banks.put("三井住友銀行", 52L);
+        org.json.JSONArray payments = NewsStore.buildAssetPayments(
+                new org.json.JSONArray(),
+                new org.json.JSONArray(),
+                new org.json.JSONObject(
+                        "{\"monthTotalYen\":54875,"
+                        + "\"month\":\"2026-12\","
+                        + "\"prevMonthTotalYen\":4648,"
+                        + "\"prevMonth\":\"2026-11\"}"),
+                banks, dec29, new org.json.JSONArray(),
+                new org.json.JSONArray(
+                        "[{\"name\":\"Oliveカード\","
+                        + "\"amountYen\":4648,"
+                        + "\"date\":\"2026-12-28\","
+                        + "\"bank\":\"三井住友銀行\"}]"),
+                new org.json.JSONArray(), "2026-12-29");
+        int oliveDec28 = 0;
+        for (int i = 0; i < payments.length(); i++) {
+            org.json.JSONObject row = payments.optJSONObject(i);
+            if ("2026-12-28".equals(row.optString("date"))
+                    && "Oliveカード".equals(row.optString("name"))) {
+                oliveDec28++;
+                assertTrue(row.optBoolean("paid"));
+                assertEquals("支払い済み",
+                        row.optString("statusText"));
+            }
+        }
+        assertEquals(1, oliveDec28);
+        // 古い当月分 (期日<=残高日) は未払負債に数えない。
+        org.json.JSONObject stale = new org.json.JSONObject(
+                "{\"monthTotalYen\":4648,\"month\":\"2026-11\","
+                + "\"prevMonthTotalYen\":0,"
+                + "\"prevMonth\":\"2026-10\","
+                + "\"updatedAt\":\"2026-12-29T00:00:00.000Z\"}");
+        assertTrue(NewsStore.oliveNormalUnpaidYen(
+                stale, dec29, "2026-12-29") == 0);
+        assertTrue(NewsStore.oliveNormalUnpaidYen(
+                stale, dec29, "2026-12-27") == -4648);
+    }
+
+    @Test
     public void comprehensiveAuditRegressions() throws Exception {
         // Olive 26th on Saturday debits the next business day;
         // prev month stays unpaid through that day.
