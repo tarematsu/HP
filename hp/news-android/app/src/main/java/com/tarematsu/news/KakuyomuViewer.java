@@ -1193,6 +1193,9 @@ final class KakuyomuViewer {
     private ScrollView episodeScrollView;
     private int workScrollY;
     private int episodeScrollY;
+    // Pull-down to the previous episode starts at its
+    // very bottom (continuing upward), not the top.
+    private boolean episodeStartAtBottom;
     private long lastScrollSaveAt;
     // Where the Web fallback returns to (the page that
     // opened it), instead of always dumping to the list.
@@ -1272,6 +1275,19 @@ final class KakuyomuViewer {
             }
         }
         return 0;
+    }
+
+    private void scrollToBottom(ScrollView scroll,
+                                View content) {
+        // Double post: layout must finish before the
+        // content height is final.
+        scroll.post(() -> scroll.post(() -> {
+            int max = Math.max(0, content.getHeight()
+                    - scroll.getHeight());
+            scroll.scrollTo(0, max);
+            episodeScrollY = max;
+            persistEpisodeScroll();
+        }));
     }
 
     private static void restoreScroll(ScrollView scroll, int y) {
@@ -4086,6 +4102,14 @@ final class KakuyomuViewer {
 
     private void openEpisode(String workId, String episodeId,
             boolean force, boolean restoreSaved) {
+        openEpisode(workId, episodeId, force, restoreSaved,
+                false);
+    }
+
+    private void openEpisode(String workId, String episodeId,
+            boolean force, boolean restoreSaved,
+            boolean startAtBottom) {
+        episodeStartAtBottom = startAtBottom;
         captureScroll();
         if (currentEpisode == null
                 || !workId.equals(currentEpisode.workId)
@@ -4270,38 +4294,6 @@ final class KakuyomuViewer {
         content.addView(body);
         animateIn(body, 1);
 
-        LinearLayout actions = row();
-        actions.setPadding(0, dp(40), 0, dp(8));
-        actions.addView(actionCell("♡", "応援", v -> support(episode)));
-        actions.addView(actionCell("✎", "コメント",
-                v -> showWeb(episodeUrl(
-                        episode.workId, episode.episodeId))));
-        actions.addView(actionCell("◇", "ギフト",
-                v -> showWeb(episodeUrl(
-                        episode.workId, episode.episodeId))));
-        actions.addView(actionCell("↗", "共有",
-                v -> shareUrl(episodeUrl(
-                        episode.workId, episode.episodeId))));
-        for (int i = 0; i < actions.getChildCount(); i++) {
-            animatePop(actions.getChildAt(i), i);
-            pressScale(actions.getChildAt(i));
-        }
-        content.addView(actions);
-        content.addView(divider());
-        LinearLayout counts = row();
-        counts.setPadding(0, dp(14), 0, dp(14));
-        if (!episode.supportCount.isEmpty()) {
-            counts.addView(tv(episode.supportCount + " 件の応援",
-                    14, GRAY, false));
-        }
-        if (!episode.commentCount.isEmpty()) {
-            TextView comments = tv(
-                    episode.commentCount + " 件のコメント",
-                    14, GRAY, false);
-            comments.setPadding(dp(24), 0, 0, 0);
-            counts.addView(comments);
-        }
-        content.addView(counts);
         if (!episode.nextId.isEmpty()) {
             LinearLayout next = col();
             next.setBackgroundColor(BG2);
@@ -4319,17 +4311,8 @@ final class KakuyomuViewer {
             next.addView(nextLabel);
             TextView nextTitle = tv(episode.nextTitle, 16, GRAY, false);
             nextTitle.setGravity(Gravity.CENTER);
-            nextTitle.setPadding(0, dp(6), 0, dp(10));
+            nextTitle.setPadding(0, dp(6), 0, 0);
             next.addView(nextTitle);
-            TextView arrow = tv("↓", 20, GRAY, false);
-            arrow.setGravity(Gravity.CENTER);
-            next.addView(arrow);
-            arrow.animate().translationY(dp(6))
-                    .setDuration(420).setStartDelay(500)
-                    .withEndAction(() -> arrow.animate()
-                            .translationY(0).setDuration(420)
-                            .start())
-                    .start();
             pressScale(next);
             next.setOnClickListener(v -> openEpisode(
                     episode.workId, episode.nextId));
@@ -4377,7 +4360,8 @@ final class KakuyomuViewer {
         scroll.pullPrevEpisode = prevTarget.isEmpty()
                 ? null
                 : () -> openEpisode(
-                        episode.workId, prevTarget);
+                        episode.workId, prevTarget,
+                        false, false, true);
         scroll.overscrollNext = nextTarget.isEmpty()
                 ? null
                 : () -> openEpisode(
@@ -4396,7 +4380,12 @@ final class KakuyomuViewer {
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         0, 1f));
-        restoreScroll(scroll, episodeScrollY);
+        if (episodeStartAtBottom) {
+            episodeStartAtBottom = false;
+            scrollToBottom(scroll, content);
+        } else {
+            restoreScroll(scroll, episodeScrollY);
+        }
         if (reflect) reflectViewToAccount(root, episode);
         ((MainActivity) activity).setContentViewWithInsets(root);
     }
