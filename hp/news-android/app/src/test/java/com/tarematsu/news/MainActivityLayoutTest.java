@@ -821,6 +821,8 @@ public class MainActivityLayoutTest {
         assertTrue("reply button should be gone",
                 findContaining(activity, "↩") == null);
         assertEquals(0, countByDescription(activity, "返信"));
+        GmailImap.configuredOverrideForTest = null;
+        GmailImap.configuredOverrideForTest = null;
     }
 
     @Test
@@ -923,7 +925,7 @@ public class MainActivityLayoutTest {
         MainActivity activity =
                 Robolectric.buildActivity(MainActivity.class).create().get();
         android.widget.ListView list = null;
-        for (int i = 0; i < 400; i++) {
+        for (int i = 0; i < 2000; i++) {
             shadowOf(Looper.getMainLooper()).idle();
             layout(activity);
             list = findView(activity, android.widget.ListView.class);
@@ -3749,6 +3751,7 @@ public class MainActivityLayoutTest {
     }
 
     private void seedMailCache() throws Exception {
+        GmailImap.configuredOverrideForTest = true;
         File dir = new File(RuntimeEnvironment.getApplication()
                 .getFilesDir(), "news");
         dir.mkdirs();

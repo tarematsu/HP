@@ -74,7 +74,14 @@ final class GmailImap {
     private static volatile int configuredGeneration = -1;
     private static volatile boolean configuredCache;
 
+    // Test seam: AndroidKeyStore is unavailable on the JVM,
+    // so tests cannot save real credentials to reach the
+    // configured state. Null in production.
+    static volatile Boolean configuredOverrideForTest;
+
     static boolean isConfigured(Context context) {
+        Boolean override = configuredOverrideForTest;
+        if (override != null) return override;
         int generation = ACCOUNT_GENERATION.get();
         if (generation == configuredGeneration) {
             return configuredCache;
