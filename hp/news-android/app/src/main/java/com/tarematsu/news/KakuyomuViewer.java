@@ -333,6 +333,32 @@ final class KakuyomuViewer {
         return continueIndex >= 0 ? continueIndex : -1;
     }
 
+    /** TOC title for an episode id, or "". The 目次 row the
+     *  user tapped and the opened episode must show the
+     *  same title; the episode page heading parse can pick
+     *  a neighbouring heading, so the TOC wins. */
+    static String tocTitleFor(Work work, String episodeId) {
+        if (work == null || episodeId == null) return "";
+        for (Episode e : work.episodes) {
+            if (episodeId.equals(e.id)) return e.title;
+        }
+        return "";
+    }
+
+    /** Continue target: the on-device mid-page position
+     *  wins over the account 続き link, which points at
+     *  the next unread episode and made 続きから読む feel
+     *  like 次話から読む. Account is only a fallback. */
+    static String continueTargetId(String deviceEpisodeId,
+                                   String accountEpisodeId) {
+        if (deviceEpisodeId != null
+                && !deviceEpisodeId.isEmpty()) {
+            return deviceEpisodeId;
+        }
+        return accountEpisodeId == null
+                ? "" : accountEpisodeId;
+    }
+
     /**
      * しおり index derived from the account unread count,
      * for when no continue episode id matches the 目次
@@ -1026,6 +1052,7 @@ final class KakuyomuViewer {
     private ScrollView episodeScrollView;
     private int workScrollY;
     private int episodeScrollY;
+    private long lastScrollSaveAt;
     // Where the Web fallback returns to (the page that
     // opened it), instead of always dumping to the list.
     private Page webReturnPage = Page.LIST;
@@ -1065,7 +1092,45 @@ final class KakuyomuViewer {
         } else if (page == Page.EPISODE
                 && episodeScrollView != null) {
             episodeScrollY = episodeScrollView.getScrollY();
+            persistEpisodeScroll();
         }
+    }
+
+    /** Save the mid-page reading position (scroll Y) into
+     *  the continue entry, so leaving mid-episode and
+     *  pressing 続きから読む returns to the same place in
+     *  the same episode, not the next one. */
+    private void persistEpisodeScroll() {
+        if (currentEpisode == null) return;
+        JSONArray entries = continueEntries();
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.optJSONObject(i);
+            if (entry != null && currentEpisode.workId.equals(
+                    entry.optString("workId"))
+                    && currentEpisode.episodeId.equals(
+                            entry.optString("episodeId"))) {
+                try {
+                    entry.put("scrollY", episodeScrollY);
+                } catch (Exception ignored) { }
+                KeystoreCrypto.saveSecret(prefs(), "continue",
+                        entries.toString(), CRYPTO);
+                return;
+            }
+        }
+    }
+
+    private int savedScrollY(String workId, String episodeId) {
+        JSONArray entries = continueEntries();
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.optJSONObject(i);
+            if (entry != null
+                    && workId.equals(entry.optString("workId"))
+                    && episodeId.equals(
+                            entry.optString("episodeId"))) {
+                return Math.max(0, entry.optInt("scrollY", 0));
+            }
+        }
+        return 0;
     }
 
     private static void restoreScroll(ScrollView scroll, int y) {
@@ -1221,7 +1286,9 @@ final class KakuyomuViewer {
     boolean onBackPressed() {
         switch (page) {
             case EPISODE:
+                captureScroll();
                 if (currentWork != null) {
+                    workScrollY = 0;
                     showWork(currentWork, false);
                 } else {
                     showList();
@@ -2370,12 +2437,11 @@ final class KakuyomuViewer {
                             ViewGroup.LayoutParams.WRAP_CONTENT);
             readParams.leftMargin = dp(10);
             read.setOnClickListener(v -> {
-                if (!work.continueEpisodeId.isEmpty()) {
-                    openEpisode(work.id,
-                            work.continueEpisodeId);
-                } else if (started
-                        && !deviceEpisodeId.isEmpty()) {
-                    openEpisode(work.id, deviceEpisodeId);
+                String target = continueTargetId(
+                        deviceEpisodeId,
+                        work.continueEpisodeId);
+                if (started && !target.isEmpty()) {
+                    openEpisode(work.id, target, false, true);
                 } else {
                     openWork(work.id, work);
                 }
@@ -3611,13 +3677,16 @@ final class KakuyomuViewer {
         // device history still holds a seeded first
         // episode), derive the しおり from the unread count
         // so the greying still shows.
-        int continueIdx = Math.max(
-                continueIndex(work.episodes,
-                        work.continueEpisodeId, deviceEpisodeId),
-                unreadBookmarkIndex(work.unread,
-                        work.status.isEmpty()
-                                ? work.meta : work.status,
-                        work.episodes.size()));
+        int deviceIdx = continueIndex(work.episodes,
+                deviceEpisodeId);
+        int continueIdx = deviceIdx >= 0 ? deviceIdx
+                : Math.max(
+                        continueIndex(work.episodes,
+                                work.continueEpisodeId),
+                        unreadBookmarkIndex(work.unread,
+                                work.status.isEmpty()
+                                        ? work.meta : work.status,
+                                work.episodes.size()));
         boolean started = workStarted(continueIdx,
                 work.continueEpisodeId, deviceEpisodeId,
                 work.unread,
@@ -3726,6 +3795,7 @@ final class KakuyomuViewer {
         tocLine.animate().scaleX(1f).setDuration(320)
                 .setStartDelay(120).start();
         int lastReadIdx = lastReadIndex(continueIdx);
+        View[] bookmarkCell = new View[1];
         for (int i = 0; i < work.episodes.size(); i++) {
             Episode episode = work.episodes.get(i);
             // Read episodes (up to and including the しおり)
@@ -3762,6 +3832,7 @@ final class KakuyomuViewer {
                 titleRow.addView(dot, dotParams);
             }
             cell.addView(titleRow);
+            if (i == lastReadIdx) bookmarkCell[0] = cell;
             cell.setOnClickListener(
                     v -> openEpisode(work.id, episode.id));
             pressScale(cell);
@@ -3787,6 +3858,15 @@ final class KakuyomuViewer {
             restoreScroll(scroll, workScrollY);
         }
         restoreWorkScrollOnce = false;
+        // Mid-reading work: place the 目次 at the bookmark
+        // row instead of the top, unless the user already
+        // scrolled somewhere themselves.
+        if (workScrollY == 0 && bookmarkCell[0] != null
+                && lastReadIdx > 0) {
+            View cell = bookmarkCell[0];
+            scroll.post(() -> scroll.scrollTo(0,
+                    Math.max(0, cell.getTop() - dp(160))));
+        }
 
         LinearLayout actions = row();
         actions.setGravity(Gravity.CENTER_VERTICAL);
@@ -3815,22 +3895,19 @@ final class KakuyomuViewer {
             // account position when it is not in the list.
             // New: the first episode.
             String episodeId = "";
-            if (started && continueIdx > 0) {
-                episodeId = work.episodes.get(continueIdx).id;
-            } else if (started
-                    && !work.continueEpisodeId.isEmpty()) {
-                episodeId = work.continueEpisodeId;
-            } else if (started) {
-                // Account position unknown: the on-device
-                // history position still counts.
-                episodeId = deviceEpisodeId;
+            if (started) {
+                episodeId = continueTargetId(deviceEpisodeId,
+                        continueIdx >= 0
+                                ? work.episodes
+                                        .get(continueIdx).id
+                                : work.continueEpisodeId);
             }
             if (episodeId.isEmpty()
                     && !work.episodes.isEmpty()) {
                 episodeId = work.episodes.get(0).id;
             }
             if (!episodeId.isEmpty()) {
-                openEpisode(work.id, episodeId);
+                openEpisode(work.id, episodeId, false, true);
             }
         });
         pressScale(read);
@@ -3856,11 +3933,17 @@ final class KakuyomuViewer {
 
     private void openEpisode(String workId, String episodeId,
             boolean force) {
+        openEpisode(workId, episodeId, force, false);
+    }
+
+    private void openEpisode(String workId, String episodeId,
+            boolean force, boolean restoreSaved) {
         captureScroll();
         if (currentEpisode == null
                 || !workId.equals(currentEpisode.workId)
                 || !episodeId.equals(currentEpisode.episodeId)) {
-            episodeScrollY = 0;
+            episodeScrollY = restoreSaved
+                    ? savedScrollY(workId, episodeId) : 0;
         }
         EpisodePage cached = episodeCache.get(
                 episodeCacheKey(workId, episodeId));
@@ -3981,6 +4064,11 @@ final class KakuyomuViewer {
                              boolean reflect) {
         page = Page.EPISODE;
         currentEpisode = episode;
+        // 目次 row title wins so the opened episode title
+        // always matches the row that was displayed.
+        String tocTitle = tocTitleFor(currentWork,
+                episode.episodeId);
+        if (!tocTitle.isEmpty()) episode.title = tocTitle;
         if (!episode.body.isEmpty()) {
             episodeCache.put(episodeCacheKey(
                     episode.workId, episode.episodeId), episode);
@@ -4118,6 +4206,15 @@ final class KakuyomuViewer {
                 : () -> openEpisode(
                         episode.workId, episode.nextId);
         episodeScrollView = scroll;
+        scroll.setOnScrollChangeListener(
+                (v, x, y, ox, oy) -> {
+                    episodeScrollY = y;
+                    long now = System.currentTimeMillis();
+                    if (now - lastScrollSaveAt > 1000) {
+                        lastScrollSaveAt = now;
+                        persistEpisodeScroll();
+                    }
+                });
         root.addView(pullWrap(scroll),
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -4706,6 +4803,8 @@ final class KakuyomuViewer {
             entry.put("workTitle", workTitle);
             entry.put("episodeId", episode.episodeId);
             entry.put("episodeTitle", episode.title);
+            entry.put("scrollY", savedScrollY(
+                    episode.workId, episode.episodeId));
             entry.put("updatedAt", System.currentTimeMillis());
             next.put(entry);
             for (int i = 0; i < old.length()

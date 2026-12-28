@@ -5621,6 +5621,21 @@ public class MainActivityLayoutTest {
         assertEquals(-1, KakuyomuViewer.continueIndex(
                 toc, "", "999999"));
         assertEquals(-1, KakuyomuViewer.lastReadIndex(-1));
+        // Continue target: device mid-page position wins
+        // over the account next-unread link; TOC title is
+        // the opened episode title.
+        assertEquals("1001", KakuyomuViewer.continueTargetId(
+                "1001", "1002"));
+        assertEquals("1002", KakuyomuViewer.continueTargetId(
+                "", "1002"));
+        assertEquals("", KakuyomuViewer.continueTargetId(
+                "", ""));
+        assertEquals(toc.get(1).title,
+                KakuyomuViewer.tocTitleFor(
+                        KakuyomuViewer.parseWork(workHtml, "111"),
+                        secondId));
+        assertEquals("", KakuyomuViewer.tocTitleFor(
+                null, secondId));
         // しおり derived from the unread count when no
         // continue id matches the 目次: unread episodes sit
         // after the しおり, so 未読37話 of 38 puts it on the
