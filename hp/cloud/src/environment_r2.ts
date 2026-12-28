@@ -422,8 +422,9 @@ async function archiveEnvironmentDays(
           }
         } catch { /* corrupt archive: window points still land */ }
         for (const stored of buckets) {
-          const point = historyPoint(stored);
-          byTime.set(point.t, point);
+          byTime.set(stored.bucketAt, {
+            ...historyPoint(stored), t: stored.bucketAt,
+          } as EnvironmentHistoryPoint);
         }
         const body = JSON.stringify({
           schemaVersion: 1,
