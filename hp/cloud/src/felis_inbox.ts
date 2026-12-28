@@ -273,15 +273,31 @@ async function pollRefresh<T>(
   }
 }
 
-async function loadState(
+interface LoadedState {
+  state: FelisInboxState;
+  etag: string | null;
+  exists: boolean;
+}
+
+/** Strict load for write paths (2026-12-29 audit): a
+ *  transient R2 get/parse failure must fail the write,
+ *  never fall back to an empty state that the persist
+ *  then writes over the rolling window + archive tail.
+ *  Read paths keep the lenient loadState below. */
+async function loadStateEtag(
   env: Env, key: string = KEY,
-): Promise<FelisInboxState> {
-  if (!env.DATA_BUCKET) return { seq: 0, messages: [] };
-  try {
-    const object = await env.DATA_BUCKET.get(key);
-    if (!object) return { seq: 0, messages: [] };
-    const parsed = JSON.parse(await object.text()) as
-      Partial<FelisInboxState>;
+): Promise<LoadedState> {
+  if (!env.DATA_BUCKET) {
+    return { state: { seq: 0, messages: [] },
+      etag: null, exists: false };
+  }
+  const object = await env.DATA_BUCKET.get(key);
+  if (!object) {
+    return { state: { seq: 0, messages: [] },
+      etag: null, exists: false };
+  }
+  const parsed = JSON.parse(await object.text()) as
+    Partial<FelisInboxState>;
     const messages = Array.isArray(parsed.messages)
       ? parsed.messages.filter(m => m
           && typeof m.seq === "number"
@@ -295,14 +311,48 @@ async function loadState(
           && typeof m.id === "string"
           && typeof m.text === "string")
       : undefined;
-    return {
+  return {
+    state: {
       seq: typeof parsed.seq === "number" ? parsed.seq : 0,
       messages,
       ...(archivePending ? { archivePending } : {}),
-    };
+    },
+    etag: typeof object.etag === "string"
+      ? object.etag : null,
+    exists: true,
+  };
+}
+
+async function loadState(
+  env: Env, key: string = KEY,
+): Promise<FelisInboxState> {
+  try {
+    return (await loadStateEtag(env, key)).state;
   } catch {
     return { seq: 0, messages: [] };
   }
+}
+
+/** Archive copies redact secret-looking tokens (the
+ *  rolling state keeps the raw text for the app; the
+ *  forever archive must not preserve a pasted token).
+ *  Narrow patterns so ordinary text/hashes survive. */
+export function redactArchiveText(text: string): string {
+  return text
+    .replace(/\b(?:sk|ghp|gho|ghu|ghs|ghr|github_pat|xox[baprs]|AKIA)[-_A-Za-z0-9]{8,}/g,
+      "[redacted]")
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/g,
+      "$1[redacted]")
+    .replace(/((?:password|passwd|token|api[_-]?key|secret|パスワード|トークン)\s*[:=：]\s*)\S+/gi,
+      "$1[redacted]")
+    .replace(/\b(?=[A-Za-z0-9_-]{32,}\b)(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_-]+\b/g,
+      "[redacted]");
+}
+
+function archiveCopy(
+  m: FelisInboxMessage,
+): FelisInboxMessage {
+  return { ...m, text: redactArchiveText(m.text) };
 }
 
 /** Queue one message for the full-log archive and
@@ -314,40 +364,119 @@ async function loadState(
  *  persist (bounded by the rolling window growth). */
 async function persistState(
   env: Env, key: string, side: string,
-  state: FelisInboxState,
+  initial: FelisInboxState,
   changed?: FelisInboxMessage,
+  loaded?: { etag: string | null; exists: boolean },
+  archiveChanged = true,
 ): Promise<void> {
   if (!env.DATA_BUCKET) return;
-  if (!state.archivePending) {
-    state.archivePending = state.messages.map(m => ({ ...m }));
-  } else if (changed) {
-    const at = state.archivePending.findIndex(
-      m => m.id === changed.id);
-    if (at >= 0) state.archivePending[at] = { ...changed };
-    else state.archivePending.push({ ...changed });
-  }
-  while (state.archivePending.length >= CHAT_LOG_BATCH) {
-    const batch = state.archivePending.slice(0, CHAT_LOG_BATCH);
-    const day = new Date(batch[0]?.ts || Date.now())
-      .toISOString().slice(0, 10);
-    const stamp = new Date().toISOString()
-      .replace(/[-:]/g, "").replace(".", "");
-    const rand = Math.random().toString(36).slice(2, 8);
-    try {
-      await env.DATA_BUCKET.put(
-        CHAT_LOG_PREFIX + side + "/" + day + "/batch-"
-          + stamp + "-" + batch.length + "-" + rand + ".json",
-        JSON.stringify(batch),
-        { httpMetadata: { contentType: "application/json" } });
-    } catch {
-      break;
+  let state = initial;
+  let etag = loaded?.etag ?? null;
+  let exists = loaded?.exists ?? true;
+  // CAS loop (2026-12-29 audit): the state object is
+  // read-modify-write, so two concurrent posts (main
+  // final + Workers chatter, phone reply + main echo,
+  // relay claim) used to overwrite each other, losing
+  // the message and its archive-pending entry. The
+  // conditional put detects the race; the loser reloads
+  // and re-applies only its changed message, so neither
+  // side is lost. Archive batch puts precede the state
+  // put, so a conflict retry can duplicate a batch,
+  // never lose one. Mocks without etag/onlyIf support
+  // return undefined and count as stored.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (!state.archivePending) {
+      state.archivePending = state.messages
+        .map(archiveCopy);
+    } else if (changed && archiveChanged) {
+      const at = state.archivePending.findIndex(
+        m => m.id === changed.id);
+      if (at >= 0) {
+        state.archivePending[at] = archiveCopy(changed);
+      } else {
+        state.archivePending.push(archiveCopy(changed));
+      }
     }
-    state.archivePending = state.archivePending
-      .slice(CHAT_LOG_BATCH);
+    while (state.archivePending.length >= CHAT_LOG_BATCH) {
+      const batch = state.archivePending
+        .slice(0, CHAT_LOG_BATCH);
+      const day = new Date(batch[0]?.ts || Date.now())
+        .toISOString().slice(0, 10);
+      const stamp = new Date().toISOString()
+        .replace(/[-:]/g, "").replace(".", "");
+      const rand = Math.random().toString(36).slice(2, 8);
+      try {
+        await env.DATA_BUCKET.put(
+          CHAT_LOG_PREFIX + side + "/" + day + "/batch-"
+            + stamp + "-" + batch.length + "-" + rand
+            + ".json",
+          JSON.stringify(batch),
+          { httpMetadata: {
+              contentType: "application/json" } });
+      } catch {
+        break;
+      }
+      state.archivePending = state.archivePending
+        .slice(CHAT_LOG_BATCH);
+    }
+    const stored = await env.DATA_BUCKET.put(
+      key, JSON.stringify(state), {
+        httpMetadata: { contentType: "application/json" },
+        ...(etag ? { onlyIf: { etagMatches: etag } }
+          : exists ? {}
+          : { onlyIf: { etagDoesNotMatch: "*" } }),
+      });
+    if (stored !== null) return;
+    if (!changed || attempt === 4) break;
+    const fresh = await loadStateEtag(env, key);
+    state = fresh.state;
+    etag = fresh.etag;
+    exists = fresh.exists;
+    const prevSeq = changed.seq;
+    const target = state.messages.find(
+      m => m.id === changed.id);
+    if (target) {
+      target.text = changed.text.length > target.text.length
+        ? mergeAttachmentRefs(changed.text, target.text)
+        : mergeAttachmentRefs(target.text, changed.text);
+      for (const field of ["audio", "voiceChunks",
+          "speaker", "origin", "mode", "claimedBy",
+          "claimTs"] as const) {
+        if (changed[field] !== undefined) {
+          (target as unknown as Record<string, unknown>)[field] =
+            changed[field];
+        }
+      }
+      if (changed.renotify && !target.renotify) {
+        state.seq += 1;
+        target.seq = state.seq;
+        target.renotify = true;
+        state.messages.sort((a, b) => a.seq - b.seq);
+      }
+      Object.assign(changed, target);
+    } else {
+      state.seq += 1;
+      changed.seq = state.seq;
+      state.messages.push({ ...changed });
+      state.messages = state.messages
+        .slice(-MAX_MESSAGES);
+    }
+    if (changed.audio && changed.seq !== prevSeq) {
+      // Whole-clip audio is keyed by seq; follow the
+      // reassignment so the clip is not orphaned.
+      try {
+        const clip = await env.DATA_BUCKET.get(
+          `felis-inbox/audio/${prevSeq}.wav`);
+        if (clip) {
+          await env.DATA_BUCKET.put(
+            `felis-inbox/audio/${changed.seq}.wav`,
+            clip.body,
+            { httpMetadata: { contentType: "audio/wav" } });
+        }
+      } catch { /* text record stands without clip */ }
+    }
   }
-  await env.DATA_BUCKET.put(key, JSON.stringify(state), {
-    httpMetadata: { contentType: "application/json" },
-  });
+  throw new Error("felis-inbox state conflict");
 }
 
 // Attachment refs ride inside message text. Longest-wins
@@ -677,7 +806,14 @@ export async function receiveFelisInbox(
     }
     return json({ ok: true, partial: true });
   }
-  const state = await loadState(env);
+  let loaded: LoadedState;
+  try {
+    loaded = await loadStateEtag(env);
+  } catch {
+    return json({ error: "state unavailable" },
+      { status: 503 });
+  }
+  const state = loaded.state;
   // alt-<base>: plain 2+ sentence reply alternating
   // Felis/Sakura per sentence (2026-12-27 user request);
   // the app expands it into sentence bubbles.
@@ -749,7 +885,8 @@ export async function receiveFelisInbox(
       // covered partial), never neither — that gap made
       // the streaming bubble vanish for a beat before
       // the completed text replaced it (2026-12-25).
-      await persistState(env, KEY, "felis", state, existing);
+      await persistState(env, KEY, "felis", state,
+        existing, loaded);
       await clearPartialIfDone(env, id,
         mergedText.length);
     }
@@ -781,7 +918,8 @@ export async function receiveFelisInbox(
   if (env.DATA_BUCKET) {
     // Final first, partial clear second (see above): no
     // history snapshot may contain neither copy.
-    await persistState(env, KEY, "felis", state, message);
+    await persistState(env, KEY, "felis", state,
+      message, loaded);
     await clearPartialIfDone(env, id, text.length);
   }
   return json({ ok: true, seq: state.seq });
@@ -898,7 +1036,14 @@ export async function receiveFelisReply(
       return json({ error: "job token required" },
         { status: 403 });
     }
-    const claimState = await loadState(env, REPLY_KEY);
+    let claimLoaded: LoadedState;
+    try {
+      claimLoaded = await loadStateEtag(env, REPLY_KEY);
+    } catch {
+      return json({ error: "state unavailable" },
+        { status: 503 });
+    }
+    const claimState = claimLoaded.state;
     const target = claimState.messages.find(
       m => m.seq === body.claimSeq);
     if (!target) {
@@ -906,12 +1051,12 @@ export async function receiveFelisReply(
     }
     target.claimedBy = "relay";
     target.claimTs = Date.now();
-    if (env.DATA_BUCKET) {
-      await env.DATA_BUCKET.put(REPLY_KEY,
-        JSON.stringify(claimState), {
-          httpMetadata: { contentType: "application/json" },
-        });
-    }
+    // Same CAS persist as message writes: a direct put
+    // here overwrote concurrent replies and their
+    // archive tail. Claim metadata itself is not
+    // re-archived (archiveChanged=false).
+    await persistState(env, REPLY_KEY, "user",
+      claimState, target, claimLoaded, false);
     return json({ ok: true, claimed: target.seq });
   }
   const id = typeof body.id === "string"
@@ -927,7 +1072,14 @@ export async function receiveFelisReply(
   const ts = origin === "main"
     && typeof body.ts === "number" && body.ts > 0
     ? body.ts : Date.now();
-  const state = await loadState(env, REPLY_KEY);
+  let loaded: LoadedState;
+  try {
+    loaded = await loadStateEtag(env, REPLY_KEY);
+  } catch {
+    return json({ error: "state unavailable" },
+      { status: 503 });
+  }
+  const state = loaded.state;
   const existing = state.messages.find(m => m.id === id);
   if (existing) {
     return json({ ok: true, seq: existing.seq, deduped: true });
@@ -951,7 +1103,7 @@ export async function receiveFelisReply(
   state.messages.push(replyMessage);
   state.messages = state.messages.slice(-MAX_MESSAGES);
   await persistState(env, REPLY_KEY, "user", state,
-    replyMessage);
+    replyMessage, loaded);
   return json({ ok: true, seq: state.seq });
 }
 

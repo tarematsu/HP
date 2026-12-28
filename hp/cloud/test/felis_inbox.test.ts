@@ -834,4 +834,104 @@ describe("felis inbox", () => {
     expect(ub).toHaveLength(100);
     expect(ub[99]?.origin).toBe("workers");
   });
+
+  it("chat-log CAS: concurrent post is not overwritten",
+      async () => {
+    const store = new Map<string, string>();
+    let version = 0;
+    let raced = true;
+    const env = { DATA_BUCKET: {
+      async get(key: string) {
+        const v = store.get(key);
+        return v === undefined ? null : {
+          text: async () => v, body: v,
+          etag: "v" + version,
+        };
+      },
+      async put(key: string, v: string,
+          opts?: { onlyIf?: { etagMatches?: string } }) {
+        if (key === "felis-inbox/state.json" && !raced) {
+          raced = true;
+          // Concurrent writer lands first.
+          const cur = JSON.parse(
+            store.get(key) ?? '{"seq":0,"messages":[]}');
+          cur.seq += 1;
+          cur.messages.push({ seq: cur.seq, id: "other",
+            text: "同時投稿", ts: 1 });
+          cur.archivePending = [
+            ...(cur.archivePending ?? []),
+            { seq: cur.seq, id: "other",
+              text: "同時投稿", ts: 1 }];
+          store.set(key, JSON.stringify(cur));
+          version += 1;
+          return null;
+        }
+        if (opts?.onlyIf?.etagMatches !== undefined
+            && opts.onlyIf.etagMatches !== "v" + version) {
+          return null;
+        }
+        store.set(key, v);
+        version += 1;
+        return { etag: "v" + version };
+      },
+      async delete(key: string) { store.delete(key); },
+    } } as unknown as Env;
+    await receiveFelisInbox(
+      post({ id: "seed", text: "最初" }), env);
+    raced = false;
+    const res = await receiveFelisInbox(
+      post({ id: "mine", text: "自分の投稿" }), env);
+    expect(res.status).toBe(200);
+    const state = JSON.parse(
+      store.get("felis-inbox/state.json")!) as {
+        messages: Array<{ id: string }>;
+        archivePending: Array<{ id: string }> };
+    expect(state.messages.map(m => m.id))
+      .toEqual(["seed", "other", "mine"]);
+    expect(state.archivePending.map(m => m.id))
+      .toEqual(["seed", "other", "mine"]);
+  });
+
+  it("chat-log: load failure 503s, never overwrites",
+      async () => {
+    let puts = 0;
+    const env = { DATA_BUCKET: {
+      async get() { throw new Error("r2 down"); },
+      async put() { puts += 1; },
+      async delete() {},
+    } } as unknown as Env;
+    const res = await receiveFelisInbox(
+      post({ id: "x", text: "本文" }), env);
+    expect(res.status).toBe(503);
+    expect(puts).toBe(0);
+  });
+
+  it("chat-log: archive copy redacts secret tokens",
+      async () => {
+    const store = new Map<string, unknown>();
+    const env = { DATA_BUCKET: {
+      async get(key: string) {
+        const v = store.get(key);
+        return v === undefined ? null
+          : { text: async () => v as string, body: v };
+      },
+      async put(key: string, v: unknown) {
+        store.set(key, v);
+      },
+      async delete(key: string) { store.delete(key); },
+    } } as unknown as Env;
+    await receiveFelisInbox(post({
+      id: "s1",
+      text: "token: ghp_0123456789abcdefghij です",
+    }), env);
+    const state = JSON.parse(store.get(
+      "felis-inbox/state.json") as string) as {
+        messages: Array<{ text: string }>;
+        archivePending: Array<{ text: string }> };
+    expect(state.messages[0]?.text).toContain("ghp_");
+    expect(state.archivePending[0]?.text)
+      .not.toContain("ghp_");
+    expect(state.archivePending[0]?.text)
+      .toContain("[redacted]");
+  });
 });

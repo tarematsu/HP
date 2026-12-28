@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   estimateNeurons, extractClefRoute, extractLine,
   flushWorkersAiLogBuffer, generateSakuraLine,
@@ -276,6 +276,44 @@ describe("sakura line", () => {
         [...store.values()][0] ?? "[]") as Record<string, unknown>[];
       expect(batch).toHaveLength(100);
       expect(batch[99]?.ok).toBe(false);
+    });
+
+  it("flushes an aged tail on the next record",
+    async () => {
+      const store = new Map<string, string>();
+      const env = {
+        DATA_BUCKET: {
+          get: async () => null,
+          put: async (key: string, value: string) => {
+            store.set(key, value);
+          },
+        },
+      } as unknown as Env;
+      await flushWorkersAiLogBuffer(env);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date("2026-12-29T00:00:00Z"));
+        await recordWorkersAiLog(env, {
+          kind: "check", model: "m", ok: true,
+          ms: 1, neurons: 0, output: "old",
+        });
+        expect(store.size).toBe(0);
+        vi.setSystemTime(new Date("2026-12-29T01:00:01Z"));
+        const key = await recordWorkersAiLog(env, {
+          kind: "check", model: "m", ok: true,
+          ms: 1, neurons: 0, output: "new",
+        });
+        expect(key).toContain("/batch-");
+        expect(store.size).toBe(1);
+        expect(pendingWorkersAiLogCount()).toBe(0);
+        const batch = JSON.parse(
+          [...store.values()][0] ?? "[]") as
+          Record<string, unknown>[];
+        expect(batch.map(b => b.output))
+          .toEqual(["old", "new"]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
   it("503s without the AI binding, 502s on empty output",

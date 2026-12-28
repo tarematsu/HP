@@ -126,8 +126,10 @@ async function recordWorkersAiUsage(
 // success and failure, is buffered in-isolate and
 // written to R2 as one JSON-array object per 100
 // entries under workers-ai-log/<UTC day>/batch-*.json,
-// instead of one put per call. Trade-off: an isolate
-// eviction loses the <100 unflushed tail. Best-effort,
+// instead of one put per call. An aged tail flushes on
+// the next record (see WORKERS_AI_LOG_MAX_AGE_MS), so
+// an isolate eviction loses at most ~1h of entries,
+// not up to 99. Best-effort,
 // never fails generation. Privacy:
 // system/few-shot prompts are never stored; input text
 // only for prefiltered simple-lookup kinds (workers-
@@ -171,6 +173,13 @@ export interface WorkersAiLogEntry {
 }
 
 export const WORKERS_AI_LOG_BATCH = 100;
+// 2026-12-29 audit: at chatter cadence 100 entries can
+// take longer than an isolate lives, so a pure
+// count-triggered buffer may never flush (prod showed
+// zero batch objects days after the switch). Flush an
+// aged or previous-UTC-day tail on the next record;
+// batches stay 100 in busy periods, smaller when idle.
+export const WORKERS_AI_LOG_MAX_AGE_MS = 3_600_000;
 
 const logBuffer: Record<string, unknown>[] = [];
 
@@ -234,7 +243,14 @@ export async function recordWorkersAiLog(
     body.error = entry.error.slice(0, 120);
   }
   logBuffer.push(body);
-  if (logBuffer.length >= WORKERS_AI_LOG_BATCH) {
+  const oldestTs = Date.parse(
+    String(logBuffer[0]?.ts ?? ""));
+  const aged = Number.isFinite(oldestTs)
+    && (Date.now() - oldestTs
+        >= WORKERS_AI_LOG_MAX_AGE_MS
+      || String(logBuffer[0]?.ts ?? "").slice(0, 10)
+        !== String(body.ts).slice(0, 10));
+  if (logBuffer.length >= WORKERS_AI_LOG_BATCH || aged) {
     return flushWorkersAiLogBuffer(env);
   }
   return null;
