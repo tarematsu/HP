@@ -58,7 +58,7 @@ describe("local llm mailbox", () => {
       };
     expect(all.messages.map(m => m.text))
       .toEqual(["やあ", "やあ、ゆうき"]);
-    expect(all.messages[0].status).toBe("done");
+    expect(all.messages[0]?.status).toBe("done");
     expect(all.power).toMatchObject({ pc: "on", llm: "on" });
   });
 
@@ -76,7 +76,7 @@ describe("local llm mailbox", () => {
         pending: Array<{ action?: string; text: string }>;
         context: unknown[];
       };
-      expect(job.pending[0].action).toBe("off");
+      expect(job.pending[0]?.action).toBe("off");
       expect(job.context).toEqual([]);
     });
 });
