@@ -570,19 +570,37 @@ final class KakuyomuViewer {
                 }
             }
             if (workObj == null) return out;
-            for (String key : new String[]{"totalEpisodeCount",
-                    "episodeCount", "episodesCount",
-                    "totalEpisodes"}) {
-                int total = workObj.optInt(key, 0);
-                if (total > 0 && work != null) {
-                    work.totalEpisodes =
-                            Math.max(work.totalEpisodes, total);
+            // Real field is publicEpisodeCount; Apollo may
+            // also suffix keys with their arguments.
+            java.util.Iterator<String> wkeys = workObj.keys();
+            while (wkeys.hasNext()) {
+                String key = wkeys.next();
+                if (key.startsWith("publicEpisodeCount")
+                        || key.startsWith("totalEpisodeCount")
+                        || key.equals("episodeCount")
+                        || key.equals("totalEpisodes")) {
+                    int total = workObj.optInt(key, 0);
+                    if (total > 0 && work != null) {
+                        work.totalEpisodes = Math.max(
+                                work.totalEpisodes, total);
+                    }
+                }
+            }
+            Object toc = workObj.opt("tableOfContents");
+            if (toc == null) {
+                java.util.Iterator<String> tkeys =
+                        workObj.keys();
+                while (tkeys.hasNext()) {
+                    String key = tkeys.next();
+                    if (key.startsWith("tableOfContents")) {
+                        toc = workObj.opt(key);
+                        break;
+                    }
                 }
             }
             java.util.Set<String> seen =
                     new java.util.HashSet<>();
-            collectTocEpisodes(state,
-                    workObj.opt("tableOfContents"), out, seen, 0);
+            collectTocEpisodes(state, toc, out, seen, 0);
         } catch (Exception ignored) {
             return new ArrayList<>();
         }
@@ -610,6 +628,126 @@ final class KakuyomuViewer {
             }
         }
         return null;
+    }
+
+
+    /** 目次 still short of the official total (or a full
+     *  30話 tab with unknown total): worth one GraphQL
+     *  tableOfContents request for every episode. */
+    static boolean needsFullToc(Work work) {
+        return work != null
+                && (work.totalEpisodes > work.episodes.size()
+                    || (work.totalEpisodes <= 0
+                        && work.episodes.size() >= 30));
+    }
+
+    /** Episodes from the GraphQL tableOfContents reply;
+     *  also records publicEpisodeCount as the total. */
+    static List<Episode> parseGraphqlToc(String json,
+                                         Work work) {
+        List<Episode> out = new ArrayList<>();
+        try {
+            JSONObject data = new JSONObject(json)
+                    .optJSONObject("data");
+            JSONObject w = data == null ? null
+                    : data.optJSONObject("work");
+            if (w == null) return out;
+            int total = w.optInt("publicEpisodeCount", 0);
+            if (total > 0 && work != null) {
+                work.totalEpisodes = Math.max(
+                        work.totalEpisodes, total);
+            }
+            JSONArray sections =
+                    w.optJSONArray("tableOfContents");
+            if (sections == null) return out;
+            java.util.Set<String> seen =
+                    new java.util.HashSet<>();
+            for (int i = 0; i < sections.length(); i++) {
+                JSONObject section =
+                        sections.optJSONObject(i);
+                JSONArray unions = section == null ? null
+                        : section.optJSONArray(
+                                "episodeUnions");
+                if (unions == null) continue;
+                for (int j = 0; j < unions.length(); j++) {
+                    JSONObject ep = unions.optJSONObject(j);
+                    if (ep == null) continue;
+                    String type = ep.optString("__typename");
+                    if (!type.isEmpty()
+                            && !"Episode".equals(type)) {
+                        continue;
+                    }
+                    String id = ep.optString("id");
+                    String title =
+                            ep.optString("title").trim();
+                    if (id.isEmpty() || title.isEmpty()
+                            || !seen.add(id)) continue;
+                    Episode episode = new Episode();
+                    episode.id = id;
+                    episode.title = title;
+                    String published =
+                            ep.optString("publishedAt");
+                    if (published.length() >= 10) {
+                        episode.date = normalizeDateLabel(
+                                published.substring(0, 10));
+                    }
+                    out.add(episode);
+                }
+            }
+        } catch (Exception ignored) {
+            return new ArrayList<>();
+        }
+        return out;
+    }
+
+    /** One GraphQL request for the full 目次; replaces the
+     *  partial list only when it knows more episodes. */
+    private void fillFullToc(Work work) {
+        if (!needsFullToc(work)) return;
+        try {
+            JSONObject variables = new JSONObject();
+            variables.put("workId", work.id);
+            JSONObject payload = new JSONObject();
+            payload.put("operationName", "GetWorkToc");
+            payload.put("query",
+                    "query GetWorkToc($workId: ID!) {"
+                    + " work(id: $workId) {"
+                    + " publicEpisodeCount"
+                    + " tableOfContents { episodeUnions {"
+                    + " __typename"
+                    + " ... on Episode { id title"
+                    + " publishedAt } } } } }");
+            payload.put("variables", variables);
+            HttpURLConnection connection =
+                    open(BASE + "/graphql");
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setRequestProperty(
+                    "Content-Type", "application/json");
+            byte[] body = payload.toString()
+                    .getBytes(StandardCharsets.UTF_8);
+            try (OutputStream out =
+                    connection.getOutputStream()) {
+                out.write(body);
+            }
+            if (connection.getResponseCode() >= 400) return;
+            List<Episode> full = parseGraphqlToc(
+                    readBody(connection), work);
+            if (full.size() > work.episodes.size()) {
+                java.util.Set<String> have =
+                        new java.util.HashSet<>();
+                for (Episode e : full) have.add(e.id);
+                for (Episode e : work.episodes) {
+                    if (have.add(e.id)) full.add(e);
+                }
+                work.episodes.clear();
+                work.episodes.addAll(full);
+            }
+            work.totalEpisodes = Math.max(
+                    work.totalEpisodes, work.episodes.size());
+        } catch (Exception ignored) {
+            // Partial 目次 stays; next open retries.
+        }
     }
 
     /** Walk tableOfContents (array of chapters, or
@@ -656,10 +794,13 @@ final class KakuyomuViewer {
             out.add(episode);
             return;
         }
-        for (String key : new String[]{"chapters",
-                "episodeUnions", "episodes",
-                "tableOfContents"}) {
-            if (obj.has(key)) {
+        java.util.Iterator<String> keys = obj.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (key.startsWith("chapters")
+                    || key.startsWith("episodeUnions")
+                    || key.equals("episodes")
+                    || key.startsWith("tableOfContents")) {
                 collectTocEpisodes(state, obj.opt(key),
                         out, seen, depth + 1);
             }
@@ -3546,6 +3687,7 @@ final class KakuyomuViewer {
                 if (hint != null && workId.equals(hint.id)) {
                     mergeWork(work, hint);
                 }
+                fillFullToc(work);
                 if (work.title.isEmpty() || work.episodes.isEmpty()) {
                     throw new IllegalStateException("parse failed");
                 }
@@ -4006,6 +4148,7 @@ final class KakuyomuViewer {
                     try {
                         work = parseWork(
                                 fetchHtml(workUrl(workId)), workId);
+                        fillFullToc(work);
                     } catch (Exception ignored) {
                         if (work == null) {
                             work = new Work();
@@ -5121,11 +5264,18 @@ final class KakuyomuViewer {
             work.genre = genreIn(text);
         }
         Matcher status = Pattern.compile(
-                "(連載中|完結済|完結)\\s*([\\d,]+)\\s*話")
+                "(連載中|完結済|完結)\\s*全?\\s*([\\d,]+)\\s*話")
                 .matcher(text);
-        if (status.find() && work.status.isEmpty()) {
-            work.status = status.group(1) + " "
-                    + status.group(2) + "話";
+        if (status.find()) {
+            if (work.status.isEmpty()) {
+                work.status = status.group(1) + " "
+                        + status.group(2) + "話";
+            }
+            int total = firstCount(status.group(2));
+            if (total > 0) {
+                work.totalEpisodes = Math.max(
+                        work.totalEpisodes, total);
+            }
         }
         Matcher chars = Pattern.compile("([\\d,]+)\\s*文字")
                 .matcher(text);
@@ -5777,7 +5927,7 @@ final class KakuyomuViewer {
         if (stars.find()) work.stars = stars.group(1);
         work.genre = genreIn(text);
         Matcher meta = Pattern.compile(
-                "(連載中|完結済|完結)\\s*([\\d,]+)\\s*話").matcher(text);
+                "(連載中|完結済|完結)\\s*全?\\s*([\\d,]+)\\s*話").matcher(text);
         if (meta.find()) {
             work.meta = meta.group(1) + " " + meta.group(2) + "話";
         }
@@ -5888,8 +6038,14 @@ final class KakuyomuViewer {
         // otherwise keep the anchor order/titles.
         List<Episode> embedded =
                 episodesFromNextData(html, workId, work);
-        if (embedded.size() > episodes.size()) {
+        if (embedded.size() >= episodes.size()) {
             work.episodes.addAll(embedded);
+            java.util.Set<String> have =
+                    new java.util.HashSet<>();
+            for (Episode e : embedded) have.add(e.id);
+            for (Episode e : episodes.values()) {
+                if (have.add(e.id)) work.episodes.add(e);
+            }
         } else {
             work.episodes.addAll(episodes.values());
         }

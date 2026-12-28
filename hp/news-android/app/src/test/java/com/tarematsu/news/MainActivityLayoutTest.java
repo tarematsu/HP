@@ -5307,6 +5307,64 @@ public class MainActivityLayoutTest {
                 KakuyomuViewer.displayEpisodeCount(longWork));
         assertTrue(longWork.meta.contains("75話"));
         assertTrue(episode.nextTitle.contains("第28話"));
+        // Real work page shape (2026-12-28): meta is
+        // "連載中 全1,689話" and the Apollo total field is
+        // publicEpisodeCount. Both must be read, and a
+        // short 目次 must trigger the GraphQL fallback.
+        KakuyomuViewer.Work realWork =
+                KakuyomuViewer.parseWork(
+                        "<meta property=\"og:title\""
+                        + " content=\"長編 - カクヨム\">"
+                        + "<span>連載中 全1,689話</span>"
+                        + "<a class=\"widget-toc-episode\""
+                        + " href=\"/works/444/episodes/1\">"
+                        + "第1話</a>"
+                        + "<script id=\"__NEXT_DATA__\">"
+                        + "{\"props\":{\"pageProps\":{"
+                        + "\"__APOLLO_STATE__\":{"
+                        + "\"Work:444\":{\"id\":\"444\","
+                        + "\"publicEpisodeCount\":1689,"
+                        + "\"tableOfContents\":[{\"__ref\":"
+                        + "\"TableOfContentsChapter:c1\"}]},"
+                        + "\"TableOfContentsChapter:c1\":{"
+                        + "\"episodeUnions\":[{\"__ref\":"
+                        + "\"Episode:1\"}]},"
+                        + "\"Episode:1\":{\"__typename\":"
+                        + "\"Episode\",\"id\":\"1\","
+                        + "\"title\":\"第1話\","
+                        + "\"publishedAt\":"
+                        + "\"2026-12-01T00:00:00+09:00\"}"
+                        + "}}}}}</script>", "444");
+        assertEquals(1689, realWork.totalEpisodes);
+        assertEquals(1689,
+                KakuyomuViewer.displayEpisodeCount(realWork));
+        assertTrue(realWork.meta.contains("1689話"));
+        assertTrue(KakuyomuViewer.needsFullToc(realWork));
+        StringBuilder gql = new StringBuilder(
+                "{\"data\":{\"work\":{"
+                + "\"publicEpisodeCount\":3,"
+                + "\"tableOfContents\":[{\"episodeUnions\":["
+                + "{\"__typename\":\"Chapter\","
+                + "\"id\":\"c\",\"title\":\"章\"},");
+        for (int i = 1; i <= 3; i++) {
+            if (i > 1) gql.append(",");
+            gql.append("{\"__typename\":\"Episode\",")
+                    .append("\"id\":\"").append(i)
+                    .append("\",\"title\":\"第")
+                    .append(i).append("話\",")
+                    .append("\"publishedAt\":")
+                    .append("\"2026-12-01T00:00:00+09:00\"}");
+        }
+        gql.append("]}]}}}");
+        KakuyomuViewer.Work gqlWork =
+                new KakuyomuViewer.Work();
+        java.util.List<KakuyomuViewer.Episode> gqlEps =
+                KakuyomuViewer.parseGraphqlToc(
+                        gql.toString(), gqlWork);
+        assertEquals(3, gqlEps.size());
+        assertEquals("第3話", gqlEps.get(2).title);
+        assertEquals(3, gqlWork.totalEpisodes);
+
         // 直近更新 ordering key: update dates parse to epoch.
         assertTrue(KakuyomuViewer.parseDateEpoch(
                 "2026年12月19日 12:00更新")
