@@ -38,15 +38,15 @@ public final class MainActivity extends Activity {
     private static final String KEY_BASE_URL = "base_url";
     private static final String DEFAULT_URL = "https://example.workers.dev";
 
-    // Manga tabs: 1=nhentai, 2=mangalear, 3=log-lio. Only one manga
+    // Manga tabs: 1=nhentai, 2=mangalear, 3=momon-ga. Only one manga
     // WebView exists at a time; opening a tab destroys the previous one.
     private static final String[] MANGA_URLS = {
             "https://nhentai.net/language/japanese/?sort=popular-week",
             "https://www.mangalear.blog/",
-            "https://log-lio.com/rannkinngu/"
+            "https://momon-ga.la/popularity/"
     };
     private static final String[] MANGA_HOSTS = {
-            "nhentai.net", "mangalear.blog", "log-lio.com"
+            "nhentai.net", "mangalear.blog", "momon-ga.la"
     };
     // Injected into manga2 (mangalear): scrolling after load triggers an
     // unwanted ad redirect. Neutralise popups/meta-refresh and remove

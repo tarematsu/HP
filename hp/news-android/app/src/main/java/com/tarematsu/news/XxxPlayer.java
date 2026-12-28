@@ -49,7 +49,7 @@ final class XxxPlayer {
     // Obfuscated in Routes (XXX destination).
     static final String DEFAULT_URL = Routes.xxxUrl();
 
-    // Manga tabs: 1=nhentai, 2=mangalear, 3=log-lio. Only one manga
+    // Manga tabs: 1=nhentai, 2=mangalear, 3=momon-ga. Only one manga
     // WebView exists at a time; opening a tab destroys the previous one.
     private static final String[] MANGA_URLS =
             Routes.mangaUrls();

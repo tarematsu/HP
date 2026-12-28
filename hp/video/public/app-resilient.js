@@ -634,7 +634,7 @@ orientationFilter.addEventListener('click', (event) => {
     const urls = {
       1: 'https://nhentai.net/language/japanese/?sort=popular-week',
       2: 'https://www.mangalear.blog/',
-      3: 'https://log-lio.com/rannkinngu/'
+      3: 'https://momon-ga.la/popularity/'
     };
     // Leaving for manga stops playback and sound; on return the video
     // stays paused and muted until the user acts.

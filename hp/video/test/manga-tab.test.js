@@ -24,11 +24,11 @@ test('manga tabs 1/2/3 sit right of anime and before NG', () => {
 
 test('manga2/3 urls and bridge page routing', () => {
   assert.match(app, /mangalear\.blog/);
-  assert.match(app, /log-lio\.com\/rannkinngu/);
+  assert.match(app, /momon-ga\.la\/popularity/);
   assert.match(app, /bridge\?\.openMangaPage/);
   assert.match(activity, /public void openMangaPage\(int page\)/);
   assert.match(activity, /"mangalear\.blog"/);
-  assert.match(activity, /"log-lio\.com"/);
+  assert.match(activity, /"momon-ga\.la"/);
 });
 
 test('manga2 scroll redirect is blocked, same-site allowed', () => {
