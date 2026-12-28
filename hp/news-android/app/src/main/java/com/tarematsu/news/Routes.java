@@ -22,6 +22,7 @@ final class Routes {
     private static final int[] AI_NEWS_PATH = {68,3,67,78,18,1,68,67,23,24,6};
     private static final int[] WEATHER_PATH = {68,3,67,78,4,13,8,89,26,10,7};
     private static final int[] FELIS_INBOX_PATH = {68,3,67,78,21,13,5,68,1,66,28,26,7,28,85};
+    private static final int[] LOCAL_LLM_PATH = {68,3,67,78,31,7,10,76,30,66,25,24,8};
     private static final int[] PAIRING_REGISTER_PATH = {68,3,67,78,3,9,0,95,27,1,18,91,23,22,74,31,66,31,16,0};
     private static final int[] MANIFEST_PATH = {68,3,67,78,24,29,27,76,1,7,28,89,16,3,73,23,69,14,90,31,0,29,1,15,72,1,27};
     private static final int[] MANGA1_URL = {3,1,6,17,0,82,70,2,28,7,16,26,17,18,68,88,95,14,1,93,13,18,6,14,88,19,8,16,91,15,18,93,23,95,14,6,23,78,76,27,6,95,6,82,5,27,21,6,65,23,67,70,2,23,4,24};
@@ -82,6 +83,10 @@ final class Routes {
 
     static String felisInboxUrl() {
         return cloudBase() + decode(FELIS_INBOX_PATH);
+    }
+
+    static String localLlmUrl() {
+        return cloudBase() + decode(LOCAL_LLM_PATH);
     }
 
     static String pairingRegisterUrl() {

@@ -1,0 +1,436 @@
+package com.tarematsu.news;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Supplier;
+
+/**
+ * LLM tab (2026-12-29 user request): chat with the
+ * gaming-PC local LLM and operate its power, through the
+ * tablet bridge, with no Muse agent in the loop.
+ * The phone only talks to the paired cloud mailbox
+ * (Routes.localLlmUrl); the bridge drives WoL / SSH /
+ * llama-server at home. Chat text never goes to an
+ * external AI. History is not persisted on device: it is
+ * re-read from the mailbox while the tab is open and
+ * dropped when leaving. No notifications, no read-aloud.
+ */
+final class LlmViewer {
+    static final String SOURCE = "LLM";
+
+    private static final int BG = Color.rgb(17, 20, 24);
+    private static final int BG2 = Color.rgb(27, 31, 38);
+    private static final int INK = Color.rgb(242, 244, 247);
+    private static final int GRAY = Color.rgb(154, 163, 175);
+    private static final int BORDER = Color.rgb(52, 56, 64);
+    private static final int BLUE = Color.rgb(66, 165, 245);
+    private static final int BLUE_DARK =
+            Color.rgb(33, 120, 200);
+    private static final int GREEN = Color.rgb(102, 187, 106);
+    private static final int RED = Color.rgb(239, 83, 80);
+
+    private final Activity activity;
+    private final Supplier<View> bottomNav;
+    private final ExecutorService executor =
+            Executors.newSingleThreadExecutor();
+    private final Handler handler =
+            new Handler(Looper.getMainLooper());
+
+    private boolean open;
+    private long seq;
+    private JSONArray messages = new JSONArray();
+    private JSONObject power = new JSONObject();
+    private LinearLayout list;
+    private ScrollView scroll;
+    private TextView powerLine;
+    private EditText input;
+    private boolean polling;
+    private String model = "qwen";
+    private TextView qwenChip;
+    private TextView llmjpChip;
+
+    private final Runnable poll = new Runnable() {
+        @Override public void run() {
+            if (!open) return;
+            fetch();
+            handler.postDelayed(this, 3000);
+        }
+    };
+
+    LlmViewer(Activity activity, Supplier<View> bottomNav) {
+        this.activity = activity;
+        this.bottomNav = bottomNav;
+    }
+
+    private int dp(float value) {
+        return Math.round(value * activity.getResources()
+                .getDisplayMetrics().density);
+    }
+
+    private TextView tv(String text, float size, int color,
+                        boolean bold) {
+        TextView view = new TextView(activity);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
+        return view;
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radius));
+        return d;
+    }
+
+    void show() {
+        open = true;
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+
+        LinearLayout header = new LinearLayout(activity);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(16), dp(12), dp(16), dp(8));
+        TextView title = tv("LLM", 19, INK, true);
+        header.addView(title, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        powerLine = tv("PC … / LLM …", 12, GRAY, false);
+        header.addView(powerLine);
+        root.addView(header);
+
+        LinearLayout powerRow = new LinearLayout(activity);
+        powerRow.setOrientation(LinearLayout.HORIZONTAL);
+        powerRow.setPadding(dp(16), 0, dp(16), dp(8));
+        powerRow.addView(powerButton("電源オン", "on"),
+                weight());
+        powerRow.addView(spacer());
+        powerRow.addView(powerButton("電源オフ", "off"),
+                weight());
+        powerRow.addView(spacer());
+        powerRow.addView(powerButton("状態確認", "status"),
+                weight());
+        root.addView(powerRow);
+
+        LinearLayout modelRow = new LinearLayout(activity);
+        modelRow.setOrientation(LinearLayout.HORIZONTAL);
+        modelRow.setPadding(dp(16), 0, dp(16), dp(8));
+        model = activity.getSharedPreferences(
+                "llm-tab", android.content.Context.MODE_PRIVATE)
+                .getString("model", "qwen");
+        qwenChip = modelChip("Qwen", "qwen");
+        llmjpChip = modelChip("LLM-jp", "llm-jp");
+        modelRow.addView(qwenChip, weight());
+        modelRow.addView(spacer());
+        modelRow.addView(llmjpChip, weight());
+        root.addView(modelRow);
+        renderModelChips();
+
+        scroll = new ScrollView(activity);
+        list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(12), dp(4), dp(12), dp(12));
+        scroll.addView(list);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(12), dp(8), dp(12), dp(8));
+        bar.setBackgroundColor(BG2);
+        input = new EditText(activity);
+        input.setHint("ローカルAIに話しかける");
+        input.setTextColor(INK);
+        input.setHintTextColor(GRAY);
+        input.setTextSize(15);
+        input.setBackground(rounded(BG, 18));
+        input.setPadding(dp(14), dp(10), dp(14), dp(10));
+        input.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setMaxLines(4);
+        bar.addView(input, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView send = tv("送信", 15, INK, true);
+        send.setGravity(Gravity.CENTER);
+        send.setBackground(rounded(BLUE_DARK, 18));
+        send.setPadding(dp(18), dp(10), dp(18), dp(10));
+        LinearLayout.LayoutParams sendLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        sendLp.leftMargin = dp(8);
+        send.setOnClickListener(v -> sendChat());
+        bar.addView(send, sendLp);
+        root.addView(bar);
+
+        root.addView(bottomNav.get());
+        activity.setContentView(root);
+        render();
+        fetch();
+        if (!polling) {
+            polling = true;
+            handler.postDelayed(poll, 3000);
+        }
+    }
+
+    void close() {
+        open = false;
+        polling = false;
+        handler.removeCallbacks(poll);
+        // No on-device history: drop the in-memory copy.
+        messages = new JSONArray();
+        seq = 0;
+    }
+
+    private LinearLayout.LayoutParams weight() {
+        return new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    }
+
+    private View spacer() {
+        View v = new View(activity);
+        v.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(8), dp(1)));
+        return v;
+    }
+
+    private TextView powerButton(String label, String action) {
+        TextView button = tv(label, 13, INK, true);
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(rounded(BG2, 14));
+        button.setPadding(dp(8), dp(9), dp(8), dp(9));
+        button.setOnClickListener(v -> {
+            if ("off".equals(action)) {
+                new AlertDialog.Builder(activity)
+                        .setMessage("PCの電源をオフにする？")
+                        .setPositiveButton("オフにする",
+                                (d, w) -> post("power", "",
+                                        "off"))
+                        .setNegativeButton("やめる", null)
+                        .show();
+            } else {
+                post("power", "", action);
+            }
+        });
+        return button;
+    }
+
+    private TextView modelChip(String label, String value) {
+        TextView chip = tv(label, 13, INK, true);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(8), dp(9), dp(8), dp(9));
+        chip.setOnClickListener(v -> {
+            model = value;
+            activity.getSharedPreferences("llm-tab",
+                    android.content.Context.MODE_PRIVATE)
+                    .edit().putString("model", model).apply();
+            renderModelChips();
+        });
+        return chip;
+    }
+
+    private void renderModelChips() {
+        if (qwenChip == null) return;
+        qwenChip.setBackground(rounded(
+                "qwen".equals(model) ? BLUE_DARK : BG2, 14));
+        llmjpChip.setBackground(rounded(
+                "llm-jp".equals(model) ? BLUE_DARK : BG2, 14));
+    }
+
+    private void sendChat() {
+        String text = input.getText().toString().trim();
+        if (text.isEmpty()) return;
+        input.setText("");
+        post("chat", text, "");
+    }
+
+    private void post(String kind, String text,
+                      String action) {
+        String bearer = Pairing.bearer(activity);
+        if (bearer.isEmpty()) {
+            Toast.makeText(activity,
+                    "ペアリングが必要です",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("id", "llm-"
+                        + UUID.randomUUID().toString());
+                body.put("kind", kind);
+                body.put("model", model);
+                if (!text.isEmpty()) body.put("text", text);
+                if (!action.isEmpty()) {
+                    body.put("action", action);
+                }
+                request("POST", Routes.localLlmUrl(), bearer,
+                        body.toString());
+                handler.post(this::fetch);
+            } catch (Exception e) {
+                handler.post(() -> Toast.makeText(activity,
+                        "送信できなかったよ",
+                        Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void fetch() {
+        String bearer = Pairing.bearer(activity);
+        if (bearer.isEmpty()) {
+            if (powerLine != null) {
+                powerLine.setText("ペアリングが必要です");
+            }
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                // Full window each poll (<=200 small rows):
+                // pending -> done flips on old rows too.
+                String json = request("GET",
+                        Routes.localLlmUrl() + "?after=0",
+                        bearer, null);
+                JSONObject result = new JSONObject(json);
+                JSONArray fresh =
+                        result.optJSONArray("messages");
+                if (fresh != null) messages = fresh;
+                seq = Math.max(seq, result.optLong("seq", seq));
+                JSONObject p = result.optJSONObject("power");
+                if (p != null) power = p;
+                handler.post(() -> {
+                    if (open) render();
+                });
+            } catch (Exception ignored) {
+                // Next poll retries; keep showing last state.
+            }
+        });
+    }
+
+    private String request(String method, String url,
+                           String bearer, String body)
+            throws Exception {
+        HttpURLConnection conn = (HttpURLConnection)
+                new URL(url).openConnection();
+        try {
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod(method);
+            conn.setRequestProperty("User-Agent",
+                    NewsStore.UA);
+            conn.setRequestProperty("Authorization",
+                    "Bearer " + bearer);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            if (body != null) {
+                conn.setRequestProperty("Content-Type",
+                        "application/json");
+                conn.setDoOutput(true);
+                try (OutputStream out =
+                             conn.getOutputStream()) {
+                    out.write(body.getBytes(
+                            StandardCharsets.UTF_8));
+                }
+            }
+            int status = conn.getResponseCode();
+            InputStream in = status >= 200 && status < 300
+                    ? conn.getInputStream()
+                    : conn.getErrorStream();
+            String json = in == null ? ""
+                    : new String(NewsStore.readAll(
+                            in, 1024 * 1024),
+                            StandardCharsets.UTF_8);
+            if (status < 200 || status >= 300) {
+                throw new IllegalStateException(
+                        "HTTP " + status);
+            }
+            return json;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private String powerLabel(String key) {
+        String value = power.optString(key, "unknown");
+        return "on".equals(value) ? "オン"
+                : "off".equals(value) ? "オフ" : "不明";
+    }
+
+    private void render() {
+        if (list == null) return;
+        String detail = power.optString("detail", "");
+        powerLine.setText("PC " + powerLabel("pc")
+                + " / LLM " + powerLabel("llm")
+                + (detail.isEmpty() ? "" : "（" + detail + "）"));
+        list.removeAllViews();
+        if (messages.length() == 0) {
+            TextView empty = tv(
+                    "まだ何もないよ。話しかけてみてね。",
+                    14, GRAY, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, dp(32), 0, 0);
+            list.addView(empty);
+            return;
+        }
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject m = messages.optJSONObject(i);
+            if (m == null) continue;
+            String role = m.optString("role", "");
+            boolean mine = "user".equals(role);
+            boolean system = "system".equals(role);
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(system ? Gravity.CENTER
+                    : mine ? Gravity.END : Gravity.START);
+            String text = m.optString("text", "");
+            if (mine && "pending".equals(
+                    m.optString("status", ""))) {
+                text += " …";
+            }
+            TextView bubble = tv(text, system ? 12 : 15,
+                    system ? GRAY : INK, false);
+            bubble.setBackground(rounded(
+                    system ? BG : mine ? BLUE_DARK : BG2, 16));
+            bubble.setPadding(dp(12), dp(9), dp(12), dp(9));
+            bubble.setTextIsSelectable(true);
+            LinearLayout.LayoutParams lp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(6);
+            if (mine) lp.leftMargin = dp(48);
+            else if (!system) lp.rightMargin = dp(48);
+            row.addView(bubble, lp);
+            list.addView(row);
+        }
+        scroll.post(() -> scroll.fullScroll(
+                View.FOCUS_DOWN));
+    }
+}

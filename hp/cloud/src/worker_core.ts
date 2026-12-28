@@ -42,6 +42,10 @@ import {
 import { readWeatherLatest } from "./weather_latest";
 import { readMail, receiveMail } from "./mail";
 import {
+  readLocalLlm, readLocalLlmJob,
+  receiveLocalLlm, receiveLocalLlmJob,
+} from "./local_llm";
+import {
   readFelisAttachment, readFelisHistory, readFelisInbox,
   readFelisInboxAudio, readFelisReplies,
   receiveFelisAttachment, receiveFelisInbox, receiveFelisReply,
@@ -488,6 +492,34 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return request.method === "POST"
       ? receiveFelisInbox(request, env)
       : readFelisInbox(request, env);
+  }
+
+  if (path === "/v1/local-llm/job") {
+    if (!["GET", "POST"].includes(request.method)) {
+      return methodNotAllowed(["GET", "POST"]);
+    }
+    // Tablet bridge only (job token): pending LLM-tab
+    // chat/power items out, answers + PC power status in.
+    if (!authorizedAssetsWrite(request, env)) {
+      return unauthorized();
+    }
+    return request.method === "POST"
+      ? receiveLocalLlmJob(request, env)
+      : readLocalLlmJob(env);
+  }
+
+  if (path === "/v1/local-llm") {
+    if (!["GET", "POST"].includes(request.method)) {
+      return methodNotAllowed(["GET", "POST"]);
+    }
+    // LLM tab: paired phone only. Text goes to the local
+    // PC via the tablet bridge, never to an external AI.
+    if (!await authorizedPairedDevice(request, env)) {
+      return unauthorized();
+    }
+    return request.method === "POST"
+      ? receiveLocalLlm(request, env)
+      : readLocalLlm(request, env);
   }
 
   if (path === "/v1/card-usage") {

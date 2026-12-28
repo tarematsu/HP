@@ -129,7 +129,7 @@ public class MainActivity extends Activity {
     // Original tab order.
 
     private enum Screen { LIST, DETAIL, SETTINGS, XXX, KAKUYOMU,
-            AI_SEARCH }
+            AI_SEARCH, LLM }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private JSONArray articles = new JSONArray();
@@ -354,7 +354,8 @@ public class MainActivity extends Activity {
     static final String[] SOURCES = {
         "資産", "天気", NEWS_SOURCE,
         "メール",
-        KakuyomuViewer.SOURCE, XXX_SOURCE,
+        KakuyomuViewer.SOURCE, LlmViewer.SOURCE,
+        XXX_SOURCE,
     };
     // ニュース is Yahoo! only (2026-12-28): no service row,
     // no category row.
@@ -428,6 +429,7 @@ public class MainActivity extends Activity {
             WindowManager.LayoutParams
                     .BRIGHTNESS_OVERRIDE_NONE;
     private KakuyomuViewer kakuyomuViewer;
+    private LlmViewer llmViewer;
     // Google AI Mode (AI検索) in an in-app WebView, entered
     // from the ニュース header button or an article. The
     // conversation WebView is kept while in ニュース so
@@ -781,7 +783,8 @@ public class MainActivity extends Activity {
         boolean inXxx = screen == Screen.XXX;
         String source = inXxx ? sourceBeforeXxx : selectedSource;
         if (!isKnownSource(source)
-                || XXX_SOURCE.equals(source)) {
+                || XXX_SOURCE.equals(source)
+                || LlmViewer.SOURCE.equals(source)) {
             source = DEFAULT_SOURCE;
         }
         out.putString("source", source);
@@ -2882,7 +2885,8 @@ public class MainActivity extends Activity {
             R.drawable.ic_tab_ledger,
             R.drawable.ic_tab_weather, R.drawable.ic_tab_news,
             R.drawable.ic_tab_mail,
-            R.drawable.ic_tab_book, 0,
+            R.drawable.ic_tab_book, R.drawable.ic_tab_llm,
+            0,
         };
         for (int i = 0; i < SOURCES.length; i++) {
             boolean selected = SOURCES[i].equals(
@@ -2977,6 +2981,21 @@ public class MainActivity extends Activity {
         if (!KakuyomuViewer.SOURCE.equals(source)
                 && kakuyomuViewer != null) {
             kakuyomuViewer.invalidateAsync();
+        }
+        if (!LlmViewer.SOURCE.equals(source)
+                && llmViewer != null) {
+            llmViewer.close();
+        }
+        if (LlmViewer.SOURCE.equals(source)) {
+            if (screen == Screen.XXX) exitXxx();
+            selectedSource = source;
+            screen = Screen.LLM;
+            if (llmViewer == null) {
+                llmViewer =
+                        new LlmViewer(this, this::bottomNav);
+            }
+            llmViewer.show();
+            return;
         }
         if (KakuyomuViewer.SOURCE.equals(source)) {
             if (screen == Screen.XXX) exitXxx();
