@@ -297,7 +297,10 @@ final class FelisInbox {
                                     message.optString("id", ""),
                                     text, audioSeq,
                                     message.optInt(
-                                            "voiceChunks", 0));
+                                            "voiceChunks", 0),
+                                    routeForSpeaker(message
+                                            .optString(
+                                                    "speaker")));
                         }
                     }
                 }
@@ -314,12 +317,28 @@ final class FelisInbox {
  
  
  
+    /** Reply destination for a notification: Workers AI
+     *  messages (irregular chatter) reply to Workers AI,
+     *  everything else to the main chat (2026-12-29). */
+    static String routeForSpeaker(String speaker) {
+        return "workers".equals(speaker)
+                || "alt-workers".equals(speaker)
+                ? "workers" : "main";
+    }
+
     private static void deliver(Context context, String id,
             String rawText, long audioSeq, int voiceChunks) {
+        deliver(context, id, rawText, audioSeq, voiceChunks,
+                "main");
+    }
+
+    private static void deliver(Context context, String id,
+            String rawText, long audioSeq, int voiceChunks,
+            String route) {
         if (isAudioOnly(rawText)) return;
         String text = displayText(rawText);
         if (text.isEmpty()) text = "新しいメッセージ";
-        notifyMessage(context, rawText);
+        notifyMessage(context, rawText, route);
         if (!voiceEnabled(context)) return;
         if (voiceChunks > 0 && mergeStreamedVoice(
                 id, voiceChunks)) {
@@ -924,6 +943,11 @@ final class FelisInbox {
 
     private static void notifyMessage(
             Context context, String rawText) {
+        notifyMessage(context, rawText, "main");
+    }
+
+    private static void notifyMessage(
+            Context context, String rawText, String route) {
         String text = notificationText(rawText);
         if (text.isEmpty()) text = "新しいメッセージ";
         ensureChannel(context);
@@ -942,7 +966,7 @@ final class FelisInbox {
                 .setSmallIcon(R.drawable.ic_stat_message)
                 .setContentTitle("フェリス")
                 .setContentText(text), text, stamp)
-                .addAction(replyAction(context, "child"))
+                .addAction(replyAction(context, "child", route))
                 .setAutoCancel(true)
                 .setGroup(GROUP_KEY)
                 .setGroupAlertBehavior(
@@ -959,7 +983,7 @@ final class FelisInbox {
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
         if (manager != null) {
-            postGroupSummary(context, manager, text, stamp);
+            postGroupSummary(context, manager, text, stamp, route);
             manager.notify(NOTIFICATION_ID, notification);
         }
     }
@@ -978,6 +1002,13 @@ final class FelisInbox {
     private static void postGroupSummary(
             Context context, NotificationManager manager,
             String text, String stamp) {
+        postGroupSummary(context, manager, text, stamp,
+                "main");
+    }
+
+    private static void postGroupSummary(
+            Context context, NotificationManager manager,
+            String text, String stamp, String route) {
         Intent open = new Intent(context,
                 FelisNotificationActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
@@ -990,7 +1021,7 @@ final class FelisInbox {
                         .setSmallIcon(R.drawable.ic_stat_message)
                         .setContentTitle("フェリス")
                         .setContentText(text), text, stamp)
-                        .addAction(replyAction(context, "summary"))
+                        .addAction(replyAction(context, "summary", route))
                         .setContentIntent(PendingIntent.getActivity(
                                 context, 4401, open,
                                 PendingIntent.FLAG_UPDATE_CURRENT
@@ -1023,6 +1054,11 @@ final class FelisInbox {
      *  (2026-12-25 report). */
     private static Notification.Action replyAction(
             Context context, String surface) {
+        return replyAction(context, surface, "main");
+    }
+
+    private static Notification.Action replyAction(
+            Context context, String surface, String route) {
         Intent reply = new Intent(
                 context, FelisReplyActivity.class);
         reply.setAction(FelisReplyActivity.ACTION_REPLY);
@@ -1033,11 +1069,13 @@ final class FelisInbox {
         // typed reply never arrived (2026-12-25 report,
         // still failing after the NoDisplay fix).
         reply.setData(android.net.Uri.parse(
-                "felis://reply/" + surface));
+                "felis://reply/" + surface + "/" + route));
+        reply.putExtra(FelisReplyActivity.KEY_ROUTE, route);
         reply.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int requestCode = "summary".equals(surface) ? 4403
-                : "failed".equals(surface) ? 4404 : 4402;
+        int requestCode = ("summary".equals(surface) ? 4403
+                : "failed".equals(surface) ? 4404 : 4402)
+                + ("workers".equals(route) ? 10 : 0);
         PendingIntent pending = PendingIntent.getActivity(
                 context, requestCode, reply,
                 PendingIntent.FLAG_UPDATE_CURRENT
@@ -1109,12 +1147,19 @@ final class FelisInbox {
      *  message actually took when diagnosing. */
     static synchronized void enqueueReply(
             Context context, String text) {
+        enqueueReply(context, text, "main");
+    }
+
+    static synchronized void enqueueReply(
+            Context context, String text, String route) {
         java.util.List<String[]> queue = readOutbox(context);
         queue.add(new String[] {
                 "notif-" + System.currentTimeMillis()
                         + "-" + (int) (Math.random()
                                 * 1_000_000),
-                text});
+                text,
+                "workers".equals(route)
+                        ? "workers" : "main"});
         writeOutbox(context, queue);
         prefs(context).edit()
                 .remove(KEY_OUTBOX_FAILED).commit();
@@ -1135,7 +1180,10 @@ final class FelisInbox {
                 String id = entry.optString("id", "");
                 String text = entry.optString("text", "");
                 if (!id.isEmpty() && !text.isEmpty()) {
-                    queue.add(new String[] {id, text});
+                    queue.add(new String[] {id, text,
+                            "workers".equals(entry
+                                    .optString("route"))
+                                    ? "workers" : "main"});
                 }
             }
         } catch (Exception e) {
@@ -1148,7 +1196,8 @@ final class FelisInbox {
         if (!legacyId.isEmpty() && !legacyText.isEmpty()
                 && queue.stream().noneMatch(
                         e -> e[0].equals(legacyId))) {
-            queue.add(0, new String[] {legacyId, legacyText});
+            queue.add(0, new String[] {
+                    legacyId, legacyText, "main"});
         }
         return queue;
     }
@@ -1160,7 +1209,9 @@ final class FelisInbox {
             for (String[] entry : queue) {
                 array.put(new JSONObject()
                         .put("id", entry[0])
-                        .put("text", entry[1]));
+                        .put("text", entry[1])
+                        .put("route", entry.length > 2
+                                ? entry[2] : "main"));
             }
             prefs(context).edit()
                     .putString(KEY_OUTBOX_QUEUE,
@@ -1184,6 +1235,18 @@ final class FelisInbox {
         return texts;
     }
 
+    /** Queued reply routes, oldest first (test). */
+    static synchronized java.util.List<String>
+            pendingOutboxRoutes(Context context) {
+        java.util.List<String> routes =
+                new java.util.ArrayList<>();
+        for (String[] entry : readOutbox(context)) {
+            routes.add(entry.length > 2
+                    ? entry[2] : "main");
+        }
+        return routes;
+    }
+
     /** Post every queued outbox reply in order, removing
      *  each as it lands; stops at the first failure so
      *  order is preserved for the next retry. Returns ""
@@ -1193,7 +1256,8 @@ final class FelisInbox {
         while (!queue.isEmpty()) {
             String[] head = queue.get(0);
             String detail = postReplyStatus(
-                    context, head[0], head[1]);
+                    context, head[0], head[1],
+                    head.length > 2 ? head[2] : "main");
             if (!detail.isEmpty()) {
                 writeOutbox(context, queue);
                 return detail;
@@ -1267,11 +1331,20 @@ final class FelisInbox {
 
     static String postReplyStatus(
             Context context, String id, String text) {
+        return postReplyStatus(context, id, text, "main");
+    }
+
+    static String postReplyStatus(
+            Context context, String id, String text,
+            String route) {
         if (!Pairing.isPaired(context)) return "未ペアリング";
         try {
             JSONObject body = new JSONObject();
             body.put("id", id);
             body.put("text", text);
+            if ("workers".equals(route)) {
+                body.put("origin", "workers");
+            }
             HttpURLConnection conn = (HttpURLConnection)
                     new URL(Routes.felisInboxUrl() + "/reply")
                             .openConnection();

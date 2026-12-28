@@ -120,6 +120,21 @@ public class FelisPathsTest {
         FelisInbox.enqueueReply(context(), "通知から返信");
         assertTrue(FelisInbox.pendingOutboxTexts(context())
                 .contains("通知から返信"));
+        // Reply routing (2026-12-29): Workers AI
+        // notifications reply to Workers AI, main-chat
+        // notifications to the main chat.
+        assertEquals("workers",
+                FelisInbox.routeForSpeaker("workers"));
+        assertEquals("workers",
+                FelisInbox.routeForSpeaker("alt-workers"));
+        assertEquals("main",
+                FelisInbox.routeForSpeaker(""));
+        assertEquals("main",
+                FelisInbox.routeForSpeaker(null));
+        FelisInbox.enqueueReply(context(), "不定期への返信",
+                "workers");
+        assertTrue(FelisInbox.pendingOutboxRoutes(context())
+                .contains("workers"));
     }
 
     @Test

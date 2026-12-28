@@ -839,7 +839,8 @@ export async function receiveFelisReply(
   const text = typeof body.text === "string"
     ? body.text.trim().slice(0, MAX_TEXT_CHARS) : "";
   if (!id || !text) return json({ error: "id/text required" }, { status: 400 });
-  const origin = body.origin === "main" ? "main" : "";
+  const origin = body.origin === "main" ? "main"
+    : body.origin === "workers" ? "workers" : "";
   const mode = body.mode === "llmjp" ? "llmjp" : "";
   // Only the bridge (origin:"main") may stamp the observed
   // time; phone-typed replies are stamped here.

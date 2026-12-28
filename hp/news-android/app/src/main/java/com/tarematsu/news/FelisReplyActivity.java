@@ -33,6 +33,7 @@ public final class FelisReplyActivity extends Activity {
     static final String ACTION_REPLY =
             "com.tarematsu.news.FELIS_REPLY";
     static final String KEY_REPLY_TEXT = "felis_reply_text";
+    static final String KEY_ROUTE = "felis_reply_route";
 
     @Override
     protected void onNewIntent(Intent intent) {
@@ -69,7 +70,11 @@ public final class FelisReplyActivity extends Activity {
         // Persist first: even if this process dies before
         // the post lands, the resident loop / job retries
         // it with the same id (the cloud dedupes).
-        FelisInbox.enqueueReply(this, text);
+        String route = intent == null ? "main"
+                : intent.getStringExtra(KEY_ROUTE);
+        FelisInbox.enqueueReply(this, text,
+                "workers".equals(route)
+                        ? "workers" : "main");
         FelisInbox.notifySending(this);
         // Make sure a retry loop exists even if the resident
         // service was dead; starting it from this foreground
