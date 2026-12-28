@@ -8,6 +8,7 @@ import android.app.RemoteInput;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -318,7 +319,7 @@ final class FelisInbox {
         if (isAudioOnly(rawText)) return;
         String text = displayText(rawText);
         if (text.isEmpty()) text = "新しいメッセージ";
-        notifyMessage(context, text);
+        notifyMessage(context, rawText);
         if (!voiceEnabled(context)) return;
         if (voiceChunks > 0 && mergeStreamedVoice(
                 id, voiceChunks)) {
@@ -864,6 +865,63 @@ final class FelisInbox {
 
  
  
+
+    /** Stamp bundled with the app (2026-12-28): a chat
+     *  message carrying felis-stamps/<name>.webp shows
+     *  that stamp in the notification together with the
+     *  text right before it. Unknown names: no stamp. */
+    static String stampName(String raw) {
+        if (raw == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("felis-stamps/([a-z]+)\\.webp")
+                .matcher(raw);
+        if (!m.find()) return null;
+        return stampRes(m.group(1)) != 0 ? m.group(1) : null;
+    }
+
+    private static int stampRes(String name) {
+        if (name == null) return 0;
+        switch (name) {
+            case "hello": return R.drawable.felis_stamp_hello;
+            case "love": return R.drawable.felis_stamp_love;
+            case "thanks": return R.drawable.felis_stamp_thanks;
+            case "morning": return R.drawable.felis_stamp_morning;
+            case "goodnight": return R.drawable.felis_stamp_goodnight;
+            case "eating": return R.drawable.felis_stamp_eating;
+            case "cheer": return R.drawable.felis_stamp_cheer;
+            case "ok": return R.drawable.felis_stamp_ok;
+            case "shy": return R.drawable.felis_stamp_shy;
+            case "surprised": return R.drawable.felis_stamp_surprised;
+            case "sleepy": return R.drawable.felis_stamp_sleepy;
+            case "worried": return R.drawable.felis_stamp_worried;
+            case "working": return R.drawable.felis_stamp_working;
+            case "done": return R.drawable.felis_stamp_done;
+            case "thinking": return R.drawable.felis_stamp_thinking;
+            case "goodbye": return R.drawable.felis_stamp_goodbye;
+            default: return 0;
+        }
+    }
+
+    /** Collapsed: stamp as the large icon beside the
+     *  text. Expanded: BigPicture stamp with the text as
+     *  the summary under it. No stamp: BigText as before. */
+    private static Notification.Builder styled(
+            Context context, Notification.Builder builder,
+            String text, String stamp) {
+        int res = stampRes(stamp);
+        if (res == 0) {
+            return builder.setStyle(
+                    new Notification.BigTextStyle()
+                            .bigText(text));
+        }
+        Icon icon = Icon.createWithResource(context, res);
+        return builder.setLargeIcon(icon)
+                .setStyle(new Notification.BigPictureStyle()
+                        .bigPicture(icon)
+                        .bigLargeIcon(icon)
+                        .setSummaryText(text));
+    }
+
     private static void notifyMessage(
             Context context, String rawText) {
         String text = notificationText(rawText);
@@ -878,13 +936,12 @@ final class FelisInbox {
                 context, 4401, open,
                 PendingIntent.FLAG_UPDATE_CURRENT
                         | PendingIntent.FLAG_IMMUTABLE);
-        Notification notification = new Notification.Builder(
-                context, CHANNEL_ID)
+        String stamp = stampName(rawText);
+        Notification notification = styled(context,
+                new Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_message)
                 .setContentTitle("フェリス")
-                .setContentText(text)
-                .setStyle(new Notification.BigTextStyle()
-                        .bigText(text))
+                .setContentText(text), text, stamp)
                 .addAction(replyAction(context, "child"))
                 .setAutoCancel(true)
                 .setGroup(GROUP_KEY)
@@ -902,7 +959,7 @@ final class FelisInbox {
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
         if (manager != null) {
-            postGroupSummary(context, manager);
+            postGroupSummary(context, manager, text, stamp);
             manager.notify(NOTIFICATION_ID, notification);
         }
     }
@@ -914,16 +971,25 @@ final class FelisInbox {
      *  expanding reads as "cannot reply" (2026-12-25). */
     private static void postGroupSummary(
             Context context, NotificationManager manager) {
+        postGroupSummary(context, manager,
+                "新しいメッセージ", null);
+    }
+
+    private static void postGroupSummary(
+            Context context, NotificationManager manager,
+            String text, String stamp) {
         Intent open = new Intent(context,
                 FelisNotificationActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         manager.notify(SUMMARY_ID,
-                new Notification.Builder(context, CHANNEL_ID)
+                styled(context,
+                        new Notification.Builder(
+                                context, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_stat_message)
                         .setContentTitle("フェリス")
-                        .setContentText("新しいメッセージ")
+                        .setContentText(text), text, stamp)
                         .addAction(replyAction(context, "summary"))
                         .setContentIntent(PendingIntent.getActivity(
                                 context, 4401, open,

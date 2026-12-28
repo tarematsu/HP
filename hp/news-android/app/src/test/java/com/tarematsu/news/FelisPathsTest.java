@@ -123,6 +123,46 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void stampNotificationShowsStampAndPrecedingText()
+            throws Exception {
+        // 2026-12-28 request: the stamp shows in the
+        // notification together with the chat text right
+        // before it; lock screen stays generic.
+        assertEquals("ok", FelisInbox.stampName(
+                "届いてるよ\n![OK](sandbox://workspace/"
+                        + "felis-stamps/ok.webp)"));
+        assertNull(FelisInbox.stampName("スタンプなし"));
+        assertNull(FelisInbox.stampName(
+                "![x](sandbox://workspace/felis-stamps/"
+                        + "unknown.webp)"));
+        callPrivate("notifyMessage",
+                new Class<?>[] {Context.class, String.class},
+                context(),
+                "届いてるよ、ゆうき。\n![OK](sandbox://"
+                        + "workspace/felis-stamps/ok.webp)");
+        Notification child = notifications()
+                .getNotification(FelisInbox.NOTIFICATION_ID);
+        assertNotNull(child);
+        assertEquals("届いてるよ、ゆうき。",
+                child.extras.getCharSequence(
+                        Notification.EXTRA_TEXT).toString());
+        assertNotNull(child.extras.get(
+                Notification.EXTRA_LARGE_ICON));
+        assertNotNull(child.extras.get(
+                Notification.EXTRA_PICTURE_ICON));
+        assertEquals("新しいメッセージ",
+                child.publicVersion.extras.getCharSequence(
+                        Notification.EXTRA_TEXT).toString());
+        Notification summary = notifications()
+                .getNotification(FelisInbox.SUMMARY_ID);
+        assertEquals("届いてるよ、ゆうき。",
+                summary.extras.getCharSequence(
+                        Notification.EXTRA_TEXT).toString());
+        assertNotNull(summary.extras.get(
+                Notification.EXTRA_LARGE_ICON));
+    }
+
+    @Test
     public void audioOnlyMessagePostsNoNotification()
             throws Exception {
         // 2026-12-26 user request: delete the
