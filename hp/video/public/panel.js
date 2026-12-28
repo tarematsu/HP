@@ -681,11 +681,25 @@ export function mainChatMessages(payload) {
     .sort((a, b) => a.ts - b.ts)
     .slice(-8);
 }
+// Unified chat (2026-12-28): her live lines from felis.js
+// (irregular chatter, pet reactions, streaming replies)
+// mix into the main-chat log. Chatter also lands in the
+// inbox history, so dedupe by text against history; lines
+// that never reach history stay for the session only.
+export function mergeMainChat(history, live) {
+  const texts = new Set(history.map((m) => m.text));
+  const extra = live.filter((m) => m.text && !texts.has(m.text));
+  return [...history, ...extra]
+    .sort((a, b) => a.ts - b.ts).slice(-8);
+}
+let mainChatHistory = [];
+let mainChatLive = [];
 let mainChatStamp = '';
 function renderMainChat(payload) {
   const log = document.getElementById('mainChatLog');
   if (!log) return;
-  const messages = mainChatMessages(payload);
+  if (payload) mainChatHistory = mainChatMessages(payload);
+  const messages = mergeMainChat(mainChatHistory, mainChatLive);
   const stamp = messages
     .map((m) => `${m.role}:${m.ts}:${m.text.length}`).join('|');
   if (stamp === mainChatStamp) return;
@@ -694,10 +708,30 @@ function renderMainChat(payload) {
   for (const m of messages) {
     const el = document.createElement('div');
     el.className = `mainChatMsg ${m.role}`
-      + (m.partial ? ' partial' : '');
+      + (m.partial ? ' partial' : '')
+      + (m.streaming ? ' streaming' : '');
     el.textContent = m.text;
     log.append(el);
   }
+}
+if (typeof window !== 'undefined') {
+  window.__felisPanelChat = {
+    show(text, final) {
+      const clean = String(text ?? '').trim();
+      if (!clean) return;
+      const last = mainChatLive[mainChatLive.length - 1];
+      if (last && last.streaming) {
+        last.text = clean; last.streaming = !final;
+      } else {
+        mainChatLive.push({
+          role: 'felis', text: clean, ts: Date.now(),
+          streaming: !final,
+        });
+      }
+      mainChatLive = mainChatLive.slice(-8);
+      renderMainChat(null);
+    },
+  };
 }
 async function refreshMainChat(token) {
   if (!token) return;

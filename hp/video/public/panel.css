@@ -32,7 +32,6 @@
   /* Dialogue bar height: two lines at 1.28rem/1.65 plus
      its vertical padding and border; #panel reserves
      this much room at the bottom for the fixed bar. */
-  --chat-h: calc(1.28rem * 1.65 * 2 + 1.7rem + 2px);
   /* Every panel shadow in Felis colour (2026-12-24):
      the same deep rose main shadow plus faint gold
      under-layer as the date/clock text shadow. */
@@ -153,9 +152,7 @@ body::after {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  /* Bottom padding reserves the fixed dialogue bar's
-     height plus the 1rem gap it had in flow. */
-  padding: 1.15rem 1.35rem calc(1.3rem + 1rem + var(--chat-h));
+  padding: 1.15rem 1.35rem 1.3rem;
 }
 /* Date over clock, two rows centred at the top
    (2026-12-24); freshness keeps the right side, clear of
@@ -422,9 +419,9 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 #roomCard { grid-area: room; }
 #energyCard { grid-area: energy; }
 #tokenCard { grid-area: token; }
-/* Main chat (2026-12-28 user request): recent main-chat
-   exchange in the centre column, left of Felis. Display
-   only; the dialogue bar below stays hers (chatter/pet). */
+/* Main chat (2026-12-28): the single chat surface.
+   Main-chat exchange plus her live lines (irregular
+   chatter / pet / streaming reply) mixed in one log. */
 #mainChatCard {
   grid-area: mainchat;
   justify-self: start;
@@ -753,82 +750,19 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   transform: scaleY(calc(.25 + var(--mouth) * .95));
   transform-origin: 50% 30%;
 }
-/* Conversation (bottom-left, 2026-12-22): a game-style
-   dialogue tab. Only Felis's latest message shows, under
-   a name plate that straddles the top border; her words
-   stream in place. The user's recognized speech and pet
-   notes no longer land here. */
-/* Dialogue bar (2026-12-24): full width along the
-   bottom, exactly two lines of text tall, in front of
-   Felis like a game dialogue box; fixed white
-   translucent with dark text, exempt from the
-   background tint. The element sits at body level,
-   AFTER #felis in the DOM: inside #panel it stayed
-   behind her no matter the z-index, because #panel
-   (position:relative, z-index 1) is a stacking
-   context and fixed positioning does not escape it.
-   #panel's bottom padding reserves its height so the
-   cards keep their places. */
-#chatCard {
-  position: fixed;
-  left: 1.35rem;
-  right: 1.35rem;
-  bottom: 1.3rem;
-  z-index: 20;
-  overflow: hidden;
-  border-radius: 1.1rem;
-  background: rgb(255 255 255 / .55);
-  color: #26303c;
-  border: 1px solid rgb(255 255 255 / .65);
-  box-shadow: 0 1rem 2.6rem rgb(146 62 84 / .38),
-    0 1.5rem 3.8rem rgb(176 116 52 / .24),
-    inset 0 0 0 1px rgb(255 255 255 / .35);
-  padding: .85rem 1.4rem;
+/* Bottom dialogue bar removed 2026-12-28: unified into
+   the main-chat card (chatter mixes into that log). */
+#chatState {
+  margin-left: auto; color: #5a6a7a;
+  font-size: .8rem; letter-spacing: .08em; font-weight: 400;
 }
-body:has(#panel[hidden]) #chatCard { display: none; }
-#chatLog {
-  /* Two lines at .chatMsg's 1.28rem/1.65; longer text
-     clips from the top so the latest words stay shown.
-     Felis's lines are centred (2026-12-24). */
-  height: calc(1.28rem * 1.65 * 2);
-  overflow: hidden;
-  display: flex; flex-direction: column;
-  justify-content: flex-end;
-  text-align: center;
-}
-/* When several lines overflow the two-line frame, the
-   ones pushed up past the top fade out instead of
-   clipping hard (2026-12-24); felis.js toggles the
-   class only while the log actually overflows, so a
-   single two-line message stays fully opaque. */
-#chatLog.overflowing {
-  -webkit-mask-image: linear-gradient(
-    to bottom, transparent, black 55%);
-  mask-image: linear-gradient(to bottom, transparent, black 55%);
-}
-.chatEmpty {
-  margin: 0; color: #5a6a7a;
-  font-size: 1.08rem; line-height: 1.6;
-  text-align: center;
-}
-.chatMsg { font-size: 1.28rem; line-height: 1.65; text-align: center; }
-.chatMsg.felis .chatBody { white-space: pre-wrap; word-break: break-word; }
-.chatMsg.streaming .chatBody::after {
+.mainChatMsg.streaming::after {
   content: ""; display: inline-block;
-  width: .5rem; height: .5rem; margin-left: .35rem;
+  width: .45rem; height: .45rem; margin-left: .35rem;
   border-radius: 50%; background: #2b7ea6;
-  vertical-align: baseline;
   animation: chat-pulse 1.1s ease-in-out infinite;
 }
 @keyframes chat-pulse { 50% { opacity: .25; } }
-#chatState {
-  position: absolute; right: 1.4rem; top: .55rem;
-  color: #5a6a7a;
-  font-size: .95rem; letter-spacing: .08em;
-}
-@media (prefers-reduced-motion: reduce) {
-  .chatMsg.streaming .chatBody::after { animation: none; }
-}
 @media (max-width: 60rem) {
   #felis { width: min(46vw, calc(68dvh * 480 / 702)); }
 }
@@ -848,7 +782,7 @@ body:has(#panel[hidden]) #chatCard { display: none; }
 body.panel-play-right #weatherCard,
 body.panel-play-right #roomCard,
 body.panel-play-right #energyCard,
-body.panel-play-left #chatCard {
+body.panel-play-left #mainChatCard {
   border-color: rgb(255 201 138 / .55);
   box-shadow: var(--glass-shadow),
     0 0 2.6rem rgb(255 190 120 / .28),
@@ -972,17 +906,3 @@ body:has(#panel[hidden]) #sakura { display: none; }
   #felis.modeavatar { width: min(56dvh, 52vw); }
   #sakura { width: min(56dvh, 52vw); }
 }
-/* Speaker name plate + bubble colour split (2026-12-26
-   user request): Felis = rose, Sakura = black-purple,
-   matching the kurashi app bubbles. */
-#chatSpeaker {
-  position: absolute;
-  left: 1.4rem; top: .45rem;
-  font-size: .95rem; font-weight: 700;
-  letter-spacing: .14em;
-  color: #b04a63;
-}
-#chatCard.speaker-sakura { background: rgb(38 28 52 / .72); color: #f2ecfa; }
-#chatCard.speaker-sakura #chatSpeaker { color: #c9a7eb; }
-#chatCard.speaker-sakura .chatEmpty { color: #b9a8d4; }
-#chatCard.speaker-sakura #chatState { color: #b9a8d4; }

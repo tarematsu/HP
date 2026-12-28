@@ -101,6 +101,26 @@ describe("environment archive", () => {
     expect(archived19.history).toHaveLength(1);
   });
 
+  it("does not shrink yesterday's archive as the window slides", async () => {
+    const { bucket, objects } = fakeBucket();
+    const env = { DATA_BUCKET: bucket, DB: {} } as unknown as Env;
+    const morning = Date.UTC(2026, 11, 19, 9, 0) - JST;
+    await mergeR2EnvironmentTelemetry(env, "dev", [
+      sample(1, morning, 800),
+      sample(2, BEFORE_MIDNIGHT, 850),
+    ], BEFORE_MIDNIGHT + 60_000);
+    // Next evening: morning bucket left the 24h window;
+    // the archive rewrite must keep it (3-day graph).
+    const nextEvening = Date.UTC(2026, 11, 20, 21, 0) - JST;
+    await mergeR2EnvironmentTelemetry(env, "dev", [
+      sample(3, nextEvening, 700),
+    ], nextEvening + 60_000);
+    const archived = JSON.parse(
+      objects.get("environment/v2/archive/dev/2026-12-19.json")!.body,
+    ) as { history: Array<{ co2: number }> };
+    expect(archived.history.map(point => point.co2)).toEqual([800, 850]);
+  });
+
   it("re-archives on a retried batch without duplicating aggregates", async () => {
     const { bucket, objects } = fakeBucket();
     const env = { DATA_BUCKET: bucket, DB: {} } as unknown as Env;

@@ -392,17 +392,51 @@ async function archiveEnvironmentDays(
       else byDate.set(key, [stored]);
     }
     for (const [key, buckets] of byDate) {
-      const body = JSON.stringify({
-        schemaVersion: 1,
-        deviceId: device.deviceId,
-        date: key.slice(-15, -5),
-        bucketMinutes: ENVIRONMENT_BUCKET_MS / 60_000,
-        history: buckets.map(historyPoint),
-      });
-      writes.push(bucket.put(key, body, {
-        httpMetadata: { contentType: "application/json" },
-        customMetadata: { schemaVersion: "1", updatedAt: String(now) },
-      }));
+      writes.push((async () => {
+        // Union with the existing archive (2026-12-28 fix):
+        // rewriting a day from the rolling 24h window alone
+        // shrank yesterday's archive as the window slid, so
+        // the panel graph only ever showed ~24h. Existing
+        // points stay; window buckets win on overlap.
+        const byTime = new Map<number, EnvironmentHistoryPoint>();
+        try {
+          const existing = await bucket.get(key);
+          const parsed = existing
+            ? await existing.json<unknown>() as
+              Record<string, unknown> | null
+            : null;
+          if (parsed && Array.isArray(parsed.history)) {
+            for (const value of parsed.history) {
+              if (!value || typeof value !== "object") continue;
+              const row = value as Record<string, unknown>;
+              if (!finiteNumber(row.t)) continue;
+              if (environmentArchiveKey(device.deviceId, row.t) !== key) continue;
+              byTime.set(row.t, {
+                t: row.t,
+                co2: finiteNumber(row.co2) ? Math.round(row.co2) : null,
+                temperature: finiteNumber(row.temperature)
+                  ? row.temperature : null,
+                humidity: finiteNumber(row.humidity) ? row.humidity : null,
+              });
+            }
+          }
+        } catch { /* corrupt archive: window points still land */ }
+        for (const stored of buckets) {
+          const point = historyPoint(stored);
+          byTime.set(point.t, point);
+        }
+        const body = JSON.stringify({
+          schemaVersion: 1,
+          deviceId: device.deviceId,
+          date: key.slice(-15, -5),
+          bucketMinutes: ENVIRONMENT_BUCKET_MS / 60_000,
+          history: [...byTime.values()].sort((a, b) => a.t - b.t),
+        });
+        await bucket.put(key, body, {
+          httpMetadata: { contentType: "application/json" },
+          customMetadata: { schemaVersion: "1", updatedAt: String(now) },
+        });
+      })());
     }
   }
   const results = await Promise.allSettled(writes);

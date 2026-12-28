@@ -687,7 +687,6 @@ function initFelis() {
   const root = document.getElementById('felis');
   if (!root) return;
   const figure = root.querySelector('.felisFigure');
-  const chatLog = document.getElementById('chatLog');
   const chatState = document.getElementById('chatState');
   const settingsButton = document.getElementById('panelSettingsButton');
   const settingsPanel = document.getElementById('panelSettings');
@@ -1420,65 +1419,17 @@ function initFelis() {
     step();
   }
 
-  // Game-style dialogue tab (2026-12-22): only Felis's
-  // latest message shows under the static name plate,
-  // streaming in place. The user's recognized speech and
-  // pet notes are not displayed here any more.
-  let felisMsg = null; // streaming Felis message body element
-  const chatCard = document.getElementById('chatCard');
-  const chatSpeaker = document.getElementById('chatSpeaker');
-  const sakuraRoot = document.getElementById('sakura');
-  function setChatSpeaker(speaker) {
-    // Bubble colour split (2026-12-26 user request):
-    // Felis rose, Sakura black-purple, same as kurashi.
-    chatCard?.classList.toggle(
-      'speaker-sakura', speaker === 'sakura');
-    if (chatSpeaker) {
-      chatSpeaker.textContent =
-        speaker === 'sakura' ? 'サクラ' : 'フェリス';
-    }
-  }
+  // Unified chat (2026-12-28): no bottom dialogue bar;
+  // her live lines (chatter/pet/streaming) go into the
+  // main-chat card log via panel.js, mixed with the
+  // main-chat exchange.
+  function setChatSpeaker() { /* single surface, no plate */ }
   function showFelisChat(text, final, speaker = 'felis') {
-    if (!chatLog) return;
-    setChatSpeaker(speaker);
-    if (!felisMsg) {
-      chatLog.querySelector('.chatEmpty')?.remove();
-      const msg = document.createElement('div');
-      msg.className = `chatMsg ${speaker} streaming`;
-      felisMsg = document.createElement('span');
-      felisMsg.className = 'chatBody';
-      msg.append(felisMsg);
-      felisMsg.textContent = text;
-      const previous = [...chatLog.children];
-      chatLog.append(msg);
-      // Cap the kept lines; the oldest are already
-      // clipped above the two-line frame.
-      while (chatLog.children.length > 4) {
-        chatLog.firstElementChild.remove();
-      }
-      // A new line pushes the earlier ones up inside
-      // the frame (2026-12-24): animate the whole log
-      // from one line-height below its resting place
-      // so the old lines slide up and fade at the top
-      // edge (the .overflowing mask) instead of jumping.
-      if (previous.length && msg.animate) {
-        const shift = msg.offsetHeight;
-        for (const el of chatLog.children) {
-          el.animate(
-            [{ transform: `translateY(${shift}px)` },
-             { transform: 'translateY(0)' }],
-            { duration: 500, easing: 'ease-out' });
-        }
-      }
-    } else {
-      felisMsg.textContent = text;
-    }
-    felisMsg.parentElement.classList.toggle('streaming', !final);
-    chatLog.classList.toggle(
-      'overflowing', chatLog.scrollHeight > chatLog.clientHeight + 1);
-    if (final) felisMsg = null;
+    if (speaker === 'sakura' && !SAKURA_ENABLED) return;
+    window.__felisPanelChat?.show(
+      stripEmotionTags(String(text ?? '')), final);
   }
-  function showUserChat() { /* not shown in the dialogue tab */ }
+  function showUserChat() { /* user lines come via history */ }
   function renderChatState() {
     if (!chatState) return;
     const labels = {

@@ -8,6 +8,7 @@ import {
   jstDateKey,
   latestEnvironment,
   mainChatMessages,
+  mergeMainChat,
   roomHistory72,
   weatherSymbol,
   yen,
@@ -89,7 +90,7 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   // (the daily graph card remains). Card interiors are
   // styled in panel.css, or they collapse into a
   // scrolling vertical list.
-  for (const id of ['weatherCard', 'roomCard', 'energyCard', 'chatCard',
+  for (const id of ['weatherCard', 'roomCard', 'energyCard', 'mainChatCard',
     'clock', 'dateLine', 'dateClock', 'tokenCard',
     'panelSettingsButton']) {
     assert.match(html, new RegExp(`id="${id}"`), id);
@@ -106,27 +107,15 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   assert.match(css, /grid-template-columns: var\(--card-w\) 1fr var\(--card-w\);/);
   assert.doesNotMatch(html, /chatNamePlate/);
   assert.doesNotMatch(css, /\.chatNamePlate \{/);
-  assert.match(css, /#chatLog \{[^}]*height: calc\(1\.28rem \* 1\.65 \* 2\);/s);
+  assert.doesNotMatch(html, /id="chatCard"/);
+  assert.doesNotMatch(css, /#chatCard \{/);
   assert.match(css, /#panelSettingsButton \{[^}]*left: /s);
   assert.match(css, /header \{[^}]*grid-template-columns: 1fr auto 1fr/s);
   assert.match(css, /#dateClock \{ text-align: center; \}/);
   assert.doesNotMatch(html, /id="tokenUsage"/);
-  // Dialogue bar: white translucent, in front of Felis.
-  // It must live OUTSIDE #panel in the DOM: #panel
-  // (position:relative, z-index 1) is a stacking
-  // context, so a fixed child still renders behind
-  // #felis (z-index 10) whatever its own z-index.
-  assert.match(css, /#chatCard \{[^}]*position: fixed;[^}]*z-index: 20;[^}]*background: rgb\(255 255 255 \/ \.55\);/s);
-  assert.ok(html.indexOf('id="chatCard"')
-    > html.indexOf('</main>'),
-    'chatCard must be outside #panel');
-  assert.ok(html.indexOf('id="chatCard"')
-    > html.indexOf('id="felis"'),
-    'chatCard must come after #felis in the DOM');
-  // Her lines are centred, and overflowing lines fade
-  // at the top edge of the two-line frame.
-  assert.match(css, /\.chatMsg \{[^}]*text-align: center;/s);
-  assert.match(css, /#chatLog\.overflowing \{[^}]*mask-image: linear-gradient/s);
+  // Unified chat (2026-12-28): no bottom dialogue bar;
+  // chatter mixes into the main-chat card.
+  assert.match(html, /chatCard-unified-removed/);
   // Every panel is white translucent; the background
   // tint only washes a faint cast into the white.
   assert.match(css, /--panel-tint:/);
@@ -148,9 +137,8 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   // Felis's lines stack in the dialogue tab (earlier
   // ones slide up and fade), and the user's speech is
   // not rendered there.
-  assert.match(felisJs, /chatLog\.append\(msg\)/);
-  assert.match(felisJs, /'overflowing'/);
-  assert.match(felisJs, /function showUserChat\(\) \{ \/\* not shown/);
+  assert.match(felisJs, /__felisPanelChat/);
+  assert.match(felisJs, /function showUserChat\(\) \{ \/\* user lines/);
 });
 
 test('background tint washes the extracted colour into white', () => {
@@ -231,4 +219,18 @@ test('main chat card shows recent main-chat exchange only', () => {
   ] });
   assert.deepEqual(messages.map((m) => m.text),
     ['おにぎり食べる', 'いいね、ゆっくりね']);
+});
+
+test('unified chat mixes live chatter into main chat, deduped', () => {
+  const history = [
+    { role: 'user', text: 'ご飯食べるよ', ts: 1 },
+    { role: 'felis', text: 'いいね', ts: 2 },
+  ];
+  const live = [
+    { role: 'felis', text: 'いいね', ts: 3 },
+    { role: 'felis', text: '今日は冷えるね', ts: 4 },
+  ];
+  assert.deepEqual(
+    mergeMainChat(history, live).map((m) => m.text),
+    ['ご飯食べるよ', 'いいね', '今日は冷えるね']);
 });
