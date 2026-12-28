@@ -201,6 +201,56 @@ describe("felis inbox", () => {
       expect(gets).toBe(1);
     });
 
+  it("reply poll completion reuses the shared inbox cache",
+    async () => {
+      // 2026-12-29 CPU fix: GET /reply used to load and
+      // parse the full inbox state fresh on every poll
+      // completion for lastFelisTs. It now goes through
+      // the shared poll cache, so a second completion
+      // inside the tick window adds no inbox get.
+      const store = new Map<string, unknown>();
+      const versions = new Map<string, number>();
+      const gets = new Map<string, number>();
+      const bucket = {
+        async get(key: string) {
+          gets.set(key, (gets.get(key) ?? 0) + 1);
+          const value = store.get(key);
+          return value === undefined ? null : {
+            text: async () => value as string,
+            body: value,
+            etag: String(versions.get(key) ?? 0),
+          };
+        },
+        async head(key: string) {
+          return store.has(key)
+            ? { etag: String(versions.get(key) ?? 0) }
+            : null;
+        },
+        async put(key: string, value: unknown) {
+          store.set(key, value);
+          versions.set(key, (versions.get(key) ?? 0) + 1);
+        },
+        async delete(key: string) {
+          store.delete(key);
+          versions.set(key, (versions.get(key) ?? 0) + 1);
+        },
+      };
+      const env = { DATA_BUCKET: bucket } as unknown as Env;
+      await receiveFelisInbox(
+        post({ id: "seed", text: "既存", ts: 12345 }), env);
+      const replyGet = () => new Request(
+        "https://example.test/v1/felis-inbox/reply?after=0");
+      const first = await (await readFelisReplies(
+        replyGet(), env)).json() as { lastFelisTs: number };
+      expect(first.lastFelisTs).toBe(12345);
+      const inboxGets = gets.get("felis-inbox/state.json") ?? 0;
+      const second = await (await readFelisReplies(
+        replyGet(), env)).json() as { lastFelisTs: number };
+      expect(second.lastFelisTs).toBe(12345);
+      expect(gets.get("felis-inbox/state.json") ?? 0)
+        .toBe(inboxGets);
+    });
+
   it("does not await another reader's refresh promise",
     async () => {
       // 2026-12-28: awaiting a refresh promise created by

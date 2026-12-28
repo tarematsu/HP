@@ -239,7 +239,7 @@ async function pollRefresh<T>(
     const deadline = cache.refreshingSince + 1000;
     while (cache.refreshingSince
         && Date.now() < deadline && !fresh()) {
-      await new Promise(r => setTimeout(r, 15));
+      await new Promise(r => setTimeout(r, 50));
     }
     if (fresh()) return cache.value as T;
     if (cache.loaded) return cache.value as T;
@@ -288,7 +288,7 @@ interface LoadedState {
  *  then writes over the rolling window + archive tail.
  *  Read paths keep the lenient loadState below. */
 async function loadStateEtag(
-  env: Env, key: string = KEY,
+  env: Env, key: string = KEY, forRead = false,
 ): Promise<LoadedState> {
   if (!env.DATA_BUCKET) {
     return { state: { seq: 0, messages: [] },
@@ -307,7 +307,11 @@ async function loadStateEtag(
           && typeof m.id === "string"
           && typeof m.text === "string")
       : [];
-    const archivePending = Array.isArray(
+    // Read paths never use the archive tail; skipping
+    // its filter/retention keeps poll caches smaller
+    // (2026-12-29 CPU spike after the archive landed
+    // inside the state object).
+    const archivePending = !forRead && Array.isArray(
         parsed.archivePending)
       ? parsed.archivePending.filter(m => m
           && typeof m.seq === "number"
@@ -330,7 +334,7 @@ async function loadState(
   env: Env, key: string = KEY,
 ): Promise<FelisInboxState> {
   try {
-    return (await loadStateEtag(env, key)).state;
+    return (await loadStateEtag(env, key, true)).state;
   } catch {
     return { seq: 0, messages: [] };
   }
@@ -960,10 +964,17 @@ export async function readFelisInbox(
             () => loadVoiceState(env))
         : Promise.resolve({ seq: 0, chunks: [] }),
     ]);
-    const messages = state.messages.filter(
-      m => !Number.isFinite(after) || m.seq > after);
-    const chunks = hasVafter ? voice.chunks.filter(
-      c => !Number.isFinite(vafter) || c.vseq > vafter) : [];
+    // Seq gate before filtering (2026-12-29): a held
+    // poll wakes ~83 times; scanning 200 messages on
+    // every tick when nothing changed is pure CPU.
+    const messages = Number.isFinite(after)
+        && state.seq <= after ? []
+      : state.messages.filter(
+          m => !Number.isFinite(after) || m.seq > after);
+    const chunks = !hasVafter ? []
+      : Number.isFinite(vafter) && voice.seq <= vafter ? []
+      : voice.chunks.filter(
+          c => !Number.isFinite(vafter) || c.vseq > vafter);
     if (messages.length > 0 || chunks.length > 0
         || Date.now() >= deadline) {
       return json({ seq: state.seq, messages,
@@ -1127,22 +1138,36 @@ export async function readFelisReplies(
   for (;;) {
     const state = await pollRefresh(env, REPLY_KEY,
       stateCache, () => loadState(env, REPLY_KEY));
-    const messages = state.messages.filter(
-      m => !Number.isFinite(after) || m.seq > after);
+    const messages = Number.isFinite(after)
+        && state.seq <= after ? []
+      : state.messages.filter(
+          m => !Number.isFinite(after) || m.seq > after);
     if (messages.length > 0 || Date.now() >= deadline) {
       // Relay fallback signals (2026-12-26): bridge
       // heartbeat + latest partial/activity/Felis ts, so
       // the VM relay only takes over when the tablet is
       // really off and nothing already answered.
+      // Partial/activity/inbox come through the shared
+      // poll cache (2026-12-29): loading them fresh
+      // here re-parsed the full inbox state on every
+      // reply-poll completion (~25s per poller), which
+      // is what pushed GET /reply to 134 sampled
+      // exceededCpu in 24h.
       const [bridgeObj, partial, activity, inbox] =
         await Promise.all([
           env.DATA_BUCKET
             ? env.DATA_BUCKET.get(BRIDGE_KEY).catch(() => null)
             : Promise.resolve(null),
-          loadPartial(env).catch(() => null),
-          loadActivity(env).catch(() => null),
-          loadState(env).catch(
-            () => ({ seq: 0, messages: [] })),
+          pollRefresh(env, PARTIAL_KEY,
+            makePollCache<FelisPartial | null>(),
+            () => loadPartial(env)).catch(() => null),
+          pollRefresh(env, ACTIVITY_KEY,
+            makePollCache<FelisActivity | null>(),
+            () => loadActivity(env)).catch(() => null),
+          pollRefresh(env, KEY,
+            makePollCache<FelisInboxState>(),
+            () => loadState(env)).catch(
+              () => ({ seq: 0, messages: [] })),
         ]);
       let bridgeTs = 0;
       try {
