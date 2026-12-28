@@ -1073,8 +1073,9 @@ final class FelisInbox {
 
     /** Collapsed: image as the large icon beside the
      *  text. Expanded: BigPicture image with the chat
-     *  text as the big title above it and the summary
-     *  under it, so text + image are both visible
+     *  フェリス as the big title and the chat text once
+     *  as the summary under it (title+summary both=text
+     *  duplicated the sentence, 2026-12-29)
      *  (2026-12-29: picture alone hid the text).
      *  No image: BigText as before. */
     private static Notification.Builder styled(
@@ -1089,7 +1090,7 @@ final class FelisInbox {
                 .setStyle(new Notification.BigPictureStyle()
                         .bigPicture(icon)
                         .bigLargeIcon(icon)
-                        .setBigContentTitle(text)
+                        .setBigContentTitle("フェリス")
                         .setSummaryText(text));
     }
 

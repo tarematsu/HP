@@ -196,9 +196,15 @@ public class FelisPathsTest {
         assertEquals("直前のチャット文だよ、ゆうき。",
                 child.extras.getCharSequence(
                         Notification.EXTRA_TEXT).toString());
-        assertEquals("直前のチャット文だよ、ゆうき。",
+        // Expanded: title is フェリス, body text once
+        // as summary -- never the same sentence twice.
+        assertEquals("フェリス",
                 child.extras.getCharSequence(
                         Notification.EXTRA_TITLE_BIG)
+                        .toString());
+        assertEquals("直前のチャット文だよ、ゆうき。",
+                child.extras.getCharSequence(
+                        Notification.EXTRA_SUMMARY_TEXT)
                         .toString());
         assertNotNull(child.extras.get(
                 Notification.EXTRA_PICTURE_ICON));
