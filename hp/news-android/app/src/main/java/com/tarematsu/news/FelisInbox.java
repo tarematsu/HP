@@ -900,7 +900,7 @@ final class FelisInbox {
     static String stampName(String raw) {
         if (raw == null) return null;
         java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("felis-stamps/([a-z]+)\\.webp")
+                .compile("felis-stamps/([a-z]+(?:-[2-5])?)\\.webp")
                 .matcher(raw);
         String found = null;
         while (m.find()) {
@@ -930,6 +930,70 @@ final class FelisInbox {
             case "done": return R.drawable.felis_stamp_done;
             case "thinking": return R.drawable.felis_stamp_thinking;
             case "goodbye": return R.drawable.felis_stamp_goodbye;
+            case "hello-2": return R.drawable.felis_stamp_hello_2;
+            case "hello-3": return R.drawable.felis_stamp_hello_3;
+            case "hello-4": return R.drawable.felis_stamp_hello_4;
+            case "hello-5": return R.drawable.felis_stamp_hello_5;
+            case "love-2": return R.drawable.felis_stamp_love_2;
+            case "love-3": return R.drawable.felis_stamp_love_3;
+            case "love-4": return R.drawable.felis_stamp_love_4;
+            case "love-5": return R.drawable.felis_stamp_love_5;
+            case "thanks-2": return R.drawable.felis_stamp_thanks_2;
+            case "thanks-3": return R.drawable.felis_stamp_thanks_3;
+            case "thanks-4": return R.drawable.felis_stamp_thanks_4;
+            case "thanks-5": return R.drawable.felis_stamp_thanks_5;
+            case "morning-2": return R.drawable.felis_stamp_morning_2;
+            case "morning-3": return R.drawable.felis_stamp_morning_3;
+            case "morning-4": return R.drawable.felis_stamp_morning_4;
+            case "morning-5": return R.drawable.felis_stamp_morning_5;
+            case "goodnight-2": return R.drawable.felis_stamp_goodnight_2;
+            case "goodnight-3": return R.drawable.felis_stamp_goodnight_3;
+            case "goodnight-4": return R.drawable.felis_stamp_goodnight_4;
+            case "goodnight-5": return R.drawable.felis_stamp_goodnight_5;
+            case "eating-2": return R.drawable.felis_stamp_eating_2;
+            case "eating-3": return R.drawable.felis_stamp_eating_3;
+            case "eating-4": return R.drawable.felis_stamp_eating_4;
+            case "eating-5": return R.drawable.felis_stamp_eating_5;
+            case "cheer-2": return R.drawable.felis_stamp_cheer_2;
+            case "cheer-3": return R.drawable.felis_stamp_cheer_3;
+            case "cheer-4": return R.drawable.felis_stamp_cheer_4;
+            case "cheer-5": return R.drawable.felis_stamp_cheer_5;
+            case "ok-2": return R.drawable.felis_stamp_ok_2;
+            case "ok-3": return R.drawable.felis_stamp_ok_3;
+            case "ok-4": return R.drawable.felis_stamp_ok_4;
+            case "ok-5": return R.drawable.felis_stamp_ok_5;
+            case "shy-2": return R.drawable.felis_stamp_shy_2;
+            case "shy-3": return R.drawable.felis_stamp_shy_3;
+            case "shy-4": return R.drawable.felis_stamp_shy_4;
+            case "shy-5": return R.drawable.felis_stamp_shy_5;
+            case "surprised-2": return R.drawable.felis_stamp_surprised_2;
+            case "surprised-3": return R.drawable.felis_stamp_surprised_3;
+            case "surprised-4": return R.drawable.felis_stamp_surprised_4;
+            case "surprised-5": return R.drawable.felis_stamp_surprised_5;
+            case "sleepy-2": return R.drawable.felis_stamp_sleepy_2;
+            case "sleepy-3": return R.drawable.felis_stamp_sleepy_3;
+            case "sleepy-4": return R.drawable.felis_stamp_sleepy_4;
+            case "sleepy-5": return R.drawable.felis_stamp_sleepy_5;
+            case "worried-2": return R.drawable.felis_stamp_worried_2;
+            case "worried-3": return R.drawable.felis_stamp_worried_3;
+            case "worried-4": return R.drawable.felis_stamp_worried_4;
+            case "worried-5": return R.drawable.felis_stamp_worried_5;
+            case "working-2": return R.drawable.felis_stamp_working_2;
+            case "working-3": return R.drawable.felis_stamp_working_3;
+            case "working-4": return R.drawable.felis_stamp_working_4;
+            case "working-5": return R.drawable.felis_stamp_working_5;
+            case "done-2": return R.drawable.felis_stamp_done_2;
+            case "done-3": return R.drawable.felis_stamp_done_3;
+            case "done-4": return R.drawable.felis_stamp_done_4;
+            case "done-5": return R.drawable.felis_stamp_done_5;
+            case "thinking-2": return R.drawable.felis_stamp_thinking_2;
+            case "thinking-3": return R.drawable.felis_stamp_thinking_3;
+            case "thinking-4": return R.drawable.felis_stamp_thinking_4;
+            case "thinking-5": return R.drawable.felis_stamp_thinking_5;
+            case "goodbye-2": return R.drawable.felis_stamp_goodbye_2;
+            case "goodbye-3": return R.drawable.felis_stamp_goodbye_3;
+            case "goodbye-4": return R.drawable.felis_stamp_goodbye_4;
+            case "goodbye-5": return R.drawable.felis_stamp_goodbye_5;
             default: return 0;
         }
     }
@@ -978,7 +1042,7 @@ final class FelisInbox {
         String found = null;
         while (m.find()) {
             String ref = m.group(1);
-            if (!ref.startsWith("felis-stamps/")) {
+            if (stampName(ref) == null) {
                 found = ref;
             }
         }
@@ -990,7 +1054,7 @@ final class FelisInbox {
             String ref = m.group(1).trim()
                     .replaceFirst("^sandbox://", "")
                     .replaceFirst("^workspace/", "");
-            if (!ref.startsWith("felis-stamps/")) {
+            if (stampName(ref) == null) {
                 found = ref;
             }
         }
