@@ -103,6 +103,7 @@ export interface FelisInboxMessage {
   // Streaming voice: total sentence chunks the bridge
   // posted for this message (0/absent = whole-clip path).
   voiceChunks?: number;
+  renotify?: boolean;
   // Speaker split (2026-12-26 user request): Sakura's
   // tsukkomi rides the same inbox with speaker "sakura";
   // absent = Felis. History maps it to role "sakura" so
@@ -647,7 +648,21 @@ export async function receiveFelisInbox(
     // resident notification/voice path does not re-fire;
     // state.seq still bumps so history long-polls (whose
     // stamp carries felisSeq) return the completed text.
+    // A continuation adding a new attachment ref (e.g.
+    // the stamp line landing after the text segment)
+    // must re-notify: same-seq in-place growth never
+    // reached the phone, so the stamp never showed
+    // (2026-12-29). Fresh seq + renotify; the app
+    // re-posts the notification without re-reading.
+    const addsRef = mergeAttachmentRefs(existing.text,
+        text) !== existing.text;
     existing.text = mergedText;
+    if (addsRef) {
+      state.seq += 1;
+      existing.seq = state.seq;
+      existing.renotify = true;
+      state.messages.sort((a, b) => a.seq - b.seq);
+    }
     if (audioB64) existing.audio = true;
     if (voiceChunks) existing.voiceChunks = voiceChunks;
     if (speaker) existing.speaker = speaker;

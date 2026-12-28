@@ -75,6 +75,8 @@ final class FelisInbox {
     // the image (2026-12-29 user request).
     private static final String KEY_LAST_NOTIF_TEXT =
             "lastNotifText";
+    private static final String KEY_LAST_NOTIF_STAMP =
+            "last_notif_stamp";
     private static final String KEY_LAST_NOTIF_AT =
             "lastNotifAt";
 
@@ -301,14 +303,24 @@ final class FelisInbox {
                                         .optString("speaker"))
                                 && !"alt-sakura".equals(message
                                         .optString("speaker"))) {
-                            deliver(context,
-                                    message.optString("id", ""),
-                                    text, audioSeq,
-                                    message.optInt(
-                                            "voiceChunks", 0),
-                                    routeForSpeaker(message
-                                            .optString(
-                                                    "speaker")));
+                            if (message.optBoolean(
+                                    "renotify", false)) {
+                                notifyMessage(context, text,
+                                        routeForSpeaker(
+                                                message.optString(
+                                                        "speaker")));
+                            } else {
+                                deliver(context,
+                                        message.optString(
+                                                "id", ""),
+                                        text, audioSeq,
+                                        message.optInt(
+                                                "voiceChunks",
+                                                0),
+                                        routeForSpeaker(
+                                                message.optString(
+                                                        "speaker")));
+                            }
                         }
                     }
                 }
@@ -1140,6 +1152,29 @@ final class FelisInbox {
             Context context, String rawText, String route) {
         String text = notificationText(rawText);
         String stamp = stampName(rawText);
+        if (stamp == null && imageRef(rawText) == null
+                && !text.isEmpty()
+                && !isImageOnlyText(text)) {
+            // Sticky stamp (2026-12-29): a text-only
+            // segment of the same reply must not erase
+            // the stamp the earlier copy showed.
+            long at = prefs(context).getLong(
+                    KEY_LAST_NOTIF_AT, 0);
+            String prev = prefs(context).getString(
+                    KEY_LAST_NOTIF_TEXT, "");
+            String prevStamp = prefs(context).getString(
+                    KEY_LAST_NOTIF_STAMP, "");
+            if (!prevStamp.isEmpty() && !prev.isEmpty()
+                    && System.currentTimeMillis() - at
+                            < 10 * 60 * 1000L
+                    && (text.equals(prev)
+                            || text.startsWith(prev)
+                            || prev.startsWith(text)
+                            || text.contains(prev)
+                            || prev.contains(text))) {
+                stamp = prevStamp;
+            }
+        }
         boolean hasImage = stamp != null
                 || imageRef(rawText) != null;
         if (hasImage && isImageOnlyText(text)) {
@@ -1156,6 +1191,8 @@ final class FelisInbox {
                 && !isImageOnlyText(text)) {
             prefs(context).edit()
                     .putString(KEY_LAST_NOTIF_TEXT, text)
+                    .putString(KEY_LAST_NOTIF_STAMP,
+                            stamp == null ? "" : stamp)
                     .putLong(KEY_LAST_NOTIF_AT,
                             System.currentTimeMillis())
                     .apply();
