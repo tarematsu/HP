@@ -1623,6 +1623,7 @@ final class KakuyomuViewer {
         // there is one), and a scroll-down drag that starts
         // at the very bottom goes to the next episode.
         Runnable pullPrevEpisode;
+        boolean pullPrevOnly;
         Runnable overscrollNext;
         private boolean startedAtBottom;
         private boolean bottomPulling;
@@ -1779,7 +1780,12 @@ final class KakuyomuViewer {
             boolean trigger = up && !pullRefreshing
                     && pullOffset >= dp(PULL_ARM_DP);
             pulling = false;
-            if (trigger && pullPrevEpisode != null) {
+            if (trigger && pullPrevOnly
+                    && pullPrevEpisode == null) {
+                // First episode: top pull does nothing,
+                // never a page refresh.
+                finishPullRefresh();
+            } else if (trigger && pullPrevEpisode != null) {
                 // Previous episode instead of refresh; the
                 // rebuild drops the pull indicator.
                 pullPrevEpisode.run();
@@ -4340,14 +4346,42 @@ final class KakuyomuViewer {
         // the previous episode (instead of refresh when
         // there is one), scroll-down drag at the bottom
         // (次のエピソード panel) for the next episode.
-        scroll.pullPrevEpisode = episode.prevId.isEmpty()
+        // Prev/next from the episode page links, else
+        // from the full 目次 order (link labels vary).
+        String prevId = episode.prevId;
+        String nextId = episode.nextId;
+        if ((prevId.isEmpty() || nextId.isEmpty())
+                && currentWork != null
+                && episode.workId.equals(currentWork.id)) {
+            for (int i = 0;
+                    i < currentWork.episodes.size(); i++) {
+                if (currentWork.episodes.get(i).id
+                        .equals(episode.episodeId)) {
+                    if (prevId.isEmpty() && i > 0) {
+                        prevId = currentWork.episodes
+                                .get(i - 1).id;
+                    }
+                    if (nextId.isEmpty()
+                            && i + 1 < currentWork.episodes
+                                    .size()) {
+                        nextId = currentWork.episodes
+                                .get(i + 1).id;
+                    }
+                    break;
+                }
+            }
+        }
+        final String prevTarget = prevId;
+        final String nextTarget = nextId;
+        scroll.pullPrevOnly = true;
+        scroll.pullPrevEpisode = prevTarget.isEmpty()
                 ? null
                 : () -> openEpisode(
-                        episode.workId, episode.prevId);
-        scroll.overscrollNext = episode.nextId.isEmpty()
+                        episode.workId, prevTarget);
+        scroll.overscrollNext = nextTarget.isEmpty()
                 ? null
                 : () -> openEpisode(
-                        episode.workId, episode.nextId);
+                        episode.workId, nextTarget);
         episodeScrollView = scroll;
         scroll.setOnScrollChangeListener(
                 (v, x, y, ox, oy) -> {

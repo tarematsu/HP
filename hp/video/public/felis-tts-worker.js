@@ -12,8 +12,10 @@ import { load } from './felis/chibi-runtime/js/tts.mjs';
 // Koharune Ami teacher (amitaro): base for everyday talk,
 // love (stronger sasayaki) for shy/whisper lines.
 const MODEL_FILES = {
-  base: '/felis/chibi/chibi-tts-felis-ami-int4.gguf?v=2',
-  love: '/felis/chibi/chibi-tts-felis-ami-love-int4.gguf?v=2',
+  // Sakura's chibi-tts is Felis's reading voice now
+  // (2026-12-28 user request), both styles.
+  base: '/felis/chibi/chibi-tts-sakura-int4.gguf?v=1',
+  love: '/felis/chibi/chibi-tts-sakura-int4.gguf?v=1',
 };
 const speakerPromises = {};
 // Comma pause halved (2026-12-26 user request): a 、
