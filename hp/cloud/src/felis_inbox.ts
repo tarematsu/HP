@@ -5,7 +5,9 @@ import type { Env } from "./sources";
 // request): the tablet bridge subscribes to the main chat and
 // posts each finished Felis reply here; the resident くらし
 // app polls and speaks/notifies it on the phone. Stored only
-// in R2 (last 200 messages); D1 is never touched.
+// in R2 (last 200 messages, plus a full archive:
+// chat-log/felis/<UTC day>/batch-*.json, 100 per object,
+// 2026-12-29 user request); D1 is never touched.
 //
 // Contract:
 //  POST /v1/felis-inbox  job-only ASSETS_TOKEN;
@@ -75,6 +77,15 @@ const REPLY_KEY = "felis-inbox/replies.json";
 const BRIDGE_KEY = "felis-inbox/bridge.json";
 const ATTACH_INDEX_KEY = "felis-inbox/attachments.json";
 const MAX_MESSAGES = 200;
+// Full-log archive (2026-12-29 user request): every
+// message on both sides is also kept forever under
+// chat-log/<side>/<UTC day>/batch-*.json, flushed 100
+// at a time (same cadence as workers-ai-log). The
+// pending tail rides inside the state object itself,
+// so it is durable in R2 and costs no extra put per
+// message; only the 100-batch flush adds one put.
+export const CHAT_LOG_BATCH = 100;
+const CHAT_LOG_PREFIX = "chat-log/";
 // Long replies must never be cut (2026-12-25 report: the
 // two latest long texts vanished from the kurashi tab).
 const MAX_TEXT_CHARS = 20000;
@@ -129,6 +140,11 @@ export interface FelisInboxMessage {
 interface FelisInboxState {
   seq: number;
   messages: FelisInboxMessage[];
+  // Not yet archived (see CHAT_LOG_BATCH). Absent in
+  // state written before the archive existed; the first
+  // persist then seeds it from the kept messages so the
+  // current 200 are archived too, not pruned away.
+  archivePending?: FelisInboxMessage[];
 }
 
 // Long-poll change check (2026-12-26 CPU fix): the loops
@@ -272,13 +288,66 @@ async function loadState(
           && typeof m.id === "string"
           && typeof m.text === "string")
       : [];
+    const archivePending = Array.isArray(
+        parsed.archivePending)
+      ? parsed.archivePending.filter(m => m
+          && typeof m.seq === "number"
+          && typeof m.id === "string"
+          && typeof m.text === "string")
+      : undefined;
     return {
       seq: typeof parsed.seq === "number" ? parsed.seq : 0,
       messages,
+      ...(archivePending ? { archivePending } : {}),
     };
   } catch {
     return { seq: 0, messages: [] };
   }
+}
+
+/** Queue one message for the full-log archive and
+ *  persist the state, flushing a 100-message batch
+ *  object first when the pending tail fills. Archive
+ *  put precedes the state put: a failure between them
+ *  can duplicate a batch, never lose one. A failed
+ *  archive put keeps the pending tail for the next
+ *  persist (bounded by the rolling window growth). */
+async function persistState(
+  env: Env, key: string, side: string,
+  state: FelisInboxState,
+  changed?: FelisInboxMessage,
+): Promise<void> {
+  if (!env.DATA_BUCKET) return;
+  if (!state.archivePending) {
+    state.archivePending = state.messages.map(m => ({ ...m }));
+  } else if (changed) {
+    const at = state.archivePending.findIndex(
+      m => m.id === changed.id);
+    if (at >= 0) state.archivePending[at] = { ...changed };
+    else state.archivePending.push({ ...changed });
+  }
+  while (state.archivePending.length >= CHAT_LOG_BATCH) {
+    const batch = state.archivePending.slice(0, CHAT_LOG_BATCH);
+    const day = new Date(batch[0]?.ts || Date.now())
+      .toISOString().slice(0, 10);
+    const stamp = new Date().toISOString()
+      .replace(/[-:]/g, "").replace(".", "");
+    const rand = Math.random().toString(36).slice(2, 8);
+    try {
+      await env.DATA_BUCKET.put(
+        CHAT_LOG_PREFIX + side + "/" + day + "/batch-"
+          + stamp + "-" + batch.length + "-" + rand + ".json",
+        JSON.stringify(batch),
+        { httpMetadata: { contentType: "application/json" } });
+    } catch {
+      break;
+    }
+    state.archivePending = state.archivePending
+      .slice(CHAT_LOG_BATCH);
+  }
+  await env.DATA_BUCKET.put(key, JSON.stringify(state), {
+    httpMetadata: { contentType: "application/json" },
+  });
 }
 
 // Attachment refs ride inside message text. Longest-wins
@@ -680,9 +749,7 @@ export async function receiveFelisInbox(
       // covered partial), never neither — that gap made
       // the streaming bubble vanish for a beat before
       // the completed text replaced it (2026-12-25).
-      await env.DATA_BUCKET.put(KEY, JSON.stringify(state), {
-        httpMetadata: { contentType: "application/json" },
-      });
+      await persistState(env, KEY, "felis", state, existing);
       await clearPartialIfDone(env, id,
         mergedText.length);
     }
@@ -714,9 +781,7 @@ export async function receiveFelisInbox(
   if (env.DATA_BUCKET) {
     // Final first, partial clear second (see above): no
     // history snapshot may contain neither copy.
-    await env.DATA_BUCKET.put(KEY, JSON.stringify(state), {
-      httpMetadata: { contentType: "application/json" },
-    });
+    await persistState(env, KEY, "felis", state, message);
     await clearPartialIfDone(env, id, text.length);
   }
   return json({ ok: true, seq: state.seq });
@@ -878,17 +943,15 @@ export async function receiveFelisReply(
     }
   }
   state.seq += 1;
-  state.messages.push({
+  const replyMessage: FelisInboxMessage = {
     seq: state.seq, id, text, ts,
     ...(origin ? { origin } : {}),
     ...(mode ? { mode } : {}),
-  });
+  };
+  state.messages.push(replyMessage);
   state.messages = state.messages.slice(-MAX_MESSAGES);
-  if (env.DATA_BUCKET) {
-    await env.DATA_BUCKET.put(REPLY_KEY, JSON.stringify(state), {
-      httpMetadata: { contentType: "application/json" },
-    });
-  }
+  await persistState(env, REPLY_KEY, "user", state,
+    replyMessage);
   return json({ ok: true, seq: state.seq });
 }
 

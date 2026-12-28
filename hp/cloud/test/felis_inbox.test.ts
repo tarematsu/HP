@@ -780,4 +780,58 @@ describe("felis inbox", () => {
     }), env)).json() as { deduped?: boolean };
     expect(again.deduped).toBe(true);
   });
+
+  it("chat-log archive: 100-batch both sides, seed kept",
+      async () => {
+    const store = new Map<string, unknown>();
+    const env = { DATA_BUCKET: {
+      async get(key: string) {
+        const v = store.get(key);
+        return v === undefined ? null
+          : { text: async () => v as string, body: v };
+      },
+      async put(key: string, v: unknown) {
+        store.set(key, v);
+      },
+      async delete(key: string) { store.delete(key); },
+    } } as unknown as Env;
+    for (let i = 1; i <= 99; i++) {
+      await receiveFelisInbox(
+        post({ id: "f" + i, text: "返信" + i }), env);
+    }
+    expect([...store.keys()].filter(
+      k => k.startsWith("chat-log/"))).toHaveLength(0);
+    await receiveFelisInbox(
+      post({ id: "f100", text: "返信100",
+        speaker: "workers" }), env);
+    const felisBatches = [...store.keys()].filter(
+      k => k.startsWith("chat-log/felis/"));
+    expect(felisBatches).toHaveLength(1);
+    const batch = JSON.parse(
+      store.get(felisBatches[0]!) as string) as
+      Array<{ id: string; speaker?: string }>;
+    expect(batch).toHaveLength(100);
+    expect(batch[99]?.speaker).toBe("workers");
+    // User side: main + workers-origin replies archive too.
+    const replyPost = (body: unknown) => new Request(
+      "https://example.test/v1/felis-inbox/reply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    for (let i = 1; i <= 100; i++) {
+      await receiveFelisReply(replyPost({
+        id: "u" + i, text: "発言" + i,
+        ...(i === 100 ? { origin: "workers" } : {}),
+      }), env);
+    }
+    const userBatches = [...store.keys()].filter(
+      k => k.startsWith("chat-log/user/"));
+    expect(userBatches).toHaveLength(1);
+    const ub = JSON.parse(
+      store.get(userBatches[0]!) as string) as
+      Array<{ origin?: string }>;
+    expect(ub).toHaveLength(100);
+    expect(ub[99]?.origin).toBe("workers");
+  });
 });
