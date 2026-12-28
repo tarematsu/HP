@@ -81,6 +81,12 @@ final class FelisInbox {
             "pending_notif_stamp";
     private static final String KEY_PENDING_STAMP_AT =
             "pending_notif_stamp_at";
+    private static final String KEY_PENDING_IMAGE =
+            "pending_notif_image";
+    private static final String KEY_PENDING_WINDOW =
+            "pending_notif_window";
+    private static final String KEY_DELIVERED_IDS =
+            "delivered_notif_ids";
     private static final String KEY_LAST_NOTIF_AT =
             "lastNotifAt";
 
@@ -296,8 +302,14 @@ final class FelisInbox {
                                 message.optBoolean("audio", false)
                                         || message.optInt("audio", 0)
                                                 == 1;
+                        // audioSeq pins the audio object
+                        // key: a renotify moves seq, the
+                        // stored clip does not move.
                         long audioSeq = hasAudio
-                                ? message.optLong("seq", 0) : 0;
+                                ? message.optLong("audioSeq",
+                                        message.optLong(
+                                                "seq", 0))
+                                : 0;
                         if (audioSeq > 0) {
                             prefs(context).edit().putLong(
                                     KEY_LAST_AUDIO_SEQ, audioSeq)
@@ -307,23 +319,33 @@ final class FelisInbox {
                                         .optString("speaker"))
                                 && !"alt-sakura".equals(message
                                         .optString("speaker"))) {
+                            String mid = message.optString(
+                                    "id", "");
+                            // Renotify skips voice ONLY if
+                            // this id was actually delivered
+                            // before; a phone offline for
+                            // the original must still hear
+                            // the merged copy (2026-12-29
+                            // audit: voice vanished).
                             if (message.optBoolean(
-                                    "renotify", false)) {
+                                            "renotify", false)
+                                    && seenDelivered(
+                                            context, mid)) {
                                 notifyMessage(context, text,
                                         routeForSpeaker(
                                                 message.optString(
-                                                        "speaker")));
+                                                        "speaker")),
+                                        true);
                             } else {
-                                deliver(context,
-                                        message.optString(
-                                                "id", ""),
-                                        text, audioSeq,
+                                deliver(context, mid, text,
+                                        audioSeq,
                                         message.optInt(
                                                 "voiceChunks",
                                                 0),
                                         routeForSpeaker(
                                                 message.optString(
                                                         "speaker")));
+                                markDelivered(context, mid);
                             }
                         }
                     }
@@ -348,6 +370,39 @@ final class FelisInbox {
         return "workers".equals(speaker)
                 || "alt-workers".equals(speaker)
                 ? "workers" : "main";
+    }
+
+    /** Last delivered message ids (bounded), so a cloud
+     *  renotify of an already-heard reply re-posts the
+     *  notification without re-reading, while a renotify
+     *  whose original never reached the phone is treated
+     *  as a fresh delivery. Persisted: survives restart. */
+    static boolean seenDelivered(Context context,
+            String id) {
+        if (id == null || id.isEmpty()) return false;
+        String ids = prefs(context).getString(
+                KEY_DELIVERED_IDS, "");
+        for (String one : ids.split("\n")) {
+            if (one.equals(id)) return true;
+        }
+        return false;
+    }
+
+    private static void markDelivered(Context context,
+            String id) {
+        if (id == null || id.isEmpty()
+                || seenDelivered(context, id)) return;
+        String ids = prefs(context).getString(
+                KEY_DELIVERED_IDS, "");
+        String[] parts = ids.isEmpty()
+                ? new String[0] : ids.split("\n");
+        StringBuilder out = new StringBuilder(id);
+        for (int i = 0; i < parts.length && i < 7; i++) {
+            out.append("\n").append(parts[i]);
+        }
+        prefs(context).edit()
+                .putString(KEY_DELIVERED_IDS, out.toString())
+                .commit();
     }
 
     private static void deliver(Context context, String id,
@@ -1077,11 +1132,47 @@ final class FelisInbox {
         return found;
     }
 
+    /** Bounded freshness: zero/future timestamps (clock
+     *  skew, unset prefs) are never fresh. */
+    static boolean freshWithin(long at, long now,
+            long windowMs) {
+        return at > 0 && now - at >= 0
+                && now - at < windowMs;
+    }
+
     /** Pending stamp pairs only with the text right
      *  after it (2 minutes), never a later reply. */
     static boolean pendingStampFresh(long at, long now) {
-        return at > 0 && now - at >= 0
-                && now - at < 2 * 60 * 1000L;
+        return freshWithin(at, now, 2 * 60 * 1000L);
+    }
+
+    /** Same-reply segment match for the sticky stamp.
+     *  Bare contains on short text attached the previous
+     *  reply's stamp to short new replies ("うん" inside
+     *  the old text); require a real overlap. */
+    static boolean stickyMatch(String text, String prev) {
+        if (text == null || prev == null
+                || text.isEmpty() || prev.isEmpty()) {
+            return false;
+        }
+        if (text.equals(prev)) return true;
+        int shorter = Math.min(text.length(),
+                prev.length());
+        if (shorter < 8) return false;
+        return text.startsWith(prev)
+                || prev.startsWith(text)
+                || text.contains(prev)
+                || prev.contains(text);
+    }
+
+    /** Generic lock-screen version: no body, no image. */
+    private static Notification publicVersion(
+            Context context) {
+        return new Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_message)
+                .setContentTitle("フェリス")
+                .setContentText("新しいメッセージ")
+                .build();
     }
 
     static boolean isImageOnlyText(String text) {
@@ -1145,99 +1236,166 @@ final class FelisInbox {
         }
     }
 
-    /** Image for this message: bundled stamp first, else
-     *  the fetched general image. */
+    /** Image for this message: whichever of stamp /
+     *  general image comes last in the raw text wins,
+     *  falling back to the other if fetching fails. A
+     *  pending general image (image segment landed
+     *  before its text) arrives via imgRef. */
     private static Icon messageIcon(Context context,
-            String rawText, String stamp) {
-        Icon icon = stampIcon(context, stamp);
-        if (icon != null) return icon;
-        return fetchImageIcon(context, imageRef(rawText));
+            String rawText, String stamp, String imgRef) {
+        int stampPos = rawText == null ? -1
+                : rawText.lastIndexOf("felis-stamps/");
+        int imgPos = imgRef == null || rawText == null ? -1
+                : rawText.lastIndexOf(imgRef);
+        if (imgRef != null && stamp != null
+                && imgPos < stampPos) {
+            Icon icon = stampIcon(context, stamp);
+            return icon != null ? icon
+                    : fetchImageIcon(context, imgRef);
+        }
+        if (imgRef != null) {
+            Icon icon = fetchImageIcon(context, imgRef);
+            return icon != null ? icon
+                    : stampIcon(context, stamp);
+        }
+        return stampIcon(context, stamp);
     }
 
     private static void notifyMessage(
             Context context, String rawText) {
-        notifyMessage(context, rawText, "main");
+        notifyMessage(context, rawText, "main", false);
     }
 
     private static void notifyMessage(
             Context context, String rawText, String route) {
+        notifyMessage(context, rawText, route, false);
+    }
+
+    /** Pairing state machine (2026-12-29 audit). One
+     *  reply can arrive as text+image together, text then
+     *  image, image then text, or growing segments; the
+     *  notification must end as latest text + latest
+     *  image, alerting once. Pending image/stamp is
+     *  consumed by exactly the next non-image message
+     *  (attached if fresh, discarded if not) so it can
+     *  never leak onto a later reply. State is committed
+     *  synchronously: a process kill or restart between
+     *  segments must not drop the pairing. */
+    private static void notifyMessage(
+            Context context, String rawText, String route,
+            boolean updateOnly) {
+        long now = System.currentTimeMillis();
         String text = notificationText(rawText);
         String stamp = stampName(rawText);
-        if (stamp != null && isImageOnlyText(text)) {
-            // Stamp segment can land BEFORE its chat text
-            // (measured 2026-12-29: stamp seq before text
-            // seq). Remember it so the text right after
-            // carries the stamp instead of erasing it.
+        String imgRef = imageRef(rawText);
+        boolean imageOnly = isImageOnlyText(text);
+        boolean update = updateOnly;
+        boolean sticky = false;
+        String pendingImage = null;
+        long lastAt = prefs(context).getLong(
+                KEY_LAST_NOTIF_AT, 0);
+        String prev = prefs(context).getString(
+                KEY_LAST_NOTIF_TEXT, "");
+        if ((stamp != null || imgRef != null) && imageOnly) {
+            // Image segment: pair with the text right
+            // before it if that text is still the open
+            // reply (10 min), and remember it briefly for
+            // the text right after (the measured reverse
+            // order). Already paired with prev: shorter
+            // pending window, it is probably prev's image.
+            boolean pairedPrev = !prev.isEmpty()
+                    && freshWithin(lastAt, now,
+                            10 * 60 * 1000L);
             prefs(context).edit()
-                    .putString(KEY_PENDING_STAMP, stamp)
-                    .putLong(KEY_PENDING_STAMP_AT,
-                            System.currentTimeMillis())
-                    .apply();
-        } else if (stamp == null && !text.isEmpty()
-                && !isImageOnlyText(text)) {
-            String pending = prefs(context).getString(
+                    .putString(KEY_PENDING_STAMP,
+                            stamp == null ? "" : stamp)
+                    .putString(KEY_PENDING_IMAGE,
+                            imgRef == null ? "" : imgRef)
+                    .putLong(KEY_PENDING_STAMP_AT, now)
+                    .putLong(KEY_PENDING_WINDOW,
+                            pairedPrev ? 60 * 1000L
+                                    : 2 * 60 * 1000L)
+                    .commit();
+            if (pairedPrev) {
+                text = prev;
+                update = true;
+            } else {
+                text = "";
+            }
+        } else {
+            String pendingStamp = prefs(context).getString(
                     KEY_PENDING_STAMP, "");
+            String pendingImg = prefs(context).getString(
+                    KEY_PENDING_IMAGE, "");
             long pendingAt = prefs(context).getLong(
                     KEY_PENDING_STAMP_AT, 0);
-            if (!pending.isEmpty()
-                    && pendingStampFresh(pendingAt,
-                            System.currentTimeMillis())) {
-                stamp = pending;
-            }
-            if (!pending.isEmpty()) {
+            long pendingWindow = prefs(context).getLong(
+                    KEY_PENDING_WINDOW, 2 * 60 * 1000L);
+            if (!pendingStamp.isEmpty()
+                    || !pendingImg.isEmpty()) {
                 prefs(context).edit()
                         .remove(KEY_PENDING_STAMP)
+                        .remove(KEY_PENDING_IMAGE)
                         .remove(KEY_PENDING_STAMP_AT)
-                        .apply();
+                        .remove(KEY_PENDING_WINDOW)
+                        .commit();
+                if (!imageOnly && freshWithin(pendingAt,
+                        now, pendingWindow)) {
+                    if (stamp == null
+                            && !pendingStamp.isEmpty()) {
+                        stamp = pendingStamp;
+                        update = true;
+                    }
+                    if (imgRef == null
+                            && !pendingImg.isEmpty()) {
+                        pendingImage = pendingImg;
+                        update = true;
+                    }
+                }
             }
-        }
-        if (stamp == null && imageRef(rawText) == null
-                && !text.isEmpty()
-                && !isImageOnlyText(text)) {
-            // Sticky stamp (2026-12-29): a text-only
-            // segment of the same reply must not erase
-            // the stamp the earlier copy showed.
-            long at = prefs(context).getLong(
-                    KEY_LAST_NOTIF_AT, 0);
-            String prev = prefs(context).getString(
-                    KEY_LAST_NOTIF_TEXT, "");
-            String prevStamp = prefs(context).getString(
-                    KEY_LAST_NOTIF_STAMP, "");
-            if (!prevStamp.isEmpty() && !prev.isEmpty()
-                    && System.currentTimeMillis() - at
-                            < 10 * 60 * 1000L
-                    && (text.equals(prev)
-                            || text.startsWith(prev)
-                            || prev.startsWith(text)
-                            || text.contains(prev)
-                            || prev.contains(text))) {
-                stamp = prevStamp;
+            if (stamp == null && imgRef == null
+                    && pendingImage == null && !imageOnly
+                    && !text.isEmpty()) {
+                // Sticky stamp: a text-only segment of
+                // the same reply must not erase the stamp
+                // already shown. Window anchored at the
+                // stamp's arrival (not refreshed by reuse,
+                // so segments cannot extend it forever).
+                String prevStamp = prefs(context).getString(
+                        KEY_LAST_NOTIF_STAMP, "");
+                if (!prevStamp.isEmpty()
+                        && freshWithin(lastAt, now,
+                                10 * 60 * 1000L)
+                        && stickyMatch(text, prev)) {
+                    stamp = prevStamp;
+                    sticky = true;
+                    update = true;
+                }
             }
-        }
-        boolean hasImage = stamp != null
-                || imageRef(rawText) != null;
-        if (hasImage && isImageOnlyText(text)) {
-            // Image right after chat text: pair it with
-            // that text, never a generic "image received"
-            // line (2026-12-29 user request).
-            long at = prefs(context).getLong(
-                    KEY_LAST_NOTIF_AT, 0);
-            String prev = prefs(context).getString(
-                    KEY_LAST_NOTIF_TEXT, "");
-            text = System.currentTimeMillis() - at
-                    < 30 * 60 * 1000L ? prev : "";
-        } else if (!text.isEmpty()
-                && !isImageOnlyText(text)) {
-            prefs(context).edit()
-                    .putString(KEY_LAST_NOTIF_TEXT, text)
-                    .putString(KEY_LAST_NOTIF_STAMP,
-                            stamp == null ? "" : stamp)
-                    .putLong(KEY_LAST_NOTIF_AT,
-                            System.currentTimeMillis())
-                    .apply();
-        }
-        if (text.isEmpty() && !hasImage) {
-            text = "新しいメッセージ";
+            if (!imageOnly && !text.isEmpty()) {
+                SharedPreferences.Editor edit =
+                        prefs(context).edit()
+                                .putString(
+                                        KEY_LAST_NOTIF_TEXT,
+                                        text)
+                                .putString(
+                                        KEY_LAST_NOTIF_STAMP,
+                                        stamp == null ? ""
+                                                : stamp);
+                if (!sticky) {
+                    edit.putLong(KEY_LAST_NOTIF_AT, now);
+                }
+                edit.commit();
+            } else if (!freshWithin(lastAt, now,
+                    30 * 60 * 1000L) && !prev.isEmpty()) {
+                // Do not retain private chat text in
+                // prefs past its pairing usefulness.
+                prefs(context).edit()
+                        .remove(KEY_LAST_NOTIF_TEXT)
+                        .remove(KEY_LAST_NOTIF_STAMP)
+                        .remove(KEY_LAST_NOTIF_AT)
+                        .commit();
+            }
         }
         ensureChannel(context);
         Intent open = new Intent(context,
@@ -1249,7 +1407,11 @@ final class FelisInbox {
                 context, 4401, open,
                 PendingIntent.FLAG_UPDATE_CURRENT
                         | PendingIntent.FLAG_IMMUTABLE);
-        Icon icon = messageIcon(context, rawText, stamp);
+        Icon icon = messageIcon(context, rawText, stamp,
+                imgRef != null ? imgRef : pendingImage);
+        if (text.isEmpty() && icon == null) {
+            text = "新しいメッセージ";
+        }
         Notification notification = styled(context,
                 new Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_message)
@@ -1257,22 +1419,19 @@ final class FelisInbox {
                 .setContentText(text), text, icon)
                 .addAction(replyAction(context, "child", route))
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(update)
                 .setGroup(GROUP_KEY)
                 .setGroupAlertBehavior(
                         Notification.GROUP_ALERT_CHILDREN)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setPublicVersion(new Notification.Builder(
-                        context, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_stat_message)
-                        .setContentTitle("フェリス")
-                        .setContentText("新しいメッセージ")
-                        .build())
+                .setPublicVersion(publicVersion(context))
                 .setContentIntent(pending)
                 .build();
         NotificationManager manager = context.getSystemService(
                 NotificationManager.class);
         if (manager != null) {
-            postGroupSummary(context, manager, text, icon, route);
+            postGroupSummary(context, manager, text, icon,
+                    route, update);
             manager.notify(NOTIFICATION_ID, notification);
         }
     }
@@ -1285,12 +1444,13 @@ final class FelisInbox {
     private static void postGroupSummary(
             Context context, NotificationManager manager) {
         postGroupSummary(context, manager,
-                "新しいメッセージ", null, "main");
+                "新しいメッセージ", null, "main", true);
     }
 
     private static void postGroupSummary(
             Context context, NotificationManager manager,
-            String text, Icon icon, String route) {
+            String text, Icon icon, String route,
+            boolean update) {
         Intent open = new Intent(context,
                 FelisNotificationActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
@@ -1314,9 +1474,15 @@ final class FelisInbox {
                         .setGroupAlertBehavior(
                                 Notification.GROUP_ALERT_CHILDREN)
                         .setAutoCancel(true)
-                        .setTimeoutAfter(30 * 60 * 1000L)
+                        .setOnlyAlertOnce(update)
+                        // No timeout: the child has none,
+                        // and an expired summary orphaned
+                        // it. Both persist until dismissed
+                        // like a normal message.
                         .setVisibility(
                                 Notification.VISIBILITY_PRIVATE)
+                        .setPublicVersion(
+                                publicVersion(context))
                         .build());
     }
 
@@ -1387,6 +1553,9 @@ final class FelisInbox {
                         .setSmallIcon(R.drawable.ic_stat_message)
                         .setContentTitle("フェリス")
                         .setContentText("送信中…")
+                        .setOnlyAlertOnce(true)
+                        .setPublicVersion(
+                                publicVersion(context))
                         .setGroup(GROUP_KEY)
                         .setGroupAlertBehavior(
                                 Notification.GROUP_ALERT_CHILDREN)
@@ -1414,6 +1583,8 @@ final class FelisInbox {
                                 + (detail.isEmpty() ? ""
                                         : " (" + detail + ")")
                                 + ": " + text)
+                        .setPublicVersion(
+                                publicVersion(context))
                         .addAction(replyAction(context, "failed"))
                         .setGroup(GROUP_KEY)
                         .setGroupAlertBehavior(

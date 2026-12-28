@@ -222,6 +222,85 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void notifPairingStateMachineAudit()
+            throws Exception {
+        // 2026-12-29 audit: all orderings end as latest
+        // text + latest stamp, pending consumed once.
+        Class<?>[] sig = {Context.class, String.class};
+        // Stamp first, text after: pending attaches.
+        callPrivate("notifyMessage", sig, context(),
+                "![OK](sandbox://workspace/"
+                        + "felis-stamps/ok.webp)");
+        callPrivate("notifyMessage", sig, context(),
+                "スタンプの本文だよ、ゆうき。");
+        Notification child = notifications()
+                .getNotification(FelisInbox.NOTIFICATION_ID);
+        assertEquals("スタンプの本文だよ、ゆうき。",
+                child.extras.getCharSequence(
+                        Notification.EXTRA_TEXT).toString());
+        assertNotNull(child.extras.get(
+                Notification.EXTRA_LARGE_ICON));
+        // Update posts do not re-alert.
+        assertTrue((child.flags
+                & Notification.FLAG_ONLY_ALERT_ONCE) != 0);
+        // Short new reply must not inherit the stamp via
+        // a bare contains match.
+        callPrivate("notifyMessage", sig, context(),
+                "大好きだよ、ゆうき。いつもありがとう。\n"
+                        + "![love](sandbox://workspace/"
+                        + "felis-stamps/love.webp)");
+        callPrivate("notifyMessage", sig, context(), "うん");
+        child = notifications()
+                .getNotification(FelisInbox.NOTIFICATION_ID);
+        assertNull(child.extras.get(
+                Notification.EXTRA_LARGE_ICON));
+        // Pending stamp is consumed by the next message
+        // even when that message carries its own stamp;
+        // it must not leak to the reply after.
+        callPrivate("notifyMessage", sig, context(),
+                "![shy](sandbox://workspace/"
+                        + "felis-stamps/shy.webp)");
+        callPrivate("notifyMessage", sig, context(),
+                "応援してるよ、がんばってね。\n"
+                        + "![cheer](sandbox://workspace/"
+                        + "felis-stamps/cheer.webp)");
+        callPrivate("notifyMessage", sig, context(),
+                "まったく別の話題の返信だよ。");
+        child = notifications()
+                .getNotification(FelisInbox.NOTIFICATION_ID);
+        assertNull(child.extras.get(
+                Notification.EXTRA_LARGE_ICON));
+        // Summary lock screen stays generic too.
+        Notification summary = notifications()
+                .getNotification(FelisInbox.SUMMARY_ID);
+        assertNotNull(summary.publicVersion);
+        assertEquals("新しいメッセージ",
+                summary.publicVersion.extras.getCharSequence(
+                        Notification.EXTRA_TEXT).toString());
+        // Freshness rejects unset/future timestamps;
+        // sticky match needs a real overlap.
+        assertFalse(FelisInbox.freshWithin(0, 1000, 60000));
+        assertFalse(FelisInbox.freshWithin(2000, 1000,
+                60000));
+        assertTrue(FelisInbox.freshWithin(1000, 2000,
+                60000));
+        assertFalse(FelisInbox.stickyMatch("うん",
+                "うんうんうんうんうんうん"));
+        assertTrue(FelisInbox.stickyMatch(
+                "生成途中の区切り文だよ",
+                "生成途中の区切り文だよ、続きもあるよ"));
+        // Delivered ids gate renotify voice skipping.
+        assertFalse(FelisInbox.seenDelivered(
+                context(), "audit-m1"));
+        callPrivate("markDelivered", sig, context(),
+                "audit-m1");
+        assertTrue(FelisInbox.seenDelivered(
+                context(), "audit-m1"));
+        assertFalse(FelisInbox.seenDelivered(
+                context(), "audit-m2"));
+    }
+
+    @Test
     public void audioOnlyMessagePostsNoNotification()
             throws Exception {
         // 2026-12-26 user request: delete the

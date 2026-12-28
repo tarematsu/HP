@@ -115,6 +115,9 @@ export interface FelisInboxMessage {
   // posted for this message (0/absent = whole-clip path).
   voiceChunks?: number;
   renotify?: boolean;
+  // Seq the audio object is keyed by; renotify moves
+  // seq, the stored clip does not move with it.
+  audioSeq?: number;
   // Speaker split (2026-12-26 user request): Sakura's
   // tsukkomi rides the same inbox with speaker "sakura";
   // absent = Felis. History maps it to role "sakura" so
@@ -853,22 +856,25 @@ export async function receiveFelisInbox(
     // resident notification/voice path does not re-fire;
     // state.seq still bumps so history long-polls (whose
     // stamp carries felisSeq) return the completed text.
-    // A continuation adding a new attachment ref (e.g.
-    // the stamp line landing after the text segment)
-    // must re-notify: same-seq in-place growth never
-    // reached the phone, so the stamp never showed
-    // (2026-12-29). Fresh seq + renotify; the app
-    // re-posts the notification without re-reading.
-    const addsRef = mergeAttachmentRefs(existing.text,
-        text) !== existing.text;
-    existing.text = mergedText;
-    if (addsRef) {
-      state.seq += 1;
-      existing.seq = state.seq;
-      existing.renotify = true;
-      state.messages.sort((a, b) => a.seq - b.seq);
+    // Any continuation change must re-notify (2026-12-29
+    // audit): same-seq in-place growth never reached the
+    // phone, so a stamp landing after the text segment
+    // never showed, and a text-only final left the
+    // partial segment in the shade. Fresh seq + renotify;
+    // the app re-posts without re-reading only when it
+    // actually delivered this id before.
+    if (existing.audio && !existing.audioSeq) {
+      existing.audioSeq = existing.seq;
     }
-    if (audioB64) existing.audio = true;
+    existing.text = mergedText;
+    state.seq += 1;
+    existing.seq = state.seq;
+    existing.renotify = true;
+    state.messages.sort((a, b) => a.seq - b.seq);
+    if (audioB64) {
+      existing.audio = true;
+      existing.audioSeq = existing.seq;
+    }
     if (voiceChunks) existing.voiceChunks = voiceChunks;
     if (speaker) existing.speaker = speaker;
     state.seq += 1;
@@ -895,7 +901,8 @@ export async function receiveFelisInbox(
   state.seq += 1;
   const message: FelisInboxMessage = {
     seq: state.seq, id, text, ts,
-    ...(audioB64 ? { audio: true } : {}),
+    ...(audioB64
+      ? { audio: true, audioSeq: state.seq } : {}),
     ...(voiceChunks ? { voiceChunks } : {}),
     ...(speaker ? { speaker } : {}),
   };
@@ -911,7 +918,8 @@ export async function receiveFelisInbox(
   if (env.DATA_BUCKET) {
     for (const old of pruned) {
       if (old.audio) {
-        await env.DATA_BUCKET.delete(audioKey(old.seq));
+        await env.DATA_BUCKET.delete(
+          audioKey(old.audioSeq ?? old.seq));
       }
     }
   }

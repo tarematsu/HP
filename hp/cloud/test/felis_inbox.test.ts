@@ -781,6 +781,49 @@ describe("felis inbox", () => {
     expect(again.deduped).toBe(true);
   });
 
+  it("renotifies on continuation growth, pins audioSeq",
+      async () => {
+    // 2026-12-29 audit: text-only growth and ref-only
+    // growth both re-notify; audio stays keyed by the
+    // seq it was stored under.
+    const env = makeEnv();
+    const wav = btoa("RIFF-fake-wav");
+    await receiveFelisInbox(post({
+      id: "r1", text: "途中までの文だよ。",
+      audio_b64: wav,
+    }), env);
+    await receiveFelisInbox(post({
+      id: "r1",
+      text: "途中までの文だよ。続きも書けたよ、ゆうき。",
+    }), env);
+    let all = await (await readFelisInbox(get(1), env))
+      .json() as { messages: Array<{
+        seq: number; renotify?: boolean;
+        audioSeq?: number; text: string }> };
+    expect(all.messages).toHaveLength(1);
+    expect(all.messages[0]?.renotify).toBe(true);
+    expect(all.messages[0]?.seq).toBeGreaterThan(1);
+    expect(all.messages[0]?.audioSeq).toBe(1);
+    expect(all.messages[0]?.text).toContain("続きも");
+    const audio = await readFelisInboxAudio(new Request(
+      "https://example.test/v1/felis-inbox/audio?seq="
+      + all.messages[0]?.audioSeq), env);
+    expect(audio.status).toBe(200);
+    // Ref-only continuation also renotifies.
+    const before = all.messages[0]?.seq ?? 0;
+    await receiveFelisInbox(post({
+      id: "r1",
+      text: "![ok](sandbox://workspace/"
+        + "felis-stamps/ok.webp)",
+    }), env);
+    all = await (await readFelisInbox(get(before), env))
+      .json() as typeof all;
+    expect(all.messages).toHaveLength(1);
+    expect(all.messages[0]?.renotify).toBe(true);
+    expect(all.messages[0]?.text).toContain("ok.webp");
+    expect(all.messages[0]?.text).toContain("続きも");
+  });
+
   it("chat-log archive: 100-batch both sides, seed kept",
       async () => {
     const store = new Map<string, unknown>();
