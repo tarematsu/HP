@@ -762,6 +762,78 @@ public class MainActivityLayoutTest {
                         activity, "ローカルAIにメッセージ"));
     }
 
+    @Test
+    public void llmTabLowRam3ImageModelSwitch()
+            throws Exception {
+        // llm-lowram3-v1: image picker has NoobAI +
+        // low-RAM trio; switching (with confirm) saves
+        // the choice on device.
+        seedCache();
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class)
+                .create().get();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        View icon = findByDescription(activity, "LLM");
+        assertNotNull("LLM tab missing", icon);
+        ((View) icon.getParent()).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        TextView imageChip = findText(activity, "画像生成");
+        assertNotNull(imageChip);
+        imageChip.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        TextView selector = (TextView) findByDescription(
+                activity, "モデル選択");
+        assertNotNull(selector);
+        assertTrue("default is NoobAI: "
+                        + selector.getText(),
+                selector.getText().toString()
+                        .contains("NoobAI-XL v1.0"));
+        selector.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        android.app.AlertDialog picker =
+                org.robolectric.shadows.ShadowAlertDialog
+                        .getLatestAlertDialog();
+        assertNotNull("model picker missing", picker);
+        android.widget.ListView list =
+                picker.getListView();
+        assertEquals("four image models", 4,
+                list.getCount());
+        assertTrue(list.getAdapter().getItem(1)
+                .toString()
+                .contains("Realistic Vision V5.1"));
+        assertTrue(list.getAdapter().getItem(2)
+                .toString()
+                .contains("CyberRealistic V9"));
+        assertTrue(list.getAdapter().getItem(3)
+                .toString()
+                .contains("Chroma1-HD Q4"));
+        list.getOnItemClickListener().onItemClick(
+                list, null, 3, 3);
+        shadowOf(Looper.getMainLooper()).idle();
+        android.app.AlertDialog confirm =
+                org.robolectric.shadows.ShadowAlertDialog
+                        .getLatestAlertDialog();
+        assertNotNull("switch confirm missing", confirm);
+        confirm.getButton(
+                android.app.AlertDialog.BUTTON_POSITIVE)
+                .performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertTrue("selector shows Chroma: "
+                        + selector.getText(),
+                selector.getText().toString()
+                        .contains("Chroma1-HD Q4"));
+        assertEquals("choice saved on device",
+                "chroma",
+                activity.getSharedPreferences("llm-tab",
+                        android.content.Context
+                                .MODE_PRIVATE)
+                        .getString("imageModel", ""));
+    }
+
     private void collectStatusTexts(
             android.view.View v,
             java.util.List<android.widget.TextView> out) {

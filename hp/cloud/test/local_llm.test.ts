@@ -363,6 +363,35 @@ describe("local llm image generation mailbox", () => {
     expect(job.context).toEqual([]);
   });
 
+  it("imageModel accepts the low-RAM trio",
+    async () => {
+      // llm-lowram3-v1: realistic-vision /
+      // cyberrealistic / chroma pass through with
+      // steps and negative intact.
+      const { env } = makeImageEnv();
+      for (const [id, imageModel] of [
+        ["l1", "realistic-vision"],
+        ["l2", "cyberrealistic"],
+        ["l3", "chroma"],
+      ] as const) {
+        await receiveLocalLlm(post({
+          id, kind: "image", text: "cat",
+          imageModel, negative: "lowres", steps: 28,
+        }), env);
+      }
+      const job = await (await readLocalLlmJob(env))
+        .json() as { pending: Array<Record<
+          string, unknown>> };
+      expect(job.pending.map((j) => j.imageModel))
+        .toEqual(["realistic-vision",
+          "cyberrealistic", "chroma"]);
+      for (const j of job.pending) {
+        expect(j).toMatchObject({
+          negative: "lowres", steps: 28,
+        });
+      }
+    });
+
   it("stores image, serves it, keeps only newest few",
     async () => {
       const { env, store } = makeImageEnv();

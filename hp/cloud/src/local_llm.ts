@@ -72,6 +72,7 @@ export interface LocalLlmMessage {
   width?: number;
   height?: number;
   steps?: number;
+  imageModel?: string;
   imageId?: string;
   text: string;
   ts: number;
@@ -314,6 +315,12 @@ export async function receiveLocalLlm(
     Math.round(Number(body.steps) || 28)));
   const negative = typeof body.negative === "string"
     ? body.negative.trim().slice(0, 2000) : "";
+  // llm-lowram3-v1: imageModel selects the image
+  // model; unknown / missing (old app) is NoobAI.
+  const imageModel = [
+    "realistic-vision", "cyberrealistic", "chroma",
+  ].includes(String(body.imageModel))
+    ? String(body.imageModel) : "comfy";
   if (kind === "power"
       && !["on", "off", "status", "switch",
           // llm-power-toggle-v1: PC and LLM separate.
@@ -367,7 +374,7 @@ export async function receiveLocalLlm(
       ...(kind === "power" ? { action } : {}),
       ...(kind === "image" ? {
         negative, width: imgWidth, height: imgHeight,
-        steps: imgSteps,
+        steps: imgSteps, imageModel,
       } : {}),
     });
   });

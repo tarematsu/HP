@@ -99,6 +99,13 @@ final class LlmViewer {
     };
     private static final String[][] IMAGE_MODELS = {
             {"comfy", "NoobAI-XL v1.0"},
+            // llm-lowram3-v1: low-RAM trio from
+            // pengsonal/NSFW-Image-Models-All-Devices
+            // (SD1.5 x2 for 4-6GB, Chroma Q4 for 8GB).
+            {"realistic-vision",
+                    "Realistic Vision V5.1"},
+            {"cyberrealistic", "CyberRealistic V9"},
+            {"chroma", "Chroma1-HD Q4"},
     };
     private TextView modelSelector;
     private long session = -1;
@@ -117,6 +124,7 @@ final class LlmViewer {
     private ImageView resultImage;
     private TextView imageCaption;
     private TextView imageError;
+    private String imageModel = "comfy";
     private String selectedSize = "1024x1024";
     private int selectedSteps = 28;
     // llm-local-direct-v1: home Wi-Fi talks to the
@@ -212,6 +220,20 @@ final class LlmViewer {
         model = activity.getSharedPreferences(
                 "llm-tab", android.content.Context.MODE_PRIVATE)
                 .getString("model", "qwen");
+        // llm-lowram3-v1: image model choice saved on
+        // device; anything unknown is NoobAI.
+        imageModel = activity.getSharedPreferences(
+                "llm-tab", android.content.Context.MODE_PRIVATE)
+                .getString("imageModel", "comfy");
+        boolean knownImageModel = false;
+        for (String[] m : IMAGE_MODELS) {
+            if (m[0].equals(imageModel)) {
+                knownImageModel = true;
+            }
+        }
+        if (!knownImageModel) {
+            imageModel = "comfy";
+        }
         LinearLayout modelRow = new LinearLayout(activity);
         modelRow.setOrientation(LinearLayout.HORIZONTAL);
         modelRow.setPadding(dp(16), 0, dp(16), dp(8));
@@ -407,7 +429,7 @@ final class LlmViewer {
         for (int i = 0; i < options.length; i++) {
             labels[i] = options[i][1];
             if (options[i][0].equals(
-                    imageMode ? "comfy" : model)) {
+                    imageMode ? imageModel : model)) {
                 checked = i;
             }
         }
@@ -424,7 +446,31 @@ final class LlmViewer {
     }
 
     private void pickModel(String value, String label) {
-        if (imageMode || value.equals(model)) return;
+        if (imageMode) {
+            // llm-lowram3-v1: image model switch is
+            // confirmed and saved on device; stopping
+            // the LLM is confirmed at generation time.
+            if (value.equals(imageModel)) return;
+            new AlertDialog.Builder(activity)
+                    .setMessage(label + "に切り替える？")
+                    .setPositiveButton("切り替える",
+                            (d, w) -> {
+                                imageModel = value;
+                                activity.getSharedPreferences(
+                                        "llm-tab",
+                                        android.content.Context
+                                                .MODE_PRIVATE)
+                                        .edit()
+                                        .putString("imageModel",
+                                                imageModel)
+                                        .apply();
+                                renderModelSelector();
+                            })
+                    .setNegativeButton("やめる", null)
+                    .show();
+            return;
+        }
+        if (value.equals(model)) return;
         {
             new AlertDialog.Builder(activity)
                     .setMessage(label + "に切り替える？")
@@ -457,10 +503,17 @@ final class LlmViewer {
         }
     }
 
+    private String imageModelLabel() {
+        for (String[] m : IMAGE_MODELS) {
+            if (m[0].equals(imageModel)) return m[1];
+        }
+        return IMAGE_MODELS[0][1];
+    }
+
     private void renderModelSelector() {
         if (modelSelector == null) return;
         modelSelector.setText("モデル: "
-                + (imageMode ? IMAGE_MODELS[0][1]
+                + (imageMode ? imageModelLabel()
                         : modelLabel(model))
                 + " ▾");
     }
@@ -763,6 +816,7 @@ final class LlmViewer {
                 body.put("id", "llm-"
                         + UUID.randomUUID().toString());
                 body.put("kind", "image");
+                body.put("imageModel", imageModel);
                 body.put("text", prompt);
                 body.put("negative", negative);
                 body.put("width",
