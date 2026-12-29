@@ -290,6 +290,7 @@ check "news widget rows by height" "rowsForHeight" NewsWidgetProvider.java prese
 check "news widget article tap" "EXTRA_OPEN_ARTICLE_URL" MainActivity.java present
 check "news widget thumb" "thumbBitmap" NewsWidgetProvider.java present
 check "news widget portrait height" "heightFromOptions" NewsWidgetProvider.java present
+check "news widget headline inline" "widget-headline-v2" ../../../../res/layout/widget_news.xml present
 check "llm settings gear" "showSettingsFromLlm" MainActivity.java present
 check "xxx rename old vertical" "旧縦" XxxPlayer.java present
 check "xxx no past vertical label" "過去縦" XxxPlayer.java absent

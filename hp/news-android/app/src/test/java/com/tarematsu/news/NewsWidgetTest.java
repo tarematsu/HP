@@ -4,8 +4,9 @@ package com.tarematsu.news;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
-import android.content.res.TypedArray;
-import android.view.ViewGroup;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.widget.TextView;
 
 import org.robolectric.RuntimeEnvironment;
 
@@ -120,20 +121,31 @@ public class NewsWidgetTest {
     }
 
     @Test
-    public void headlineStyleWidthIsNotZero() {
-        // widget-headline-v1: 0dp here made every
-        // headline invisible (thumbnail + meta only).
-        TypedArray a = RuntimeEnvironment.getApplication()
-                .obtainStyledAttributes(
-                        R.style.WidgetHeadline,
-                        new int[]{android.R.attr.layout_width});
-        try {
-            assertEquals(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    a.getLayoutDimension(0, -99));
-        } finally {
-            a.recycle();
-        }
+    public void headlineInflatesWithRealSize() {
+        // widget-headline-v2: layout_* in a style are
+        // ignored by LayoutParams, so the headline got
+        // match_parent height in a wrap_content column
+        // and measured 0 high on device (thumb + meta
+        // only, twice). Inflate the real layout, set a
+        // headline, measure: it must take real space.
+        android.content.Context ctx =
+                RuntimeEnvironment.getApplication();
+        View root = LayoutInflater.from(ctx).inflate(
+                R.layout.widget_news, null);
+        TextView headline = root.findViewById(
+                R.id.widget_headline_1);
+        headline.setText("見出しテストです");
+        int w = View.MeasureSpec.makeMeasureSpec(
+                900, View.MeasureSpec.EXACTLY);
+        int h = View.MeasureSpec.makeMeasureSpec(
+                1200, View.MeasureSpec.AT_MOST);
+        root.measure(w, h);
+        assertTrue("headline width "
+                + headline.getMeasuredWidth(),
+                headline.getMeasuredWidth() > 100);
+        assertTrue("headline height "
+                + headline.getMeasuredHeight(),
+                headline.getMeasuredHeight() > 0);
     }
 
     @Test
