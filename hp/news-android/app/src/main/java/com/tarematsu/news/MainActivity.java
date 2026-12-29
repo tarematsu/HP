@@ -455,6 +455,9 @@ public class MainActivity extends Activity {
     // returned to after a settings login): back goes to the
     // カクヨム list instead of the news list.
     private boolean settingsReturnToKakuyomu;
+    // Settings opened from the LLM header gear: back
+    // goes to the LLM tab (llm-settings-gear-v1).
+    private boolean settingsReturnToLlm;
     private String sourceBeforeXxx = DEFAULT_SOURCE;
 
     /** Category labels of the current bottom-tab source. */
@@ -2211,8 +2214,25 @@ public class MainActivity extends Activity {
         showSettings();
     }
 
+    /** Settings from the LLM header gear. Polling stops
+     *  while settings is up; back reopens the tab and
+     *  re-reads the session log. */
+    void showSettingsFromLlm() {
+        settingsReturnToLlm = true;
+        if (llmViewer != null) llmViewer.close();
+        showSettings();
+    }
+
     private void leaveSettings() {
         pendingTransition = TRANSITION_BACK;
+        if (settingsReturnToLlm && llmViewer != null) {
+            settingsReturnToLlm = false;
+            selectedSource = LlmViewer.SOURCE;
+            screen = Screen.LLM;
+            llmViewer.show();
+            return;
+        }
+        settingsReturnToLlm = false;
         if (settingsReturnToKakuyomu
                 && kakuyomuViewer != null) {
             settingsReturnToKakuyomu = false;
@@ -3210,6 +3230,7 @@ public class MainActivity extends Activity {
 
     private void selectSource(String source) {
         settingsReturnToKakuyomu = false;
+        settingsReturnToLlm = false;
         if (!NEWS_SOURCE.equals(source)
                 && !isNewsService(source)) {
             destroyAiSearchWebView();

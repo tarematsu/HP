@@ -45,18 +45,19 @@
         </span>
         <span class="controlSpacer" aria-hidden="true"></span>
         <div id="orientationFilter" role="group" aria-label="動画分類">
+          <!-- NG leftmost (2026-12-29 user request). -->
+          <button id="blockButton" type="button" aria-label="この動画をNGリストへ追加">NG</button>
           <button type="button" data-orientation="vertical" aria-pressed="true" aria-label="縦動画">縦</button>
           <button type="button" data-orientation="horizontal" aria-pressed="false" aria-label="横動画">横</button>
-          <button type="button" data-orientation="vertical-past" aria-pressed="false" aria-label="過去の縦動画">過去縦</button>
-          <button type="button" data-orientation="horizontal-past" aria-pressed="false" aria-label="過去の横動画">過去横</button>
+          <button type="button" data-orientation="vertical-past" aria-pressed="false" aria-label="旧の縦動画">旧縦</button>
+          <button type="button" data-orientation="horizontal-past" aria-pressed="false" aria-label="旧の横動画">旧横</button>
           <button type="button" data-orientation="anime" aria-pressed="false" aria-label="アニメ動画">アニメ</button>
           <button type="button" data-manga="1" aria-label="漫画1を開く">漫画1</button>
           <button type="button" data-manga="2" aria-label="漫画2を開く">漫画2</button>
           <button type="button" data-manga="3" aria-label="漫画3を開く">漫画3</button>
           <button type="button" data-manga="4" aria-label="漫画4を開く">漫画4</button>
           <button type="button" data-novel aria-label="小説を開く">小説</button>
-          <!-- manga4-v1 -->
-          <button id="blockButton" type="button" aria-label="この動画をNGリストへ追加">NG</button>
+          <!-- manga4-v1 (NG moved to leftmost) -->
         </div>
         <button id="fullscreenButton" class="controlIcon" type="button" aria-label="全画面表示">
           <span aria-hidden="true">⛶</span>

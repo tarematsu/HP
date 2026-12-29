@@ -7,6 +7,8 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
@@ -15,6 +17,7 @@ import android.widget.RemoteViews;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -35,7 +38,10 @@ import java.util.Locale;
  * (background job or in-app), through {@link #updateAll},
  * which is a no-op when no widget is placed.
  *
- * Each row is 見出し + 時間 + コメント数; the row count
+ * Each row is アイコン大サムネイル + 見出し + 時間 +
+ * コメント数 (widget-thumb-v1; the thumbnail decodes
+ * from the cached article image file, never fetched);
+ * the row count
  * follows the widget height (see {@link #rowsForHeight}).
  * Tapping a row opens that article in the app; tapping
  * the title opens the ニュース tab.
@@ -62,6 +68,14 @@ public class NewsWidgetProvider extends AppWidgetProvider {
         R.id.widget_headline_9, R.id.widget_headline_10,
         R.id.widget_headline_11, R.id.widget_headline_12,
     };
+    private static final int[] THUMB_IDS = {
+        R.id.widget_thumb_1, R.id.widget_thumb_2,
+        R.id.widget_thumb_3, R.id.widget_thumb_4,
+        R.id.widget_thumb_5, R.id.widget_thumb_6,
+        R.id.widget_thumb_7, R.id.widget_thumb_8,
+        R.id.widget_thumb_9, R.id.widget_thumb_10,
+        R.id.widget_thumb_11, R.id.widget_thumb_12,
+    };
     private static final int[] META_IDS = {
         R.id.widget_meta_1, R.id.widget_meta_2,
         R.id.widget_meta_3, R.id.widget_meta_4,
@@ -71,16 +85,20 @@ public class NewsWidgetProvider extends AppWidgetProvider {
         R.id.widget_meta_11, R.id.widget_meta_12,
     };
 
-    /** One widget row: headline, meta line, article URL. */
+    /** One widget row: headline, meta, URL, cached
+     *  image file name ("" when none). */
     static final class Item {
         final String title;
         final String meta;
         final String url;
+        final String image;
 
-        Item(String title, String meta, String url) {
+        Item(String title, String meta, String url,
+                String image) {
             this.title = title;
             this.meta = meta;
             this.url = url;
+            this.image = image;
         }
     }
 
@@ -177,12 +195,12 @@ public class NewsWidgetProvider extends AppWidgetProvider {
     /**
      * Rows that fit a widget of {@code heightDp}: the
      * title row plus padding takes about 44dp and each
-     * headline row about 22dp. Unknown height (0) keeps
-     * the original 5.
+     * thumbnail row about 48dp (40dp thumb + 8dp gap).
+     * Unknown height (0) shows 3.
      */
     static int rowsForHeight(int heightDp) {
-        if (heightDp <= 0) return 5;
-        int rows = (heightDp - 44) / 22;
+        if (heightDp <= 0) return 3;
+        int rows = (heightDp - 44) / 48;
         if (rows < 1) return 1;
         return Math.min(rows, MAX_HEADLINES);
     }
@@ -201,7 +219,8 @@ public class NewsWidgetProvider extends AppWidgetProvider {
             if (title.isEmpty()) continue;
             out.add(new Item(title,
                     metaText(article, nowMs),
-                    article.optString("url").trim()));
+                    article.optString("url").trim(),
+                    article.optString("image").trim()));
         }
         return out;
     }
@@ -259,6 +278,17 @@ public class NewsWidgetProvider extends AppWidgetProvider {
                         HEADLINE_IDS[i], item.title);
                 views.setTextViewText(
                         META_IDS[i], item.meta);
+                Bitmap thumb = thumbBitmap(context,
+                        item.image);
+                if (thumb != null) {
+                    views.setImageViewBitmap(
+                            THUMB_IDS[i], thumb);
+                } else {
+                    // Clear any stale bitmap; the
+                    // placeholder background stays.
+                    views.setImageViewResource(
+                            THUMB_IDS[i], 0);
+                }
                 views.setOnClickPendingIntent(ROW_IDS[i],
                         item.url.isEmpty()
                                 ? openNewsIntent(context)
@@ -278,6 +308,63 @@ public class NewsWidgetProvider extends AppWidgetProvider {
         views.setOnClickPendingIntent(
                 R.id.widget_title, open);
         return views;
+    }
+
+    /**
+     * Icon-size square thumbnail from the cached article
+     * image file (widget-thumb-v1). Cache only, sampled
+     * decode, center-cropped to 120px so the RemoteViews
+     * payload stays small. Null when no usable image.
+     */
+    private static Bitmap thumbBitmap(Context context,
+            String imageName) {
+        try {
+            if (imageName == null || imageName.isEmpty()
+                    || imageName.contains("/")
+                    || imageName.contains("\\")) {
+                return null;
+            }
+            File file = NewsStore.imageFile(
+                    context, imageName);
+            if (!NewsStore.cachedImageDecodable(file)) {
+                return null;
+            }
+            BitmapFactory.Options bounds =
+                    new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(
+                    file.getPath(), bounds);
+            if (bounds.outWidth <= 0
+                    || bounds.outHeight <= 0) {
+                return null;
+            }
+            int sample = 1;
+            while (Math.min(bounds.outWidth,
+                    bounds.outHeight) / (sample * 2)
+                    >= 120) {
+                sample *= 2;
+            }
+            BitmapFactory.Options options =
+                    new BitmapFactory.Options();
+            options.inSampleSize = sample;
+            Bitmap decoded = BitmapFactory.decodeFile(
+                    file.getPath(), options);
+            if (decoded == null) return null;
+            int side = Math.min(decoded.getWidth(),
+                    decoded.getHeight());
+            Bitmap square = Bitmap.createBitmap(decoded,
+                    (decoded.getWidth() - side) / 2,
+                    (decoded.getHeight() - side) / 2,
+                    side, side);
+            if (square != decoded) decoded.recycle();
+            if (side == 120) return square;
+            Bitmap scaled = Bitmap.createScaledBitmap(
+                    square, 120, 120, true);
+            if (scaled != square) square.recycle();
+            return scaled;
+        } catch (Throwable e) {
+            return null;
+        }
     }
 
     private static PendingIntent openNewsIntent(

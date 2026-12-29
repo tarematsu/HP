@@ -10,13 +10,18 @@ const activity = readFileSync(
   'utf8',
 );
 
-test('manga tabs 1/2/3/4 sit right of anime and before NG', () => { // manga4-v1
+test('NG is leftmost; manga tabs 1/2/3/4 sit right of anime', () => { // manga4-v1
   const anime = html.indexOf('data-orientation="anime"');
   const ng = html.indexOf('id="blockButton"');
+  const vertical = html.indexOf('data-orientation="vertical"');
+  assert.ok(ng > -1 && ng < vertical, 'NG leftmost');
+  assert.match(html, /data-orientation="vertical-past"[^>]*>旧縦</);
+  assert.match(html, /data-orientation="horizontal-past"[^>]*>旧横</);
+  assert.doesNotMatch(html, /過去縦|過去横/);
   let previous = anime;
   for (const page of [1, 2, 3, 4]) {
     const at = html.indexOf(`data-manga="${page}"`);
-    assert.ok(at > previous && ng > at, `manga${page} order`);
+    assert.ok(at > previous, `manga${page} order`);
     assert.match(html, new RegExp(`data-manga="${page}"[^>]*>漫画${page}<`));
     previous = at;
   }
@@ -140,11 +145,10 @@ test('manga tab survives pause/trim/auth instead of bouncing to video', () => {
   assert.match(activity, /private void closeManga\(\) \{\s*mangaPage = 0;/);
 });
 
-test('novel tab sits right of manga4 and before NG', () => {
+test('novel tab sits right of manga4', () => {
   const manga4 = html.indexOf('data-manga="4"');
   const novel = html.indexOf('data-novel');
-  const ng = html.indexOf('id="blockButton"');
-  assert.ok(novel > manga4 && ng > novel, 'novel order');
+  assert.ok(novel > manga4, 'novel order');
   assert.match(html, /data-novel[^>]*>小説</);
   assert.match(app, /bridge\?\.openNovel/);
   assert.match(app, /noc\.syosetu\.com/);

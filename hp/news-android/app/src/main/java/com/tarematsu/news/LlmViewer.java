@@ -194,7 +194,19 @@ final class LlmViewer {
         LinearLayout header = new LinearLayout(activity);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(16), dp(12), dp(16), dp(8));
+        header.setPadding(dp(10), dp(8), dp(16), dp(8));
+        // Same top-left settings gear as the other tabs
+        // (llm-settings-gear-v1); back returns here.
+        TextView settings = tv("⚙", 22, GRAY, false);
+        settings.setGravity(Gravity.CENTER);
+        settings.setContentDescription("設定");
+        settings.setOnClickListener(v ->
+                ((MainActivity) activity)
+                        .showSettingsFromLlm());
+        header.addView(settings,
+                new LinearLayout.LayoutParams(
+                        dp(48),
+                        ViewGroup.LayoutParams.MATCH_PARENT));
         TextView title = tv("LLM", 19, INK, true);
         header.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));

@@ -52,6 +52,7 @@ public class NewsWidgetTest {
         assertEquals("見出し0", out.get(0).title);
         assertEquals("https://example.jp/0", out.get(0).url);
         assertEquals("見出し11", out.get(11).title);
+        assertEquals("", out.get(0).image);
     }
 
     @Test
@@ -115,12 +116,13 @@ public class NewsWidgetTest {
 
     @Test
     public void rowsFollowWidgetHeight() {
-        assertEquals(5, NewsWidgetProvider.rowsForHeight(0));
+        // widget-thumb-v1: 48dp row pitch.
+        assertEquals(3, NewsWidgetProvider.rowsForHeight(0));
         assertEquals(1, NewsWidgetProvider.rowsForHeight(80));
-        assertEquals(3, NewsWidgetProvider.rowsForHeight(110));
-        assertEquals(5, NewsWidgetProvider.rowsForHeight(160));
-        assertEquals(9, NewsWidgetProvider.rowsForHeight(250));
-        assertEquals(12,
+        assertEquals(1, NewsWidgetProvider.rowsForHeight(110));
+        assertEquals(2, NewsWidgetProvider.rowsForHeight(160));
+        assertEquals(4, NewsWidgetProvider.rowsForHeight(250));
+        assertEquals(7,
                 NewsWidgetProvider.rowsForHeight(400));
     }
 }

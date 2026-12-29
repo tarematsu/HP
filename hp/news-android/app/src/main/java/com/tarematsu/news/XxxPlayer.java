@@ -772,7 +772,7 @@ final class XxxPlayer {
         int pad = dp(2);
         bar.setPadding(pad, pad, pad, pad);
         // Mirrors the player filter menu without NG (hidden on manga).
-        String[] labels = {"縦", "横", "過去縦", "過去横", "アニメ",
+        String[] labels = {"縦", "横", "旧縦", "旧横", "アニメ",
                 "漫画1", "漫画2", "漫画3", "漫画4", "小説"};
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
