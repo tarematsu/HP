@@ -309,7 +309,7 @@ check "llm thinking label plain" "思考中…" LlmViewer.java absent
 check "llm send state split" "llm-send-state-v1" LlmViewer.java present
 check "llm send state labels" "送信中..." LlmViewer.java present
 check "llm image preset" "llm-image-preset-v1" LlmViewer.java present
-check "llm image status name" "imageModelLabelFor" LlmViewer.java present
+check "llm status no model" "imageModelLabelFor" LlmViewer.java absent
 check "load reduction long poll" "load-reduction-v1" FelisInbox.java present
 check "load reduction sync flex" "load-reduction-v1" MainActivity.java present
 check "tts stale drop" "tts-stale-drop-v1" FelisInbox.java present
@@ -328,6 +328,7 @@ check "llm avatar header" "llm-avatar-header-v1" LlmViewer.java present
 check "llm muse layout" "llm-muse-layout-v1" LlmViewer.java present
 check "llm header2" "llm-header2-v1" LlmViewer.java present
 check "llm senderr rollback" "llm-senderr-rollback-v1" LlmViewer.java present
+check "llm status simple" "llm-status-simple-v1" LlmViewer.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

@@ -914,6 +914,37 @@ public class MainActivityLayoutTest {
         assertTrue("no 試行中 while starting: "
                         + startingText,
                 !startingText.contains("試行中"));
+        // llm-status-simple-v1: no model name in
+        // the status line (chat idle / image gen).
+        for (String[] scene : new String[][]{
+                {"idle", "gemma4", "待機中", "Gemma"},
+                {"generating", "comfy", "生成中",
+                        "NoobAI"}}) {
+            setField(viewer, "power",
+                    new org.json.JSONObject()
+                            .put("pc", "on")
+                            .put("llm", "on")
+                            .put("phase", scene[0])
+                            .put("model", scene[1])
+                            .put("detail", "")
+                            .put("ts", System
+                                    .currentTimeMillis()));
+            render.invoke(viewer);
+            shadowOf(Looper.getMainLooper()).idle();
+            java.util.List<android.widget.TextView>
+                    simple = new java.util.ArrayList<>();
+            collectStatusTexts(
+                    activity.getWindow().getDecorView(),
+                    simple);
+            assertEquals(1, simple.size());
+            String simpleText = simple.get(0).getText()
+                    .toString();
+            assertTrue("simple status: " + simpleText,
+                    simpleText.contains(scene[2]));
+            assertTrue("no model in status: "
+                            + simpleText,
+                    !simpleText.contains(scene[3]));
+        }
     }
 
 

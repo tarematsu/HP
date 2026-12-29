@@ -744,13 +744,6 @@ final class LlmViewer {
         return IMAGE_MODELS[0][1];
     }
 
-    private String imageModelLabelFor(String value) {
-        for (String[] m : IMAGE_MODELS) {
-            if (m[0].equals(value)) return m[1];
-        }
-        return "";
-    }
-
     // llm-image-preset-v1: optimal defaults per
     // model. NoobAI-XL (Illustrious SDXL): portrait
     // 832x1216, 28 steps. SD1.5 pair: native
@@ -1287,8 +1280,6 @@ final class LlmViewer {
         localPending = true;
         try {
             power.put("phase", "starting");
-            // llm-image-preset-v1: status shows the
-            // image model name, same as chat.
             power.put("model", imageModel);
             power.put("detail", "画像生成を起動中");
             power.put("ts", System.currentTimeMillis());
@@ -2404,12 +2395,8 @@ final class LlmViewer {
                         || phase.isEmpty())) {
                 label = "思考中"; color = BLUE;
             }
-            // llm-status-label-v1: while stopping/off
-            // nothing runs, so hide the model name;
-            // while starting hide the （試行中） detail.
-            boolean hideModel = "stopping".equals(phase)
-                    || "off".equals(phase)
-                    || "maintenance".equals(phase);
+            // llm-status-simple-v1: no model name
+            // in the status line; phase only.
             String shownDetail = "maintenance"
                     .equals(phase)
                     || "stopping".equals(phase)
@@ -2422,30 +2409,12 @@ final class LlmViewer {
                         || "画像生成を起動中"
                             .equals(detail))
                     ? "" : detail;
-            String m = hideModel ? ""
-                    : power.optString("model", "");
-            // llm-image-preset-v1: image models show
-            // their name in the status, same as chat;
-            // an older bridge posting plain "comfy"
-            // falls back to the selected model while
-            // generating/starting.
-            String modelLabel = "gemma4".equals(m)
-                    ? "Gemma-4-26B-A4B Plato"
-                    : imageModelLabelFor(m);
-            if (modelLabel.isEmpty()
-                    && ("generating".equals(phase)
-                        || "starting".equals(phase))
-                    && imageMode) {
-                modelLabel = imageModelLabel();
-            }
             long ts = power.optLong("ts", 0);
             long age = ts > 0 ? Math.max(0,
                     (System.currentTimeMillis() - ts)
                             / 1000) : -1;
             statusLine.setTextColor(color);
             statusLine.setText("● " + label
-                    + (modelLabel.isEmpty() ? ""
-                            : " · " + modelLabel)
                     + (shownDetail.isEmpty()
                             || "生成中".equals(shownDetail)
                             ? ""
