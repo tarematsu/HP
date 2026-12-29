@@ -293,9 +293,11 @@ check "llm settings gear" "showSettingsFromLlm" MainActivity.java present
 check "xxx rename old vertical" "旧縦" XxxPlayer.java present
 check "xxx no past vertical label" "過去縦" XxxPlayer.java absent
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
+check "manga clean inject" "MANGA_CLEAN_JS" XxxPlayer.java present
 check "qwen official name" "Qwen4-35B-A3B" LlmViewer.java present
 check "llm thinking label plain" "思考中…" LlmViewer.java absent
 check "qwen old name gone" "Qwen4-35B (Strata)" LlmViewer.java absent
+check "manga clean inject" "MANGA_CLEAN_JS" XxxPlayer.java present
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present

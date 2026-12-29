@@ -7758,6 +7758,14 @@ public class MainActivityLayoutTest {
                 .contains("requestAnimationFrame"));
         assertFalse(XxxPlayer.MANGA2_GUARD_JS
                 .contains("MutationObserver(sweep)"));
+        // 漫1-4 cleanup: clutter + blank lines, all tabs,
+        // differential sweep like the guard.
+        assertTrue(XxxPlayer.MANGA_CLEAN_JS
+                .contains("hp-manga-clean"));
+        assertTrue(XxxPlayer.MANGA_CLEAN_JS
+                .contains("addedNodes"));
+        assertTrue(XxxPlayer.MANGA_CLEAN_JS
+                .contains("header,footer,nav,aside"));
     }
 
     @Test

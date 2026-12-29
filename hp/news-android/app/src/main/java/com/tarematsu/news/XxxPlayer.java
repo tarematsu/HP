@@ -91,6 +91,77 @@ final class XxxPlayer {
             + ".observe(document.documentElement,{childList:true,subtree:true});"
             + "document.addEventListener('submit',function(e){"
             + "try{if(new URL(e.target.action,location.href).host!==location.host)e.preventDefault();}catch(_){}},true);})()";
+    // Injected into all manga tabs 1-4 (manga-clean-v1):
+    // strip in-page clutter (header/footer/nav/aside, ads,
+    // banners, popups, cookie/social bars, fixed bars) and
+    // blank lines (empty blocks, stacked <br>), tighten
+    // margins so covers/pages fill the width. Content,
+    // links, search forms and pagination stay. Sweep is
+    // differential (added subtrees only, rAF-coalesced)
+    // like the manga2 guard; initial sweep is full.
+    static final String MANGA_CLEAN_JS =
+            "(function(){if(window.__hpMangaClean)return;"
+            + "window.__hpMangaClean=1;"
+            + "var css='header,footer,nav,aside,iframe,hr,"
+            + "[class*=\"advert\" i],[id*=\"advert\" i],"
+            + "[class*=\"banner\" i],[id*=\"banner\" i],"
+            + "[class*=\"popup\" i],[id*=\"popup\" i],"
+            + "[class*=\"cookie\" i],[id*=\"cookie\" i],"
+            + "[class*=\"sidebar\" i],[id*=\"sidebar\" i],"
+            + "[class*=\"social\" i],[class*=\"share\" i],"
+            + "[class*=\"newsletter\" i],[class*=\"breadcrumb\" i],"
+            + "[class*=\"ad-\" i],[class*=\"-ad\" i],"
+            + "[id*=\"ad-\" i],[id*=\"-ad\" i],"
+            + "p:empty,div:empty,li:empty,span:empty,section:empty"
+            + "{display:none!important}"
+            + "html,body{margin:0!important;padding:0!important}"
+            + "body{overflow-x:hidden!important}"
+            + "main,.container,.content,#content,#main,.wrapper,"
+            + ".inner{width:100%!important;max-width:none!important;"
+            + "margin:0 auto!important;padding:4px!important;"
+            + "box-sizing:border-box!important}"
+            + "img{max-width:100%!important;height:auto!important}"
+            + "h1,h2,h3{margin:6px 0!important}"
+            + "p{margin:4px 0!important}"
+            + "ul,ol{margin:4px 0!important;padding-left:18px!important}"
+            + "table{margin:4px 0!important}';"
+            + "function style(){if(!document.getElementById('hp-manga-clean')){"
+            + "var st=document.createElement('style');"
+            + "st.id='hp-manga-clean';st.textContent=css;"
+            + "(document.head||document.documentElement).appendChild(st);}}"
+            + "function blank(el){"
+            + "if(el.querySelector('img,video,input,button,a,select,textarea,canvas'))return false;"
+            + "return !el.textContent.trim();}"
+            + "function sweep(root){"
+            + "if(!root||root.nodeType!==1)return;"
+            + "var nodes=[root];"
+            + "if(root.querySelectorAll)root.querySelectorAll("
+            + "'p,div,li,section,span,br').forEach(function(n){nodes.push(n);});"
+            + "nodes.forEach(function(el){"
+            + "if(!el.isConnected)return;"
+            + "if(el.tagName==='BR'){var p=el.previousSibling;"
+            + "while(p&&p.nodeType===3&&!p.textContent.trim())p=p.previousSibling;"
+            + "if(!p||(p.nodeType===1&&p.tagName==='BR'))el.remove();return;}"
+            + "if(el!==document.body&&blank(el))el.remove();});"
+            + "if(root.querySelectorAll)root.querySelectorAll('*')"
+            + ".forEach(function(el){"
+            + "var st=getComputedStyle(el);"
+            + "if((st.position==='fixed'||st.position==='sticky')"
+            + "&&!el.querySelector('img,video,input')){"
+            + "var r=el.getBoundingClientRect();"
+            + "if(r.height>0&&r.height<innerHeight*0.3)"
+            + "el.style.setProperty('display','none','important');}});}"
+            + "function apply(){style();sweep(document.body||document.documentElement);}"
+            + "apply();"
+            + "var pending=[];var scheduled=false;"
+            + "function flush(){scheduled=false;var nodes=pending;pending=[];"
+            + "style();nodes.forEach(function(n){if(n.isConnected)sweep(n);});}"
+            + "new MutationObserver(function(muts){"
+            + "muts.forEach(function(m){m.addedNodes.forEach("
+            + "function(n){pending.push(n);});});"
+            + "if(pending.length&&!scheduled){scheduled=true;"
+            + "requestAnimationFrame(flush);}})"
+            + ".observe(document.documentElement,{childList:true,subtree:true});})()";
     // Injected into nhentai pages (APK only; cross-origin blocks this on web):
     // hide ads/header/footer, 2-column large-thumbnail grid, fit-width reader,
     // tap left/right edges for prev/next page.
@@ -785,11 +856,21 @@ final class XxxPlayer {
             }
 
             @Override
+            public void onPageCommitVisible(WebView v,
+                    String url) {
+                v.evaluateJavascript(MANGA_CLEAN_JS, null);
+                if (page == 1) {
+                    v.evaluateJavascript(MANGA_INJECT_JS, null);
+                }
+            }
+
+            @Override
             public void onPageFinished(WebView v, String url) {
                 if (v == mangaView) {
                     updateMangaProgress(100);
                     bringMangaTabBarToFront();
                 }
+                v.evaluateJavascript(MANGA_CLEAN_JS, null);
                 if (page == 1) {
                     v.evaluateJavascript(MANGA_INJECT_JS, null);
                 }
