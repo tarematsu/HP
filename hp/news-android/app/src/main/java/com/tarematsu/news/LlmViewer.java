@@ -135,9 +135,6 @@ final class LlmViewer {
         powerRow.addView(spacer());
         powerRow.addView(powerButton("電源オフ", "off"),
                 weight());
-        powerRow.addView(spacer());
-        powerRow.addView(powerButton("状態確認", "status"),
-                weight());
         root.addView(powerRow);
 
         LinearLayout modelRow = new LinearLayout(activity);
@@ -229,17 +226,16 @@ final class LlmViewer {
         button.setBackground(rounded(BG2, 14));
         button.setPadding(dp(8), dp(9), dp(8), dp(9));
         button.setOnClickListener(v -> {
-            if ("off".equals(action)) {
-                new AlertDialog.Builder(activity)
-                        .setMessage("PCの電源をオフにする？")
-                        .setPositiveButton("オフにする",
-                                (d, w) -> post("power", "",
-                                        "off"))
-                        .setNegativeButton("やめる", null)
-                        .show();
-            } else {
-                post("power", "", action);
-            }
+            boolean off = "off".equals(action);
+            new AlertDialog.Builder(activity)
+                    .setMessage(off ? "PCの電源をオフにする？"
+                            : "PCの電源をオンにする？")
+                    .setPositiveButton(off ? "オフにする"
+                                    : "オンにする",
+                            (d, w) -> post("power", "",
+                                    action))
+                    .setNegativeButton("やめる", null)
+                    .show();
         });
         return button;
     }
