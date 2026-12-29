@@ -148,11 +148,13 @@ describe("local llm mailbox", () => {
       }), env);
       expect(await texts()).toEqual([
         "前の質問", "PC電源オン", "LLMオフ"]);
-      // llm-on is an LLM start: log clears.
+      // llm-keep-log-v1: llm-on keeps the log.
       await receiveLocalLlm(post({
         id: "t3", kind: "power", action: "llm-on",
       }), env);
-      expect(await texts()).toEqual(["LLMオン"]);
+      expect(await texts()).toEqual([
+        "前の質問", "PC電源オン", "LLMオフ",
+        "LLMオン"]);
       await receiveLocalLlm(post({
         id: "t4", kind: "power", action: "pc-off",
       }), env);
@@ -160,13 +162,14 @@ describe("local llm mailbox", () => {
         .json() as {
           pending: Array<{ action?: string }> };
       expect(job.pending.map(m => m.action))
-        .toEqual(["llm-on", "pc-off"]);
-      // llm-session-log-v2: completing pc-off deletes
-      // the whole session log.
+        .toEqual([undefined, "pc-on", "llm-off",
+          "llm-on", "pc-off"]);
+      // llm-keep-log-v1: pc-off keeps the log.
       await receiveLocalLlmJob(post({
         id: "t4", answer: "PCをシャットダウンするよ",
       }), env);
-      expect(await texts()).toEqual([]);
+      expect((await texts()).at(-1))
+        .toBe("PCをシャットダウンするよ");
     });
 
   it("watch heartbeat gates status, adds no message",
@@ -187,7 +190,7 @@ describe("local llm mailbox", () => {
       expect(all.messages).toEqual([]);
     });
 
-  it("clears the chat log on every LLM start",
+  it("keeps the chat log across LLM starts",
     async () => {
       const env = makeEnv();
       const texts = async () => {
@@ -204,54 +207,59 @@ describe("local llm mailbox", () => {
       await receiveLocalLlmJob(post({
         id: "c1", answer: "前の答え",
       }), env);
-      // Power on starts fresh.
+      // llm-keep-log-v1: power on keeps log.
       await receiveLocalLlm(post({
         id: "p1", kind: "power", action: "on",
       }), env);
-      expect(await texts()).toEqual(["PC電源オン"]);
+      expect(await texts()).toEqual([
+        "前の質問", "前の答え", "PC電源オン"]);
       await receiveLocalLlmJob(post({
         id: "p1", answer: "PCとLLMを起動したよ",
       }), env);
       await receiveLocalLlm(post({
         id: "c2", kind: "chat", text: "新しい質問",
       }), env);
-      // Model switch starts fresh too.
+      // llm-keep-log-v1: switch keeps log too.
       await receiveLocalLlm(post({
         id: "s1", kind: "power", action: "switch",
         model: "llm-jp",
       }), env);
-      expect(await texts()).toEqual(["Gemma-4-26B-A4B Platoに切り替え"]);
-      // A chat that auto-started the LLM clears all
-      // but its own prompt; context then has no past.
+      expect(await texts()).toEqual([
+        "前の質問", "前の答え", "PC電源オン",
+        "PCとLLMを起動したよ", "新しい質問",
+        "Gemma-4-26B-A4B Platoに切り替え"]);
+      // llm-keep-log-v1: auto-start keeps past.
       await receiveLocalLlm(post({
         id: "c3", kind: "chat", text: "自動起動の質問",
       }), env);
       await receiveLocalLlmJob(post({
         clearExceptId: "c3",
       }), env);
-      expect(await texts()).toEqual(["自動起動の質問"]);
+      expect((await texts()).at(-1))
+        .toBe("自動起動の質問");
       const job = await (await readLocalLlmJob(env))
         .json() as {
           context: Array<{ text: string }> };
       expect(job.context.map(m => m.text))
-        .toEqual(["自動起動の質問"]);
-      // llm-session-log-v2: log stays while running,
-      // power-off completion deletes it all.
+        .toEqual(["前の質問", "前の答え",
+          "新しい質問"]);
+      // llm-keep-log-v1: off completion keeps.
       await receiveLocalLlm(post({
         id: "p2", kind: "power", action: "off",
       }), env);
-      expect(await texts()).toEqual([
+      expect((await texts()).slice(-2)).toEqual([
         "自動起動の質問", "PC電源オフ"]);
       await receiveLocalLlmJob(post({
         id: "p2", answer: "PCをシャットダウンするよ",
       }), env);
-      expect(await texts()).toEqual([]);
+      expect((await texts()).at(-1))
+        .toBe("PCをシャットダウンするよ");
     });
 
   // llm-log-transition-v1: the bridge clears the
   // cloud mailbox when the LAN session clears, using
   // a sentinel id that matches no row.
-  it("sentinel clearExceptId clears all + bumps session",
+  it("sentinel clearExceptId is ignored",
     async () => {
       const env = makeEnv();
       await receiveLocalLlm(post({
@@ -276,8 +284,8 @@ describe("local llm mailbox", () => {
         env)).json() as {
           session: number;
           messages: Array<{ text: string }> };
-      expect(after.messages).toEqual([]);
-      expect(after.session).toBe(before.session + 1);
+      expect(after.messages).toHaveLength(2);
+      expect(after.session).toBe(before.session);
     });
 
   it("job context ends at the pending prompt",
@@ -503,12 +511,12 @@ describe("local llm image generation mailbox", () => {
         "https://example.test/v1/local-llm/image"
         + "?id=g1"), env);
       expect(gone.status).toBe(404);
-      // Fresh LLM start clears rows and image objects.
+      // llm-keep-log-v1: start keeps images.
       await receiveLocalLlm(post({
         id: "p1", kind: "power", action: "on",
       }), env);
       expect(store.has("local-llm/images/g5"))
-        .toBe(false);
+        .toBe(true);
     });
 
   it("attachment rides job read only, dies on complete",
@@ -664,8 +672,8 @@ describe("local llm image generation mailbox", () => {
         messages: Array<{ text: string }> };
     const after = await read();
     expect(after.messages.map(m => m.text))
-      .toEqual(["新しい質問"]);
-    expect(after.clearGen).toBe(5);
+      .toEqual(["古い質問", "新しい質問"]);
+    expect(after.clearGen).toBe(0);
     // llm-gemma-only-v1: deleted selection
     // falls back to gemma4.
     expect(after.selectedModel).toBe("gemma4");
@@ -675,6 +683,6 @@ describe("local llm image generation mailbox", () => {
     }), env);
     const dup = await read();
     expect(dup.session).toBe(after.session);
-    expect(dup.messages).toHaveLength(1);
+    expect(dup.messages).toHaveLength(2);
   });
 });

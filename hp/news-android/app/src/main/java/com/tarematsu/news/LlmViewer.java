@@ -138,17 +138,14 @@ final class LlmViewer {
     // llm-image-gen-v1: image generation mode state
     // (in-memory only; dropped with the tab).
     private boolean imageMode;
-    private TextView modeToggle; // llm-muse-layout-v1
-    private ScrollView imageScroll;
-    private LinearLayout imageBar;
-    private EditText promptInput;
+    // llm-muse-layout-v1 + llm-seamless-v1:
+    // mode follows the model
+    // picker; image chips live under the model
+    // selector, prompt = chat input/send.
+    private LinearLayout imageControls;
     private EditText negativeInput;
     private TextView[] sizeChips;
     private TextView[] stepsChips;
-    private TextView generateButton;
-    private ImageView resultImage;
-    private TextView imageCaption;
-    private TextView imageError;
     private String imageModel = "comfy";
     private String selectedSize = "832x1216";
     private int selectedSteps = 28;
@@ -369,13 +366,9 @@ final class LlmViewer {
         // pill; each tap opens a confirm dialog.
         pcToggle = toggleButton(true);
         llmToggle = toggleButton(false);
-        modeToggle = modeToggleButton();
         powerRow.addView(pcToggle, weight());
         powerRow.addView(spacer());
         powerRow.addView(llmToggle, weight());
-        powerRow.addView(spacer());
-        powerRow.addView(modeToggle, weight());
-        powerRow.addView(spacer());
         // pc-power-strict-v1: verified PC restart.
         restartButton = tv("PC再起動", 13,
                 INK, true);
@@ -445,6 +438,7 @@ final class LlmViewer {
         modelRow.addView(restartButton, weight());
         root.addView(modelRow);
         renderModelSelector();
+        buildImageControls(root);
 
         scroll = new ScrollView(activity);
         list = new LinearLayout(activity);
@@ -453,9 +447,8 @@ final class LlmViewer {
         scroll.addView(list);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        buildImagePanel(root);
-
         buildAttachRow(root);
+        buildNegativeInput(root);
 
         LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -494,10 +487,14 @@ final class LlmViewer {
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
         sendLp.leftMargin = dp(8);
-        send.setOnClickListener(v -> sendChat());
+        // llm-seamless-v1: one send button;
+        // image model selected = generate.
+        send.setOnClickListener(v -> {
+            if (imageMode) sendImage();
+            else sendChat();
+        });
         bar.addView(send, sendLp);
         root.addView(bar);
-        buildImageBar(root);
 
         root.addView(bottomNav.get());
         // tab-anim-v1: Kakuyomu-style entrance for the
@@ -671,14 +668,23 @@ final class LlmViewer {
     }
 
     private void showModelPicker() {
-        String[][] options = imageMode
-                ? IMAGE_MODELS : MODELS;
-        String[] labels = new String[options.length];
+        // llm-seamless-v1: ONE list - chat model(s)
+        // first, then image models. Picking an image
+        // model switches to image generation in
+        // place; picking Gemma switches back. No
+        // separate mode button, no confirm dialog.
+        int total = MODELS.length
+                + IMAGE_MODELS.length;
+        String[] labels = new String[total];
         int checked = 0;
-        for (int i = 0; i < options.length; i++) {
-            labels[i] = options[i][1];
-            if (options[i][0].equals(
-                    imageMode ? imageModel : model)) {
+        for (int i = 0; i < total; i++) {
+            boolean image = i >= MODELS.length;
+            String[] m = image
+                    ? IMAGE_MODELS[i - MODELS.length]
+                    : MODELS[i];
+            labels[i] = m[1];
+            if (image == imageMode && m[0].equals(
+                    image ? imageModel : model)) {
                 checked = i;
             }
         }
@@ -687,77 +693,51 @@ final class LlmViewer {
                 .setSingleChoiceItems(labels, checked,
                         (dialog, which) -> {
                             dialog.dismiss();
-                            pickModel(options[which][0],
-                                    options[which][1]);
+                            boolean image = which
+                                    >= MODELS.length;
+                            String[] m = image
+                                    ? IMAGE_MODELS[which
+                                            - MODELS.length]
+                                    : MODELS[which];
+                            pickModel(m[0], m[1],
+                                    image);
                         })
                 .setNegativeButton("やめる", null)
                 .show();
     }
 
-    private void pickModel(String value, String label) {
-        if (imageMode) {
-            // llm-lowram3-v1: image model switch is
-            // confirmed and saved on device; stopping
-            // the LLM is confirmed at generation time.
-            if (value.equals(imageModel)) return;
-            new AlertDialog.Builder(activity)
-                    .setMessage(label + "に切り替える？")
-                    .setPositiveButton("切り替える",
-                            (d, w) -> {
-                                imageModel = value;
-                                activity.getSharedPreferences(
-                                        "llm-tab",
-                                        android.content.Context
-                                                .MODE_PRIVATE)
-                                        .edit()
-                                        .putString("imageModel",
-                                                imageModel)
-                                        .apply();
-                                renderModelSelector();
-                                applyImagePreset();
-                                render();
-                            })
-                    .setNegativeButton("やめる", null)
-                    .show();
+    private void pickModel(String value,
+                           String label,
+                           boolean image) {
+        // llm-seamless-v1: reflect immediately.
+        if (image) {
+            imageMode = true;
+            if (!value.equals(imageModel)) {
+                imageModel = value;
+                activity.getSharedPreferences(
+                        "llm-tab",
+                        android.content.Context
+                                .MODE_PRIVATE)
+                        .edit()
+                        .putString("imageModel",
+                                imageModel)
+                        .apply();
+                applyImagePreset();
+            }
+            renderMode();
+            render();
             return;
         }
-        if (value.equals(model)) return;
-        {
-            new AlertDialog.Builder(activity)
-                    .setMessage(label + "に切り替える？")
-                    .setPositiveButton("切り替える", (d, w) -> {
-                        JSONObject before =
-                                snapshotPower();
-                        String beforeModel = model;
-                        model = value;
-                        activity.getSharedPreferences("llm-tab",
-                                android.content.Context.MODE_PRIVATE)
-                                .edit().putString("model", model)
-                                .apply();
-                        renderModelSelector();
-                        // Immediately stop the old model and
-                        // start the new one (bridge job);
-                        // optimistic top-left status until
-                        // the bridge phase posts arrive.
-                        localPending = true;
-                        try {
-                            power.put("phase", "stopping");
-                            power.put("model", model);
-                            power.put("detail",
-                                    "切り替え中");
-                            power.put("ts",
-                                    System.currentTimeMillis());
-                        } catch (Exception ignored) {
-                        }
-                        render();
-                        post("power", "", "switch",
-                                "", null,
-                                optimisticRollback(before,
-                                        beforeModel));
-                    })
-                    .setNegativeButton("やめる", null)
-                    .show();
+        imageMode = false;
+        if (!value.equals(model)) {
+            model = value;
+            activity.getSharedPreferences("llm-tab",
+                    android.content.Context.MODE_PRIVATE)
+                    .edit().putString("model", model)
+                    .apply();
         }
+        renderMode();
+        render();
     }
 
     private String imageModelLabel() {
@@ -1043,33 +1023,6 @@ final class LlmViewer {
     // comes back through R2. In-memory only, no
     // notification / read-aloud, nothing in settings.
 
-    // llm-header2-v1: mode status button; tap opens
-    // a confirm dialog before swapping chat/image.
-    private TextView modeToggleButton() {
-        TextView button = tv("●チャット", 13, INK, true);
-        button.setGravity(Gravity.CENTER);
-        button.setBackground(rounded(BG2, 20));
-        button.setPadding(dp(8), dp(9),
-                dp(8), dp(9));
-        button.setFocusable(false);
-        button.setContentDescription(
-                "チャットと画像生成を切り替え");
-        button.setOnClickListener(v ->
-            new AlertDialog.Builder(activity)
-                .setMessage(imageMode
-                        ? "チャットに切り替える？"
-                        : "画像生成に切り替える？")
-                .setPositiveButton("切り替える",
-                        (d, w) -> {
-                            imageMode = !imageMode;
-                            renderMode();
-                            render();
-                        })
-                .setNegativeButton("やめる", null)
-                .show());
-        return button;
-    }
-
     private EditText imageField(String hint, String desc,
                                 int lines) {
         EditText field = new EditText(activity);
@@ -1082,8 +1035,6 @@ final class LlmViewer {
         field.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_NORMAL
                 | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        // Same IME protection as the chat input: Japanese
-        // hint locale, no autofill, focus only on tap.
         field.setImeHintLocales(
                 android.os.LocaleList
                         .forLanguageTags("ja-JP"));
@@ -1108,34 +1059,24 @@ final class LlmViewer {
         return chip;
     }
 
-    private void buildImagePanel(LinearLayout root) {
-        imageScroll = new ScrollView(activity);
-        LinearLayout panel = new LinearLayout(activity);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(16), dp(4), dp(16), dp(12));
-        promptInput = imageField(
-                "プロンプト（英語タグ推奨）",
-                "画像生成プロンプト", 3);
-        panel.addView(promptInput);
-        negativeInput = imageField(
-                "ネガティブ（任意）",
-                "画像生成ネガティブ", 2);
-        LinearLayout.LayoutParams negLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        negLp.topMargin = dp(8);
-        panel.addView(negativeInput, negLp);
-
+    // llm-seamless-v1: image buttons continue
+    // directly under the model selector.
+    private void buildImageControls(
+            LinearLayout root) {
+        imageControls = new LinearLayout(activity);
+        imageControls.setOrientation(
+                LinearLayout.VERTICAL);
+        imageControls.setPadding(dp(16), 0,
+                dp(16), dp(8));
         sizeRow = new LinearLayout(activity);
-        sizeRow.setOrientation(LinearLayout.HORIZONTAL);
-        sizeRow.setPadding(0, dp(10), 0, 0);
-        panel.addView(sizeRow);
-
+        sizeRow.setOrientation(
+                LinearLayout.HORIZONTAL);
+        imageControls.addView(sizeRow);
         stepsRow = new LinearLayout(activity);
-        stepsRow.setOrientation(LinearLayout.HORIZONTAL);
+        stepsRow.setOrientation(
+                LinearLayout.HORIZONTAL);
         stepsRow.setPadding(0, dp(8), 0, 0);
-        panel.addView(stepsRow);
+        imageControls.addView(stepsRow);
         // llm-attach-v1: img2img change strength,
         // shown only while an image is attached.
         denoiseRow = new LinearLayout(activity);
@@ -1159,71 +1100,37 @@ final class LlmViewer {
                     weight());
         }
         denoiseRow.setVisibility(View.GONE);
-        panel.addView(denoiseRow);
+        imageControls.addView(denoiseRow);
         renderDenoiseChips();
-        // llm-image-preset-v1: chips + defaults for
-        // the saved image model.
         applyImagePreset();
-
-        imageError = tv("", 13, RED, false);
-        imageError.setPadding(0, dp(10), 0, 0);
-        imageError.setVisibility(View.GONE);
-        panel.addView(imageError);
-        resultImage = new ImageView(activity);
-        resultImage.setAdjustViewBounds(true);
-        resultImage.setScaleType(
-                ImageView.ScaleType.FIT_CENTER);
-        resultImage.setBackground(rounded(BG2, 14));
-        resultImage.setContentDescription("生成した画像");
-        resultImage.setVisibility(View.GONE);
-        LinearLayout.LayoutParams imgLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        imgLp.topMargin = dp(12);
-        panel.addView(resultImage, imgLp);
-        imageCaption = tv(
-                "プロンプトを入れて生成してね。",
-                13, GRAY, false);
-        imageCaption.setPadding(0, dp(10), 0, 0);
-        panel.addView(imageCaption);
-        imageScroll.addView(panel);
-        imageScroll.setVisibility(View.GONE);
-        root.addView(imageScroll,
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        0, 1f));
+        imageControls.setVisibility(View.GONE);
+        root.addView(imageControls);
     }
 
-    private void buildImageBar(LinearLayout root) {
-        imageBar = new LinearLayout(activity);
-        imageBar.setOrientation(LinearLayout.HORIZONTAL);
-        imageBar.setPadding(dp(12), dp(8), dp(12), dp(8));
-        imageBar.setBackgroundColor(BG2);
-        generateButton = tv("生成する", 16, INK, true);
-        generateButton.setGravity(Gravity.CENTER);
-        generateButton.setBackground(rounded(BLUE_DARK, 18));
-        generateButton.setPadding(dp(18), dp(12),
-                dp(18), dp(12));
-        generateButton.setFocusable(false);
-        generateButton.setOnClickListener(v -> {
-            if (busy()) return;
-            if (promptInput.getText().toString()
-                    .trim().isEmpty()
-                    && attachBase64.isEmpty()) {
-                Toast.makeText(activity,
-                        "プロンプトを入れてね",
-                        Toast.LENGTH_SHORT).show();
-                return;
-            }
-            // llm-header2-v1: no confirm dialog on
-            // the image generate send button.
-            sendImage();
-        });
-        imageBar.addView(attachButton());
-        imageBar.addView(generateButton, weight());
-        imageBar.setVisibility(View.GONE);
-        root.addView(imageBar);
+    // llm-seamless-v1: NG field above the chat
+    // input bar, red text on a dark-red ground.
+    private void buildNegativeInput(
+            LinearLayout root) {
+        negativeInput = imageField(
+                "ネガティブ（NG・任意）",
+                "画像生成ネガティブ", 1);
+        negativeInput.setTextColor(RED);
+        negativeInput.setHintTextColor(
+                Color.rgb(198, 110, 108));
+        negativeInput.setBackground(rounded(
+                Color.rgb(58, 24, 24), 18));
+        negativeInput.setMaxLines(2);
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams
+                                .MATCH_PARENT,
+                        ViewGroup.LayoutParams
+                                .WRAP_CONTENT);
+        lp.leftMargin = dp(12);
+        lp.rightMargin = dp(12);
+        lp.bottomMargin = dp(8);
+        negativeInput.setVisibility(View.GONE);
+        root.addView(negativeInput, lp);
     }
 
     private void renderImageChips() {
@@ -1246,37 +1153,29 @@ final class LlmViewer {
     }
 
     private void renderMode() {
-        if (modeToggle == null) return;
-        modeToggle.setText(dotLabel(
-                imageMode ? "画像生成" : "チャット",
-                true));
-        modeToggle.setBackground(rounded(BG2, 20));
-        if (scroll != null) {
-            scroll.setVisibility(
-                    imageMode ? View.GONE : View.VISIBLE);
+        // llm-seamless-v1: timeline and input bar
+        // never swap; only the image chips (under
+        // the model name) and NG field appear.
+        if (imageControls != null) {
+            imageControls.setVisibility(imageMode
+                    ? View.VISIBLE : View.GONE);
         }
-        if (imageScroll != null) {
-            imageScroll.setVisibility(
-                    imageMode ? View.VISIBLE : View.GONE);
+        if (negativeInput != null) {
+            negativeInput.setVisibility(imageMode
+                    ? View.VISIBLE : View.GONE);
         }
-        // Hide the chat input bar in image mode.
-        if (input != null
-                && input.getParent() instanceof View) {
-            ((View) input.getParent()).setVisibility(
-                    imageMode ? View.GONE : View.VISIBLE);
-        }
-        if (imageBar != null) {
-            imageBar.setVisibility(
-                    imageMode ? View.VISIBLE : View.GONE);
+        if (input != null && !busy()) {
+            input.setHint(imageMode
+                    ? "プロンプト（英語タグ推奨）"
+                    : "メッセージ");
         }
         renderModelSelector();
         renderAttachRow();
-        updateImagePanel();
     }
 
     private void sendImage() {
         if (busy()) return;
-        String prompt = promptInput.getText().toString()
+        String prompt = input.getText().toString()
                 .trim();
         String attach = attachBase64;
         Bitmap attachBmp = attachBitmap;
@@ -1285,6 +1184,7 @@ final class LlmViewer {
             prompt = "same subject, high quality, "
                     + "detailed";
         }
+        input.setText("");
         clearAttachment();
         // llm-attach-ui-v2: keep the attached image
         // in RAM keyed by the job id so the chat
@@ -1377,46 +1277,6 @@ final class LlmViewer {
         return null;
     }
 
-    private void updateImagePanel() {
-        if (imageCaption == null) return;
-        String caption = "プロンプトを入れて生成してね。";
-        String error = "";
-        for (int i = 0; i < messages.length(); i++) {
-            JSONObject m = messages.optJSONObject(i);
-            if (m == null) continue;
-            if ("image".equals(m.optString("kind", ""))
-                    && "user".equals(
-                            m.optString("role", ""))) {
-                caption = m.optString("text", "");
-                error = "";
-            }
-            if ("system".equals(m.optString("role", ""))) {
-                error = m.optString("text", "");
-            }
-            if (!m.optString("imageId", "").isEmpty()) {
-                error = "";
-            }
-        }
-        if (!caption.equals(imageCaption.getText()
-                .toString())) {
-            imageCaption.setText(caption);
-        }
-        if (imageError != null) {
-            if (!error.equals(imageError.getText()
-                    .toString())) {
-                imageError.setText(error);
-            }
-            imageError.setVisibility(error.isEmpty()
-                    ? View.GONE : View.VISIBLE);
-        }
-        if (resultImage != null && cachedBitmap != null) {
-            if (resultImage.getVisibility()
-                    != View.VISIBLE) {
-                resultImage.setImageBitmap(cachedBitmap);
-                resultImage.setVisibility(View.VISIBLE);
-            }
-        }
-    }
 
     private void maybeFetchImage() {
         // llm-attach-ui-v2: fetch every received
@@ -1481,15 +1341,8 @@ final class LlmViewer {
                                         "imageId", ""))) {
                             cachedImageId = imageId;
                             cachedBitmap = bitmap;
-                            if (resultImage != null) {
-                                resultImage.setImageBitmap(
-                                        bitmap);
-                                resultImage.setVisibility(
-                                        View.VISIBLE);
-                            }
                         }
-                        updateImagePanel();
-                        render();
+                                        render();
                     });
                 } catch (Exception e) {
                     // Keep showing what we have; retry
@@ -1755,35 +1608,8 @@ final class LlmViewer {
                         result.optString("epoch", "");
                 long freshClearGen =
                         result.optLong("clearGen", -1);
-                boolean epochChanged = !freshEpoch.isEmpty()
-                        && !freshEpoch.equals(
-                            viaLocal ? epochLocal
-                                     : epochCloud)
-                        && !(viaLocal ? epochLocal
-                                      : epochCloud).isEmpty();
-                boolean clearAdvanced = freshClearGen >= 0
-                        && clearGenKnown >= 0
-                        && freshClearGen != clearGenKnown;
-                if (epochChanged || clearAdvanced
-                        || (known >= 0
-                            && freshSession != known)) {
-                    messages = new JSONArray();
-                    lastMessagesSignature = null;
-                    cachedImageId = null;
-                    fetchingImageId = null;
-                    cachedBitmap = null;
-                    failedImageKey = null;
-                    carryMessages = null;
-                    carryBitmap = null;
-                    carryImageId = null;
-                    handler.post(() -> {
-                        if (resultImage != null) {
-                            resultImage.setImageBitmap(null);
-                            resultImage.setVisibility(
-                                    View.GONE);
-                        }
-                    });
-                }
+                // llm-keep-log-v1: epoch/session
+                // changes never drop the log.
                 if (viaLocal) {
                     sessionLocal = freshSession;
                     if (!freshEpoch.isEmpty()) {
@@ -2281,7 +2107,9 @@ final class LlmViewer {
         }
         if (denoiseRow != null) {
             denoiseRow.setVisibility(
-                    has ? View.VISIBLE : View.GONE);
+                    has && imageMode
+                            ? View.VISIBLE
+                            : View.GONE);
         }
     }
 
@@ -2455,8 +2283,7 @@ final class LlmViewer {
         // transitional scene disables all controls.
         boolean maint = lockout();
         for (TextView v : new TextView[]{pcToggle,
-                llmToggle, restartButton, modelSelector,
-                modeToggle}) {
+                llmToggle, restartButton, modelSelector}) {
             if (v != null) {
                 v.setEnabled(!maint);
                 v.setAlpha(maint ? 0.45f : 1f);
@@ -2482,7 +2309,9 @@ final class LlmViewer {
         String busyState = maint
                 ? "lockout:" + lockoutLabel()
                 : !busy ? "idle"
-                : chatSending ? "sending" : "thinking";
+                : chatSending ? "sending"
+                : busy ? "thinking"
+                : imageMode ? "image" : "chat";
         // Touch the input only on a busy transition: poking
         // enabled/hint on every 1.5s poll churns the IME
         // connection and flips Japanese to alphabetic.
@@ -2495,22 +2324,16 @@ final class LlmViewer {
                         ? lockoutLabel()
                         : chatSending ? "送信中"
                         : busy ? "思考中"
-                        : "メッセージ");
+                        : imageMode
+                            ? "プロンプト（英語タグ推奨）"
+                            : "メッセージ");
             }
             if (sendButton != null) {
                 sendButton.setEnabled(!busy);
                 sendButton.setAlpha(busy ? 0.45f : 1f);
             }
-            // llm-image-gen-v1: same transition-only
-            // toggling for the image fields (IME churn).
-            if (generateButton != null) {
-                generateButton.setEnabled(!busy);
-                generateButton.setAlpha(busy ? 0.45f : 1f);
-            }
-            if (promptInput != null) {
-                promptInput.setEnabled(!busy);
-                promptInput.setAlpha(busy ? 0.45f : 1f);
-            }
+            // llm-seamless-v1: NG field follows
+            // the same transition-only toggling.
             if (negativeInput != null) {
                 negativeInput.setEnabled(!busy);
                 negativeInput.setAlpha(busy ? 0.45f : 1f);
@@ -2523,7 +2346,6 @@ final class LlmViewer {
         // Rebuild bubbles only when messages actually
         // change; rebuilding every poll also recreated
         // focusable selectable views under the IME.
-        updateImagePanel();
         // llm-send-state-v1: label flip must rebuild.
         String signature = messages.toString()
                 + "|" + chatSending + "|" + chatThinking

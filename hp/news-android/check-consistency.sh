@@ -327,6 +327,8 @@ check "sync strict cloud drain" "cloudCheckCounter" FelisInbox.java present
 check "llm avatar header" "llm-avatar-header-v1" LlmViewer.java present
 check "llm muse layout" "llm-muse-layout-v1" LlmViewer.java present
 check "llm header2" "llm-header2-v1" LlmViewer.java present
+check "llm seamless" "llm-seamless-v1" LlmViewer.java present
+check "llm seamless no mode button" "modeToggleButton" LlmViewer.java absent
 check "tab anim main" "tab-anim-v1" MainActivity.java present
 check "tab anim llm" "tab-anim-v1" LlmViewer.java present
 check "llm senderr rollback" "llm-senderr-rollback-v1" LlmViewer.java present

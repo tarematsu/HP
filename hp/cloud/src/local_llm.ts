@@ -472,28 +472,8 @@ export async function receiveLocalLlm(
     }
     const existing = state.messages.find(m => m.id === id);
     if (existing) return existing;
-    // llm-session-log-v2: restart (llm-on, model
-    // switch, legacy power on) clears the session log
-    // keeping only this command row; pc-on alone does
-    // not start the LLM, so it does not clear. Power
-    // off clears when the off job completes (below),
-    // so the log stays while still running.
-    if (kind === "power"
-        && (action === "on" || action === "llm-on"
-            || action === "switch")) {
-      // llm-image-gen-v1: a fresh session also drops
-      // the previous session's generated images.
-      for (const m of state.messages) {
-        if (m.imageId) droppedImages.add(m.imageId);
-        if (m.attachId) {
-          droppedImages.add("attach:" + m.attachId);
-        }
-      }
-      state.messages = [];
-      state.session++;
-      state.clearGen++;
-      state.clearTs = Date.now();
-    }
+    // llm-keep-log-v1: starts/switches keep
+    // the whole log.
     return append(state, {
       id, role: "user", kind, text: label,
       status: "pending", model,
@@ -700,44 +680,7 @@ export async function receiveLocalLlmJob(
       state.selectedImageModel =
         body.selectedImageModel.slice(0, 64);
     }
-    if (clearExceptId
-        && !(clearGenIn > 0
-          && clearGenIn <= state.clearGen)) {
-      // Keep the current prompt and anything queued
-      // after it; delete only the previous session.
-      const target = state.messages.find(
-        m => m.id === clearExceptId);
-      for (const m of state.messages) {
-        if (m.imageId && m.id !== clearExceptId
-            && !(target !== undefined
-              && m.status === "pending"
-              && m.seq > target.seq)) {
-          droppedImages.add(m.imageId);
-        }
-        if (m.attachId && m.id !== clearExceptId
-            && !(target !== undefined
-              && m.status === "pending"
-              && m.seq > target.seq)) {
-          droppedImages.add("attach:" + m.attachId);
-        }
-      }
-      state.messages = state.messages.filter(m =>
-        m.id === clearExceptId
-        || (target !== undefined
-          && m.status === "pending"
-          && m.seq > target.seq)
-        // sync-strict-v1: rows posted after the LAN
-        // clear moment are a newer session; a late
-        // sentinel must never delete them.
-        || (clearTsIn > 0 && m.ts > clearTsIn));
-      state.session++;
-      if (clearGenIn > state.clearGen) {
-        state.clearGen = clearGenIn;
-      } else {
-        state.clearGen++;
-      }
-      if (clearTsIn > 0) state.clearTs = clearTsIn;
-    }
+    // llm-keep-log-v1: clear sentinel ignored.
     if (!id) return { ok: true };
     const target = state.messages.find(m => m.id === id);
     if (!target) return { ok: false };
@@ -763,27 +706,7 @@ export async function receiveLocalLlmJob(
           ? { genMs, genTokens } : {}),
       });
     }
-    // llm-session-log-v2: power off completed: the
-    // whole session log (rows + images) is deleted.
-    // sync-strict-v1: clear only on success; a failed
-    // off/restart keeps its error row visible.
-    if (!error && target.kind === "power"
-        && (target.action === "off"
-            || target.action === "pc-off"
-            || target.action === "pc-restart"
-            || target.action === "llm-off")) {
-      for (const m of state.messages) {
-        if (m.imageId) droppedImages.add(m.imageId);
-        if (m.attachId) {
-          droppedImages.add("attach:" + m.attachId);
-        }
-      }
-      state.messages = [];
-      state.session++;
-      state.clearGen++;
-      state.clearTs = Date.now();
-      return { ok: true };
-    }
+    // llm-keep-log-v1: off/restart keeps log.
     // llm-image-gen-v1: retention is minimal — only
     // the newest few generated images stay in R2.
     const withImages = state.messages

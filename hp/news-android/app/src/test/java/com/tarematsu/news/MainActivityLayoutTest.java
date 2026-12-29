@@ -666,7 +666,8 @@ public class MainActivityLayoutTest {
                 statuses.size());
         assertNotNull("avatar name missing",
                 findText(activity, "フェリス"));
-        assertNotNull("single mode button missing",
+        // llm-seamless-v1: no mode button.
+        assertNull("mode button must be gone",
                 findText(activity, "●チャット"));
         // llm-power-toggle-v1: PC and LLM are separate
         // single toggle buttons; when on, each becomes
@@ -965,30 +966,33 @@ public class MainActivityLayoutTest {
         ((View) icon.getParent()).performClick();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        TextView imageChip = findText(activity, "●チャット");
-        assertNotNull("image mode chip missing", imageChip);
-        // llm-muse-layout-v1: ONE header button swaps
-        // chat/image; model selector stays below.
+        // llm-seamless-v1: no mode button; picking
+        // an image model in the unified picker
+        // switches in place.
+        assertNull(findText(activity, "●チャット"));
         android.view.View selector = findByDescription(
                 activity, "モデル選択");
         assertNotNull("model selector missing", selector);
-        assertNotNull("single mode button reads chat",
-                findText(activity, "●チャット"));
         assertTrue("selector shows current model",
                 ((TextView) selector).getText().toString()
                         .startsWith("モデル: "));
-        imageChip.performClick();
+        selector.performClick();
         shadowOf(Looper.getMainLooper()).idle();
-        org.robolectric.shadows.ShadowAlertDialog
-                .getLatestAlertDialog().getButton(
-                        android.app.AlertDialog
-                                .BUTTON_POSITIVE)
-                .performClick();
+        android.widget.ListView pickerList =
+                org.robolectric.shadows
+                        .ShadowAlertDialog
+                        .getLatestAlertDialog()
+                        .getListView();
+        assertEquals("gemma + four image models", 5,
+                pickerList.getCount());
+        pickerList.getOnItemClickListener()
+                .onItemClick(pickerList, null, 1, 1);
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
+        // llm-seamless-v1: prompt is the chat input.
         android.widget.EditText prompt =
                 (android.widget.EditText) findByDescription(
-                        activity, "画像生成プロンプト");
+                        activity, "ローカルAIにメッセージ");
         assertNotNull("prompt field missing", prompt);
         assertNotNull("negative field missing",
                 findByDescription(
@@ -998,8 +1002,10 @@ public class MainActivityLayoutTest {
                         activity, "サイズ 832x1216"));
         assertNotNull("steps chip missing",
                 findText(activity, "28ステップ"));
-        assertNotNull("generate button missing",
+        assertNull("generate button must be gone",
                 findText(activity, "生成する"));
+        assertNotNull("send button missing",
+                findByDescription(activity, "送信"));
         assertEquals("ja", prompt.getImeHintLocales()
                 .get(0).getLanguage());
         assertTrue(prompt.requestFocus());
@@ -1016,18 +1022,18 @@ public class MainActivityLayoutTest {
                 statuses);
         assertEquals("status line must be single", 1,
                 statuses.size());
-        TextView chatChip = findText(activity, "●画像生成");
-        assertNotNull(chatChip);
-        chatChip.performClick();
+        // llm-seamless-v1: picking Gemma returns.
+        selector.performClick();
         shadowOf(Looper.getMainLooper()).idle();
-        org.robolectric.shadows.ShadowAlertDialog
-                .getLatestAlertDialog().getButton(
-                        android.app.AlertDialog
-                                .BUTTON_POSITIVE)
-                .performClick();
+        android.widget.ListView backList =
+                org.robolectric.shadows
+                        .ShadowAlertDialog
+                        .getLatestAlertDialog()
+                        .getListView();
+        backList.getOnItemClickListener()
+                .onItemClick(backList, null, 0, 0);
         shadowOf(Looper.getMainLooper()).idle();
-        assertNotNull("mode button back to chat",
-                findText(activity, "●チャット"));
+        assertNull(findText(activity, "●画像生成"));
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertNotNull("chat input missing after return",
@@ -1052,19 +1058,21 @@ public class MainActivityLayoutTest {
         ((View) icon.getParent()).performClick();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        TextView imageChip = findText(activity, "●チャット");
-        assertNotNull(imageChip);
-        imageChip.performClick();
-        shadowOf(Looper.getMainLooper()).idle();
-        org.robolectric.shadows.ShadowAlertDialog
-                .getLatestAlertDialog().getButton(
-                        android.app.AlertDialog
-                                .BUTTON_POSITIVE)
-                .performClick();
-        shadowOf(Looper.getMainLooper()).idle();
-        layout(activity);
+        // llm-seamless-v1: enter image mode by
+        // picking NoobAI in the unified picker.
         TextView selector = (TextView) findByDescription(
                 activity, "モデル選択");
+        selector.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        android.widget.ListView enterList =
+                org.robolectric.shadows
+                        .ShadowAlertDialog
+                        .getLatestAlertDialog()
+                        .getListView();
+        enterList.getOnItemClickListener()
+                .onItemClick(enterList, null, 1, 1);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
         assertNotNull(selector);
         assertTrue("default is NoobAI: "
                         + selector.getText(),
@@ -1078,27 +1086,20 @@ public class MainActivityLayoutTest {
         assertNotNull("model picker missing", picker);
         android.widget.ListView list =
                 picker.getListView();
-        assertEquals("four image models", 4,
+        assertEquals("gemma + four image models", 5,
                 list.getCount());
-        assertTrue(list.getAdapter().getItem(1)
-                .toString()
-                .contains("Realistic Vision V5.1"));
         assertTrue(list.getAdapter().getItem(2)
                 .toString()
-                .contains("CyberRealistic V9"));
+                .contains("Realistic Vision V5.1"));
         assertTrue(list.getAdapter().getItem(3)
                 .toString()
+                .contains("CyberRealistic V9"));
+        assertTrue(list.getAdapter().getItem(4)
+                .toString()
                 .contains("Chroma1-HD Q4"));
+        // llm-seamless-v1: no confirm, immediate.
         list.getOnItemClickListener().onItemClick(
-                list, null, 3, 3);
-        shadowOf(Looper.getMainLooper()).idle();
-        android.app.AlertDialog confirm =
-                org.robolectric.shadows.ShadowAlertDialog
-                        .getLatestAlertDialog();
-        assertNotNull("switch confirm missing", confirm);
-        confirm.getButton(
-                android.app.AlertDialog.BUTTON_POSITIVE)
-                .performClick();
+                list, null, 4, 4);
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertTrue("selector shows Chroma: "
