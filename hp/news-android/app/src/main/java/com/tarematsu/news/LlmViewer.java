@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -80,6 +81,14 @@ final class LlmViewer {
     private JSONObject power = new JSONObject();
     private LinearLayout list;
     private ScrollView scroll;
+    // llm-pullrefresh-v1: pull-to-refresh state.
+    private android.widget.FrameLayout pullArea;
+    private LinearLayout pullIndicator;
+    private TextView pullSpinner;
+    private TextView pullLabel;
+    private boolean pullRefreshing;
+    private boolean forceFetchPending;
+    private boolean pullSpinRunning;
     private TextView statusLine;
     private TextView sendButton;
     private boolean localPending;
@@ -358,6 +367,7 @@ final class LlmViewer {
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         Gravity.CENTER_HORIZONTAL));
+        attachHeaderPull(header);
         root.addView(header);
         LinearLayout powerRow = new LinearLayout(activity);
         powerRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -449,7 +459,34 @@ final class LlmViewer {
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(12), dp(4), dp(12), dp(12));
         scroll.addView(list);
-        root.addView(scroll, new LinearLayout.LayoutParams(
+        // llm-pullrefresh-v1: indicator overlay above
+        // the chat list, same look as ニュース/カクヨム.
+        pullArea = new android.widget.FrameLayout(activity);
+        pullArea.addView(scroll,
+                new android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+        pullIndicator = new LinearLayout(activity);
+        pullIndicator.setOrientation(LinearLayout.HORIZONTAL);
+        pullIndicator.setGravity(Gravity.CENTER);
+        pullIndicator.setBackgroundColor(BG2);
+        pullSpinner = tv("↻", 20, BLUE, true);
+        pullSpinner.setGravity(Gravity.CENTER);
+        pullSpinner.setContentDescription("更新アニメーション");
+        pullIndicator.addView(pullSpinner,
+                new LinearLayout.LayoutParams(dp(28), dp(28)));
+        pullLabel = tv("引っ張って更新", 13, BLUE, true);
+        pullLabel.setGravity(Gravity.CENTER);
+        pullIndicator.addView(pullLabel);
+        pullIndicator.setVisibility(View.GONE);
+        pullIndicator.setTranslationY(-dp(48));
+        android.widget.FrameLayout.LayoutParams pullLp =
+                new android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(48));
+        pullLp.gravity = Gravity.TOP;
+        pullArea.addView(pullIndicator, pullLp);
+        root.addView(pullArea, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         buildAttachRow(root);
         buildNegativeInput(root);
@@ -1610,11 +1647,15 @@ final class LlmViewer {
             if (statusLine != null) {
                 statusLine.setText("● ペアリングが必要です");
             }
+            endPullRefresh();
             return;
         }
         // sync-strict-v1: coalesce polls; a slow route
         // never queues stale fetches ahead of sends.
         if (!fetchInFlight.compareAndSet(false, true)) {
+            // llm-pullrefresh-v1: a forced refresh is
+            // queued, never dropped behind a poll.
+            if (pullRefreshing) forceFetchPending = true;
             return;
         }
         executor.execute(() -> {
@@ -1757,6 +1798,126 @@ final class LlmViewer {
                 // Next poll retries; keep showing last state.
             } finally {
                 fetchInFlight.set(false);
+                handler.post(() -> {
+                    if (forceFetchPending) {
+                        forceFetchPending = false;
+                        fetch();
+                    } else {
+                        endPullRefresh();
+                    }
+                });
+            }
+        });
+    }
+
+    // llm-pullrefresh-v1: forced status refresh.
+    // Unlike the 1.5s poll this also clears the LAN
+    // circuit breaker (bridge retried immediately,
+    // not after its 30s backoff) and posts a watch
+    // heartbeat so the bridge re-probes PC/LLM now.
+    private void forceRefreshStatus() {
+        if (!open) return;
+        pullRefreshing = true;
+        showPullIndicator(dp(48), true);
+        LocalDirect.markUp();
+        postWatch();
+        handler.removeCallbacks(poll);
+        handler.postDelayed(poll, 1500);
+        fetch();
+    }
+
+    private void showPullIndicator(float offset,
+                                   boolean refreshing) {
+        if (pullIndicator == null) return;
+        pullIndicator.animate().cancel();
+        pullIndicator.setVisibility(View.VISIBLE);
+        pullIndicator.setTranslationY(offset - dp(48));
+        boolean armed = offset >= dp(56);
+        pullLabel.setText(refreshing ? "更新中…"
+                : armed ? "離して更新" : "引っ張って更新");
+        if (refreshing) {
+            if (!pullSpinRunning) {
+                pullSpinRunning = true;
+                pullSpinner.setRotation(0);
+                pullSpinner.animate().rotationBy(3600f)
+                        .setDuration(7000)
+                        .setInterpolator(
+                                new android.view.animation
+                                        .LinearInterpolator())
+                        .withEndAction(() -> {
+                            pullSpinRunning = false;
+                            if (pullRefreshing) {
+                                showPullIndicator(
+                                        dp(48), true);
+                            }
+                        }).start();
+            }
+        } else {
+            pullSpinner.animate().cancel();
+            float progress = Math.min(1f,
+                    offset / (float) dp(56));
+            pullSpinner.setRotation(progress * 270f);
+        }
+    }
+
+    private void endPullRefresh() {
+        if (!pullRefreshing && pullIndicator == null) return;
+        pullRefreshing = false;
+        pullSpinRunning = false;
+        if (scroll != null) {
+            scroll.animate().translationY(0)
+                    .setDuration(180).start();
+        }
+        if (pullIndicator != null) {
+            pullSpinner.animate().cancel();
+            pullIndicator.animate()
+                    .translationY(-dp(48))
+                    .setDuration(180)
+                    .withEndAction(() ->
+                            pullIndicator.setVisibility(
+                                    View.GONE))
+                    .start();
+        }
+    }
+
+    // Dragging down on the fixed header (top area)
+    // forces a refresh. The chat list is untouched,
+    // so scrolling back through the log always
+    // works. Buttons keep their taps; only
+    // unconsumed header touches land here.
+    private void attachHeaderPull(View header) {
+        final float[] start = new float[2];
+        final boolean[] armed = new boolean[1];
+        header.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    start[0] = e.getX();
+                    start[1] = e.getY();
+                    armed[0] = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float dy = e.getY() - start[1];
+                    float dx = e.getX() - start[0];
+                    if (dy > dp(10)
+                            && dy >= Math.abs(dx) * 0.6f) {
+                        armed[0] = dy * 0.6f >= dp(56);
+                        showPullIndicator(
+                                Math.min(dp(96), dy * 0.6f),
+                                false);
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (armed[0]) {
+                        forceRefreshStatus();
+                    } else if (!pullRefreshing) {
+                        endPullRefresh();
+                    }
+                    armed[0] = false;
+                    return true;
+                default:
+                    return false;
             }
         });
     }
