@@ -421,15 +421,18 @@ export async function receiveLocalLlm(
         { status: 400 });
     }
   }
-  // llm-image-gen-v1: validated generation parameters;
-  // anything off-list falls back to a safe SDXL size.
-  const sizeKey = `${body.width}x${body.height}`;
-  const sizeParts = IMAGE_SIZES.has(sizeKey)
-    ? sizeKey.split("x").map(Number) : [1024, 1024];
-  const imgWidth = sizeParts[0] ?? 1024;
-  const imgHeight = sizeParts[1] ?? 1024;
-  const imgSteps = Math.min(50, Math.max(10,
-    Math.round(Number(body.steps) || 30)));
+  // llm-imgparams-v1: free resolution/steps,
+  // clamped to a safe envelope (multiples of 8,
+  // 256..2048, steps 1..100).
+  const clampDim = (v: unknown, fallback: number) => {
+    const n = Math.round(Number(v) || fallback);
+    return Math.max(256, Math.min(2048,
+      Math.round(n / 8) * 8));
+  };
+  const imgWidth = clampDim(body.width, 1024);
+  const imgHeight = clampDim(body.height, 1024);
+  const imgSteps = Math.min(100, Math.max(1,
+    Math.round(Number(body.steps) || 28)));
   const negative = typeof body.negative === "string"
     ? body.negative.trim().slice(0, 2000) : "";
   // llm-moss-only-v1: image generation is

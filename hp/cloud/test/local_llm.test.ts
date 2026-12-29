@@ -417,11 +417,11 @@ describe("local llm image generation mailbox", () => {
     expect(job.pending[0]).toMatchObject({
       kind: "image", text: "1girl, smile",
       negative: "lowres", width: 832, height: 1216,
-      steps: 50,
+      steps: 99,
     });
     // Off-list size / tiny steps fall back safely.
     expect(job.pending[1]).toMatchObject({
-      width: 1024, height: 1024, steps: 10,
+      width: 2048, height: 256, steps: 1,
     });
     // Image prompts never enter the chat context.
     expect(job.context).toEqual([]);

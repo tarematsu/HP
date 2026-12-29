@@ -1068,9 +1068,9 @@ public class MainActivityLayoutTest {
                         activity, "画像生成ネガティブ"));
         assertNotNull("size chip missing",
                 findByDescription(
-                        activity, "サイズ 1024x1024"));
+                        activity, "解像度を選ぶ"));
         assertNotNull("steps chip missing",
-                findText(activity, "30ステップ"));
+                findText(activity, "ステップ 30 ▾"));
         assertNull("generate button must be gone",
                 findText(activity, "生成する"));
         assertNotNull("send button missing",
@@ -1153,10 +1153,10 @@ public class MainActivityLayoutTest {
         // llm-image-preset-v1: MOSS preset chips
         // (24/30/36 steps, square 1024x1024).
         assertNotNull("moss steps preset",
-                findText(activity, "30ステップ"));
+                findText(activity, "ステップ 30 ▾"));
         assertNotNull("moss size preset",
                 findText(activity,
-                        "正方形\n1024x1024"));
+                        "解像度 1024×1024 ▾"));
         assertEquals("choice saved on device",
                 "moss-image",
                 activity.getSharedPreferences("llm-tab",

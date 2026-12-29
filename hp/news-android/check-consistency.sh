@@ -327,6 +327,7 @@ check "llm speed bubble" "llm-speed-bubble-v1" LlmViewer.java present
 check "llm image nobubble" "llm-image-nobubble-v1" LlmViewer.java present
 check "llm imgfix retry" "llm-imgfix-v1" LlmViewer.java present
 check "llm img fullscreen" "llm-imgfull-v1" LlmViewer.java present
+check "llm imgparams dialog" "llm-imgparams-v1" LlmViewer.java present
 check "manga clean inject" "MANGA_CLEAN_JS" XxxPlayer.java present
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present

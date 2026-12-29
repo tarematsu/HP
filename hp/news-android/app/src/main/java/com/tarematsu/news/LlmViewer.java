@@ -430,6 +430,12 @@ final class LlmViewer {
         if (!knownImageModel) {
             imageModel = "moss-image";
         }
+        // llm-imgparams-v1: restore image mode (and
+        // with it the saved resolution/steps).
+        imageMode = activity.getSharedPreferences(
+                "llm-tab",
+                android.content.Context.MODE_PRIVATE)
+                .getBoolean("imageMode", false);
         // llm-norestart-v1: no PC restart button.
         // llm-row-v1: model selector fills the rest
         // of the PC / LLM row.
@@ -731,6 +737,11 @@ final class LlmViewer {
                            String label,
                            boolean image) {
         // llm-seamless-v1: reflect immediately.
+        // llm-imgparams-v1: mode survives relaunch.
+        activity.getSharedPreferences("llm-tab",
+                android.content.Context.MODE_PRIVATE)
+                .edit().putBoolean("imageMode", image)
+                .apply();
         if (image) {
             imageMode = true;
             // llm-moss-only-v1: always persist
@@ -797,51 +808,159 @@ final class LlmViewer {
                 selectedSteps = 30;
                 break;
         }
+        // llm-imgparams-v1: saved free choice wins
+        // over the preset, across launches.
+        loadImageParams();
         rebuildImageChips();
+    }
+
+    // llm-imgparams-v1: free resolution / steps
+    // dialog; saved per image model and reused on
+    // the next launch.
+    private void saveImageParams() {
+        activity.getSharedPreferences("llm-tab",
+                android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putString("imgSize_" + imageModel,
+                        selectedSize)
+                .putInt("imgSteps_" + imageModel,
+                        selectedSteps)
+                .apply();
+    }
+
+    private void loadImageParams() {
+        android.content.SharedPreferences prefs =
+                activity.getSharedPreferences(
+                        "llm-tab",
+                        android.content.Context
+                                .MODE_PRIVATE);
+        String size = prefs.getString(
+                "imgSize_" + imageModel, "");
+        if (size != null && size.matches(
+                "\\d+x\\d+")) {
+            selectedSize = size;
+        }
+        int steps = prefs.getInt(
+                "imgSteps_" + imageModel, 0);
+        if (steps >= 1 && steps <= 100) {
+            selectedSteps = steps;
+        }
+    }
+
+    private EditText numberField(String label,
+                                 int value) {
+        EditText field = new EditText(activity);
+        field.setText(String.valueOf(value));
+        field.setHint(label);
+        field.setContentDescription(label);
+        field.setInputType(
+                InputType.TYPE_CLASS_NUMBER);
+        field.setSelectAllOnFocus(true);
+        return field;
+    }
+
+    private int parseClamped(EditText field, int fallback,
+                             int min, int max,
+                             boolean multipleOf8) {
+        int value;
+        try {
+            value = Integer.parseInt(field.getText()
+                    .toString().trim());
+        } catch (Exception e) {
+            value = fallback;
+        }
+        value = Math.max(min, Math.min(max, value));
+        if (multipleOf8) {
+            value = Math.max(min,
+                    Math.round(value / 8f) * 8);
+        }
+        return value;
+    }
+
+    private void showImageParamsDialog() {
+        String[] wh = selectedSize.split("x");
+        int curW = 832;
+        int curH = 1216;
+        try {
+            curW = Integer.parseInt(wh[0]);
+            curH = Integer.parseInt(wh[1]);
+        } catch (Exception ignored) {
+        }
+        final int fallbackW = curW;
+        final int fallbackH = curH;
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText widthField = numberField("幅", curW);
+        EditText heightField = numberField("高さ", curH);
+        EditText stepsField = numberField(
+                "ステップ", selectedSteps);
+        box.addView(tv("幅（8の倍数・256〜2048）",
+                13, GRAY, false));
+        box.addView(widthField);
+        box.addView(tv("高さ（8の倍数・256〜2048）",
+                13, GRAY, false));
+        box.addView(heightField);
+        box.addView(tv("ステップ（1〜100）",
+                13, GRAY, false));
+        box.addView(stepsField);
+        // Preset shortcuts fill the fields.
+        LinearLayout presets = new LinearLayout(
+                activity);
+        presets.setOrientation(
+                LinearLayout.HORIZONTAL);
+        presets.setPadding(0, dp(10), 0, 0);
+        for (String value : imageSizeValues) {
+            TextView chip = optionChip(value, () -> {
+                String[] p = value.split("x");
+                widthField.setText(p[0]);
+                heightField.setText(p[1]);
+            });
+            presets.addView(chip, weight());
+            presets.addView(spacer());
+        }
+        box.addView(presets);
+        new AlertDialog.Builder(activity)
+                .setTitle("解像度・ステップ")
+                .setView(box)
+                .setPositiveButton("保存", (dialog, w) -> {
+                    int width = parseClamped(
+                            widthField, fallbackW,
+                            256, 2048, true);
+                    int height = parseClamped(
+                            heightField, fallbackH,
+                            256, 2048, true);
+                    selectedSize = width + "x" + height;
+                    selectedSteps = parseClamped(
+                            stepsField, selectedSteps,
+                            1, 100, false);
+                    saveImageParams();
+                    renderImageChips();
+                })
+                .setNegativeButton("やめる", null)
+                .show();
     }
 
     private void rebuildImageChips() {
         if (sizeRow == null || stepsRow == null) {
             return;
         }
-        String[] names = {"正方形", "縦長", "横長"};
-        // Chip order is square/portrait/landscape;
-        // label by aspect.
+        // llm-imgparams-v1: one button per row, both
+        // open the free resolution/steps dialog.
         sizeRow.removeAllViews();
-        sizeChips = new TextView[
-                imageSizeValues.length];
-        for (int i = 0; i < imageSizeValues.length;
-                i++) {
-            String value = imageSizeValues[i];
-            String[] wh = value.split("x");
-            int w = Integer.parseInt(wh[0]);
-            int h = Integer.parseInt(wh[1]);
-            String name = w == h ? names[0]
-                    : h > w ? names[1] : names[2];
-            sizeChips[i] = optionChip(
-                    name + "\n" + value, () -> {
-                        selectedSize = value;
-                        renderImageChips();
-                    });
-            sizeChips[i].setContentDescription(
-                    "サイズ " + value);
-            if (i > 0) sizeRow.addView(spacer());
-            sizeRow.addView(sizeChips[i], weight());
-        }
+        sizeChips = new TextView[1];
+        sizeChips[0] = optionChip("", () ->
+                showImageParamsDialog());
+        sizeChips[0].setContentDescription(
+                "解像度を選ぶ");
+        sizeRow.addView(sizeChips[0], weight());
         stepsRow.removeAllViews();
-        stepsChips = new TextView[
-                imageStepValues.length];
-        for (int i = 0; i < imageStepValues.length;
-                i++) {
-            int value = imageStepValues[i];
-            stepsChips[i] = optionChip(
-                    value + "ステップ", () -> {
-                        selectedSteps = value;
-                        renderImageChips();
-                    });
-            if (i > 0) stepsRow.addView(spacer());
-            stepsRow.addView(stepsChips[i], weight());
-        }
+        stepsChips = new TextView[1];
+        stepsChips[0] = optionChip("", () ->
+                showImageParamsDialog());
+        stepsChips[0].setContentDescription(
+                "ステップを選ぶ");
+        stepsRow.addView(stepsChips[0], weight());
         renderImageChips();
     }
 
@@ -1174,21 +1293,23 @@ final class LlmViewer {
     }
 
     private void renderImageChips() {
-        String[] values = imageSizeValues;
-        if (sizeChips != null) {
-            for (int i = 0; i < sizeChips.length; i++) {
-                sizeChips[i].setBackground(rounded(
-                        values[i].equals(selectedSize)
-                                ? BLUE_DARK : BG2, 14));
-            }
+        // llm-imgparams-v1: buttons show the current
+        // free choice; tap opens the dialog.
+        if (sizeChips != null && sizeChips.length > 0
+                && sizeChips[0] != null) {
+            sizeChips[0].setText("解像度 "
+                    + selectedSize.replace("x", "×")
+                    + " ▾");
+            sizeChips[0].setBackground(
+                    rounded(BG2, 14));
         }
-        int[] steps = imageStepValues;
-        if (stepsChips != null) {
-            for (int i = 0; i < stepsChips.length; i++) {
-                stepsChips[i].setBackground(rounded(
-                        steps[i] == selectedSteps
-                                ? BLUE_DARK : BG2, 14));
-            }
+        if (stepsChips != null
+                && stepsChips.length > 0
+                && stepsChips[0] != null) {
+            stepsChips[0].setText("ステップ "
+                    + selectedSteps + " ▾");
+            stepsChips[0].setBackground(
+                    rounded(BG2, 14));
         }
     }
 
