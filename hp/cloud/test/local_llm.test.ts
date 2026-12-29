@@ -44,6 +44,7 @@ describe("local llm mailbox", () => {
     expect(job.pending.map(m => m.id)).toEqual(["c1"]);
     await receiveLocalLlmJob(post({
       id: "c1", answer: "やあ、ゆうき",
+      genStats: { ms: 3200, tokens: 186 },
       power: { pc: "on", llm: "on", detail: "", ts: 1,
         phase: "responding", model: "qwen" },
     }), env);
@@ -55,12 +56,16 @@ describe("local llm mailbox", () => {
       new Request("https://example.test/v1/local-llm?after=0"),
       env)).json() as {
         messages: Array<{ role: string; text: string;
-          status?: string }>;
+          status?: string; genMs?: number;
+          genTokens?: number }>;
         power: { pc: string; llm: string };
       };
     expect(all.messages.map(m => m.text))
       .toEqual(["やあ", "やあ、ゆうき"]);
     expect(all.messages[0]?.status).toBe("done");
+    // llm-speed-bubble-v1
+    expect(all.messages[1]).toMatchObject({
+      genMs: 3200, genTokens: 186 });
     expect(all.power).toMatchObject({
       pc: "on", llm: "on", phase: "responding",
       model: "" });

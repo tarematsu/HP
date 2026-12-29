@@ -1785,6 +1785,35 @@ final class LlmViewer {
                 row.addView(sending, slp);
             }
             row.addView(bubble, lp);
+            // llm-speed-bubble-v1: generation time /
+            // speed right of the assistant bubble,
+            // bottom aligned like the sending label.
+            long genMs = m.optLong("genMs", 0);
+            if (!mine && !system && genMs > 0) {
+                long genTokens = m.optLong(
+                        "genTokens", 0);
+                String label = "思考"
+                        + String.format(
+                            java.util.Locale.US, "%.1f",
+                            genMs / 1000.0) + "秒";
+                if (genTokens > 0) {
+                    label += "\n" + Math.round(
+                            genTokens * 1000.0 / genMs)
+                            + " tok/s";
+                }
+                TextView speed = tv(label, 11, GRAY,
+                        false);
+                LinearLayout.LayoutParams vlp =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT,
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT);
+                vlp.topMargin = dp(6);
+                vlp.leftMargin = dp(6);
+                vlp.gravity = Gravity.BOTTOM;
+                row.addView(speed, vlp);
+            }
             list.addView(row);
         }
         // Never fullScroll(FOCUS_DOWN): it hands focus

@@ -82,6 +82,10 @@ export interface LocalLlmMessage {
   steps?: number;
   imageModel?: string;
   imageId?: string;
+  // llm-speed-bubble-v1: generation wall time /
+  // completion tokens for the bubble-side label.
+  genMs?: number;
+  genTokens?: number;
   text: string;
   ts: number;
   status?: "pending" | "done" | "error";
@@ -467,6 +471,19 @@ export async function receiveLocalLlmJob(
   const id = typeof body.id === "string" ? body.id : "";
   const answer = typeof body.answer === "string"
     ? body.answer.trim().slice(0, MAX_TEXT_CHARS * 2) : "";
+  // llm-speed-bubble-v1: bridge-measured stats,
+  // clamped; anything else is dropped.
+  const rawStats = (body.genStats
+      && typeof body.genStats === "object")
+    ? body.genStats as Record<string, unknown> : null;
+  const genMs = rawStats
+      && Number.isFinite(Number(rawStats.ms))
+    ? Math.min(3600000, Math.max(0,
+        Math.round(Number(rawStats.ms)))) : 0;
+  const genTokens = rawStats
+      && Number.isFinite(Number(rawStats.tokens))
+    ? Math.min(100000, Math.max(0,
+        Math.round(Number(rawStats.tokens)))) : 0;
   const error = typeof body.error === "string"
     ? sanitizeLlmError(body.error.trim()) : "";
   const power = body.power !== undefined
@@ -555,6 +572,8 @@ export async function receiveLocalLlmJob(
         text: text || "画像ができたよ",
         ...(storedImageId && !error
           ? { imageId: storedImageId } : {}),
+        ...(genMs > 0 && !error
+          ? { genMs, genTokens } : {}),
       });
     }
     // llm-session-log-v2: power off completed: the

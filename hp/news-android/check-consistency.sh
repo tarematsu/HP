@@ -311,6 +311,7 @@ check "load reduction sync flex" "load-reduction-v1" MainActivity.java present
 check "tts stale drop" "tts-stale-drop-v1" FelisInbox.java present
 check "tts voice fresh gate" "voiceFresh" FelisInbox.java present
 check "qwen old name gone" "Qwen4-35B (Strata)" LlmViewer.java absent
+check "llm speed bubble" "llm-speed-bubble-v1" LlmViewer.java present
 check "manga clean inject" "MANGA_CLEAN_JS" XxxPlayer.java present
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
