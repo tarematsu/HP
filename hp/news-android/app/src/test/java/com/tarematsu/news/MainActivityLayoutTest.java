@@ -39,6 +39,39 @@ public class MainActivityLayoutTest {
     private static final int H = 2200;
 
     @Test
+    public void settingsBackupEncryptRoundTrip()
+            throws Exception {
+        // settings-backup-v1: passphrase blob round-trips,
+        // a wrong passphrase is rejected by GCM auth, and
+        // the ciphertext carries no plaintext secret.
+        org.json.JSONObject plain = new org.json.JSONObject();
+        plain.put("v", 1);
+        plain.put("createdAt", 123L);
+        org.json.JSONObject pairing =
+                new org.json.JSONObject();
+        pairing.put("deviceId", "dev1");
+        pairing.put("secret", "s3cr3t-value");
+        plain.put("pairing", pairing);
+        org.json.JSONObject blob = SettingsBackup.encrypt(
+                "correct horse battery", plain, 100_000);
+        assertFalse(blob.toString().contains("s3cr3t-value"));
+        org.json.JSONObject back = SettingsBackup.decrypt(
+                "correct horse battery", blob);
+        assertEquals("dev1", back.getJSONObject("pairing")
+                .getString("deviceId"));
+        boolean rejected = false;
+        try {
+            SettingsBackup.decrypt("wrong passphrase!", blob);
+        } catch (Exception e) {
+            rejected = true;
+        }
+        assertTrue(rejected);
+        assertFalse(SettingsBackup.passphraseOk("short"));
+        assertTrue(SettingsBackup.passphraseOk(
+                "0123456789"));
+    }
+
+    @Test
     public void sizedImageUrlCapsYahooCdnOnly() {
         assertEquals(
                 "https://newsatcl-pctr.c.yimg.jp/t/amd-img/abc"

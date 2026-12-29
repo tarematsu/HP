@@ -50,6 +50,33 @@ final class Pairing {
                 KEY_SECRET, KeystoreCrypto.forAlias(ALIAS));
     }
 
+    /** settings-backup-v1: secret for the passphrase-
+     *  encrypted tablet backup. Never logged or shown. */
+    static String secretForBackup(Context context) {
+        return secret(context);
+    }
+
+    /** settings-backup-v1: restore a backed-up pairing
+     *  (same Keystore-encrypted storage as register). */
+    static boolean restore(Context context, String id,
+            String secret, long pairedAt) {
+        if (id == null || id.isEmpty()
+                || secret == null || secret.isEmpty()) {
+            return false;
+        }
+        boolean saved = KeystoreCrypto.saveSecret(
+                prefs(context), KEY_SECRET, secret,
+                KeystoreCrypto.forAlias(ALIAS));
+        if (!saved) return false;
+        prefs(context).edit()
+                .putString(KEY_DEVICE_ID, id)
+                .putLong(KEY_PAIRED_AT, pairedAt > 0
+                        ? pairedAt
+                        : System.currentTimeMillis())
+                .apply();
+        return true;
+    }
+
     static long pairedAt(Context context) {
         try {
             return prefs(context).getLong(KEY_PAIRED_AT, 0);

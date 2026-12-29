@@ -2382,6 +2382,13 @@ public class MainActivity extends Activity {
         body.addView(pairingTitle);
         body.addView(pairingPanel());
 
+        // settings-backup-v1: tablet settings backup.
+        TextView backupTitle = tv("タブレットへバックアップ",
+                15, INK, true);
+        backupTitle.setPadding(0, dp(14), 0, 0);
+        body.addView(backupTitle);
+        body.addView(settingsBackupPanel());
+
         TextView felisTitle = tv("フェリス受信", 15, INK, true);
         felisTitle.setPadding(0, dp(14), 0, 0);
         body.addView(felisTitle);
@@ -2918,6 +2925,186 @@ public class MainActivity extends Activity {
         });
         panel.addView(button, buttonParams);
         return panel;
+    }
+
+    /**
+     * settings-backup-v1: passphrase-encrypted settings
+     * backup on the tablet (pairing / mail / Kakuyomu
+     * login + plain settings), restored over the home
+     * LAN only -- a fresh install comes back paired and
+     * logged in, internet line down included. The
+     * passphrase never leaves the phone; forgetting it
+     * makes the backup unrestorable by design.
+     */
+    private LinearLayout settingsBackupPanel() {
+        LinearLayout panel = col();
+        panel.setPadding(0, dp(6), 0, 0);
+        TextView note = tv(
+                "ペアリング・メール・カクヨムのログインと"
+                        + "設定を、パスフレーズで暗号化して"
+                        + "タブレットに保存するよ。復元は"
+                        + "家の中だけ。パスフレーズを忘れると"
+                        + "復元できないから覚えておいてね。",
+                13, GRAY, false);
+        note.setPadding(0, 0, 0, dp(8));
+        panel.addView(note);
+        TextView state = tv("最終バックアップ: 確認中…",
+                13, GRAY, false);
+        state.setPadding(0, 0, 0, dp(8));
+        panel.addView(state);
+        new Thread(() -> {
+            long at = SettingsBackup.lastBackupAt(this);
+            String text = at > 0
+                    ? "最終バックアップ: "
+                            + new java.text.SimpleDateFormat(
+                                    "M/d H:mm",
+                                    java.util.Locale.JAPAN)
+                                    .format(new java.util.Date(at))
+                    : "最終バックアップ: なし"
+                            + "（家の中で確認できるよ）";
+            runOnUiThread(() -> {
+                if (screen == Screen.SETTINGS) {
+                    state.setText(text);
+                }
+            });
+        }, "settings-backup-status").start();
+        LinearLayout buttons = row();
+        TextView backup = tv("バックアップ", 14, BLUE, true);
+        backup.setGravity(Gravity.CENTER);
+        backup.setPadding(dp(16), dp(8), dp(16), dp(8));
+        backup.setBackground(outline(BLUE, 24));
+        backup.setContentDescription("設定をバックアップ");
+        backup.setOnClickListener(v ->
+                confirmSettingsBackup(true));
+        buttons.addView(backup, wrap());
+        TextView restore = tv("復元", 14, BLUE, true);
+        restore.setGravity(Gravity.CENTER);
+        restore.setPadding(dp(16), dp(8), dp(16), dp(8));
+        restore.setBackground(outline(BLUE, 24));
+        restore.setContentDescription("設定を復元");
+        restore.setOnClickListener(v ->
+                confirmSettingsBackup(false));
+        LinearLayout.LayoutParams restoreParams = wrap();
+        restoreParams.leftMargin = dp(12);
+        buttons.addView(restore, restoreParams);
+        panel.addView(buttons);
+        return panel;
+    }
+
+    private void confirmSettingsBackup(boolean isBackup) {
+        LinearLayout form = col();
+        form.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText passInput = new EditText(this);
+        passInput.setHint("パスフレーズ（10文字以上）");
+        passInput.setSingleLine(true);
+        passInput.setTextSize(16);
+        passInput.setInputType(
+                android.text.InputType.TYPE_CLASS_TEXT
+                        | android.text.InputType
+                                .TYPE_TEXT_VARIATION_PASSWORD);
+        passInput.setContentDescription("パスフレーズ");
+        form.addView(passInput);
+        EditText confirmInput = null;
+        if (isBackup) {
+            confirmInput = new EditText(this);
+            confirmInput.setHint("もう一度入力");
+            confirmInput.setSingleLine(true);
+            confirmInput.setTextSize(16);
+            confirmInput.setInputType(
+                    android.text.InputType.TYPE_CLASS_TEXT
+                            | android.text.InputType
+                                    .TYPE_TEXT_VARIATION_PASSWORD);
+            confirmInput.setContentDescription(
+                    "パスフレーズ確認");
+            form.addView(confirmInput);
+        }
+        EditText confirmField = confirmInput;
+        new AlertDialog.Builder(this)
+                .setTitle(isBackup
+                        ? "タブレットへバックアップ"
+                        : "タブレットから復元")
+                .setMessage(isBackup
+                        ? "今のペアリング・ログイン・設定で"
+                                + "タブレットのバックアップを"
+                                + "上書きするよ。"
+                        : "今の設定をバックアップの内容で"
+                                + "上書きするよ。")
+                .setView(form)
+                .setPositiveButton(
+                        isBackup ? "バックアップ" : "復元",
+                        (dialog, which) -> {
+                            String passphrase = passInput
+                                    .getText().toString();
+                            if (!SettingsBackup
+                                    .passphraseOk(passphrase)) {
+                                Toast.makeText(this,
+                                        "パスフレーズは"
+                                                + "10文字以上にしてね",
+                                        Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            if (isBackup && !passphrase.equals(
+                                    confirmField.getText()
+                                            .toString())) {
+                                Toast.makeText(this,
+                                        "パスフレーズが"
+                                                + "一致しないよ",
+                                        Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            runSettingsBackup(
+                                    isBackup, passphrase);
+                        })
+                .setNegativeButton("やめる", null)
+                .show();
+    }
+
+    private void runSettingsBackup(boolean isBackup,
+            String passphrase) {
+        Toast.makeText(this,
+                isBackup ? "バックアップ中…" : "復元中…",
+                Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String message;
+            boolean ok = false;
+            try {
+                if (isBackup) {
+                    SettingsBackup.backup(this, passphrase);
+                    message = "タブレットにバックアップしたよ";
+                } else {
+                    message = "復元したよ（"
+                            + SettingsBackup.restore(
+                                    this, passphrase)
+                            + "）";
+                }
+                ok = true;
+            } catch (Exception e) {
+                String detail = e.getMessage();
+                message = (isBackup
+                        ? "バックアップできなかったよ"
+                        : "復元できなかったよ")
+                        + (detail == null || detail.isEmpty()
+                                ? "" : "：" + detail);
+            }
+            String result = message;
+            boolean succeeded = ok;
+            runOnUiThread(() -> {
+                Toast.makeText(this, result,
+                        Toast.LENGTH_LONG).show();
+                if (succeeded && !isBackup) {
+                    // Restored pairing/mail take effect
+                    // now, not after a restart.
+                    fontScale = safeFontScale();
+                    MailIdleService.start(this);
+                    AppUpdater.checkOnLaunch(this);
+                    requestMailNotificationPermission();
+                }
+                if (succeeded
+                        && screen == Screen.SETTINGS) {
+                    showSettings();
+                }
+            });
+        }, "settings-backup").start();
     }
 
     /**

@@ -249,6 +249,12 @@ final class GmailImap {
                 Context.MODE_PRIVATE);
     }
 
+    /** settings-backup-v1: app password for the
+     *  passphrase-encrypted tablet backup only. */
+    static String passwordForBackup(Context context) {
+        return password(context);
+    }
+
     private static String password(Context context) {
         String enc = stringPref(context, KEY_PASSWORD_ENC);
         if (enc.isEmpty()) return null;
