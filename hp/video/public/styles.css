@@ -320,7 +320,7 @@ video.is-moving { transition: transform 180ms ease-out; }
   scrollbar-width: none;
   align-items: center;
   gap: 2px;
-  padding: 3px;
+  padding: 3px 3px 9px;
   border: 1px solid rgba(255,255,255,.13);
   border-radius: 999px;
   background: rgba(0,0,0,.44);
@@ -354,15 +354,33 @@ video.is-moving { transition: transform 180ms ease-out; }
   color: #fff;
 }
 #blockButton {
-  min-width: 40px;
-  color: rgba(255,170,170,.88) !important;
+  position: relative;
+  min-width: 84px;
+  margin-right: 6px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #e53935, #b71c1c) !important;
+  box-shadow: 0 2px 8px rgba(183,28,28,.55);
+  color: #fff !important;
+  font-size: 12px !important;
   font-weight: 700 !important;
-  letter-spacing: .04em;
+  letter-spacing: .08em;
+}
+#blockButton::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 10px;
+  height: 10px;
+  background: #b71c1c;
+  border-radius: 2px;
+  transform: translateX(-50%) rotate(45deg);
 }
 #blockButton:hover,
 #blockButton:focus-visible {
   color: #fff !important;
-  background: rgba(180,20,20,.38) !important;
+  background: linear-gradient(180deg, #f44336, #c62828) !important;
 }
 #blockButton:disabled {
   opacity: .62;
@@ -414,7 +432,7 @@ video.is-moving { transition: transform 180ms ease-out; }
     width: 30px;
     height: 30px;
   }
-  #blockButton { min-width: 0; }
+  #blockButton { min-width: 64px; padding: 7px 12px; }
   #centerPlayButton {
     width: 60px;
     height: 60px;

@@ -34,7 +34,7 @@ import java.util.concurrent.Executor;
 
 /**
  * XXX tab: the former standalone video-player APK (web player with
- * 縦/横/アニメ/NG filter menu and swipe gestures, plus 漫画1-4)
+ * 縦/横/ア/NG filter menu and swipe gestures, plus 漫画1-4)
  * embedded in くらし. Authentication is required only when entering
  * the tab; leaving it (or backgrounding the app while inside) locks
  * it again: the player WebView is destroyed (renderer memory
@@ -901,7 +901,7 @@ final class XxxPlayer {
         int pad = dp(2);
         bar.setPadding(pad, pad, pad, pad);
         // Mirrors the player filter menu without NG (hidden on manga).
-        String[] labels = {"縦", "横", "旧縦", "旧横", "アニメ",
+        String[] labels = {"縦", "横", "旧縦", "旧横", "ア",
                 "漫1", "漫2", "漫3", "漫4", "小説"};
         for (int i = 0; i < labels.length; i++) {
             final int index = i;

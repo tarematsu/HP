@@ -292,6 +292,10 @@ check "news widget thumb" "thumbBitmap" NewsWidgetProvider.java present
 check "llm settings gear" "showSettingsFromLlm" MainActivity.java present
 check "xxx rename old vertical" "旧縦" XxxPlayer.java present
 check "xxx no past vertical label" "過去縦" XxxPlayer.java absent
+check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
+check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
+check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
+check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

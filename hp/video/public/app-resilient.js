@@ -162,7 +162,7 @@ function orientationEmptyMessage() {
   if (state.orientation === 'horizontal') return '横動画が見つかりません';
   if (state.orientation === 'vertical-past') return '旧縦動画が見つかりません';
   if (state.orientation === 'horizontal-past') return '旧横動画が見つかりません';
-  if (state.orientation === 'anime') return 'アニメ動画はまだ登録されていません';
+  if (state.orientation === 'anime') return 'ア動画はまだ登録されていません';
   return '動画がまだありません';
 }
 

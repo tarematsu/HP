@@ -294,7 +294,7 @@ public final class MainActivity extends Activity {
     }
 
     // Bottom-right tab switcher overlaid on every manga page, mirroring
-    // the player filter menu without NG (縦/横/アニメ/漫画1-4) so the
+    // the player filter menu without NG (縦/横/ア/漫1-4) so the
     // user can jump straight back to a player tab or another manga page.
     // The current manga tab is highlighted. Kept unobtrusive: small,
     // semi-transparent, and auto-hides after a few seconds, leaving only
@@ -306,7 +306,7 @@ public final class MainActivity extends Activity {
         bar.setBackgroundColor(0x66111111);
         int pad = dp(2);
         bar.setPadding(pad, pad, pad, pad);
-        String[] labels = {"縦", "横", "アニメ", "漫1", "漫2", "漫3", "漫4"};
+        String[] labels = {"縦", "横", "ア", "漫1", "漫2", "漫3", "漫4"};
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
             TextView tab = new TextView(this);

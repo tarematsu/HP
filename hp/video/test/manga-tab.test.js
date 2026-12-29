@@ -18,6 +18,26 @@ test('NG is leftmost; manga tabs 1/2/3/4 sit right of anime', () => { // manga4-
   assert.match(html, /data-orientation="vertical-past"[^>]*>旧縦</);
   assert.match(html, /data-orientation="horizontal-past"[^>]*>旧横</);
   assert.doesNotMatch(html, /過去縦|過去横/);
+  assert.match(html, /data-orientation="anime"[^>]*>ア</);
+  assert.doesNotMatch(html, />アニメ</);
+  // NG: wide red speech bubble.
+  assert.match(styles, /#blockButton \{[\s\S]*?min-width: 84px/);
+  assert.match(styles, /#blockButton::after/);
+  assert.match(html, /data-orientation="anime"[^>]*>ア</);
+  assert.doesNotMatch(html, />アニメ</);
+  // NG: wide red speech bubble.
+  assert.match(styles, /#blockButton \{[\s\S]*?min-width: 84px/);
+  assert.match(styles, /#blockButton::after/);
+  assert.match(html, /data-orientation="anime"[^>]*>ア</);
+  assert.doesNotMatch(html, />アニメ</);
+  // NG: wide red speech bubble.
+  assert.match(styles, /#blockButton \{[\s\S]*?min-width: 84px/);
+  assert.match(styles, /#blockButton::after/);
+  assert.match(html, /data-orientation="anime"[^>]*>ア</);
+  assert.doesNotMatch(html, />アニメ</);
+  // NG: wide red speech bubble.
+  assert.match(styles, /#blockButton \{[\s\S]*?min-width: 84px/);
+  assert.match(styles, /#blockButton::after/);
   let previous = anime;
   for (const page of [1, 2, 3, 4]) {
     const at = html.indexOf(`data-manga="${page}"`);
@@ -107,7 +127,7 @@ test('filter menu fits narrow portrait so all manga tabs show', () => {
 test('manga pages show bottom-right tab switcher overlay', () => {
   assert.match(activity, /showMangaTabBar\(page\)/);
   // NG is hidden while on manga tabs.
-  assert.match(activity, /"縦", "横", "アニメ", "漫1", "漫2", "漫3", "漫4"/);
+  assert.match(activity, /"縦", "横", "ア", "漫1", "漫2", "漫3", "漫4"/);
   assert.doesNotMatch(activity, /"漫4", "NG"/);
   assert.match(activity, /Gravity\.BOTTOM \| Gravity\.END/);
   assert.match(activity, /index - 2 == currentPage/);
