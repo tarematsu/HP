@@ -226,4 +226,21 @@ public class NewsWidgetTest {
                 root.findViewById(R.id.widget_row_1)
                         .getMeasuredHeight());
     }
+
+    @Test
+    public void transparentRootReadableText() {
+        // widget-transparent-v1: no card background, but
+        // text keeps a shadow so it reads over wallpaper.
+        android.content.Context ctx =
+                RuntimeEnvironment.getApplication();
+        View root = LayoutInflater.from(ctx).inflate(
+                R.layout.widget_news, null);
+        assertEquals(null, root.getBackground());
+        TextView headline = (TextView) root.findViewById(
+                R.id.widget_headline_1);
+        assertTrue(headline.getShadowRadius() > 0);
+        TextView meta = (TextView) root.findViewById(
+                R.id.widget_meta_1);
+        assertTrue(meta.getShadowRadius() > 0);
+    }
 }

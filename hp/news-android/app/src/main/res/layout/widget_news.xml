@@ -2,12 +2,11 @@
 <!-- ニュース widget: icon-size thumbnail + headline +
      time + comment count, row count follows height,
      tap a row to open that article. widget-thumb-v1. widget-headline-v2: layout_* must be inline, style layout_* are ignored by LayoutParams. widget-rowfit-v1: fixed 50dp rows + 8dp gap, 20dp title, 12dp padding = 44+58*rows; rowsForHeight must match.
-     Dark card matching the app. -->
+     widget-transparent-v1: transparent root, white text + black shadow for readability over wallpaper. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_news_bg"
     android:orientation="vertical"
     android:padding="12dp">
 
@@ -25,14 +24,22 @@
             android:text="ニュース"
             android:textColor="#F2F4F7"
             android:textSize="15sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_updated"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textColor="#9AA3B2"
-            android:textSize="11sp" />
+            android:textColor="#D7DCE5"
+            android:textSize="11sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3" />
     </LinearLayout>
 
     <LinearLayout
@@ -66,6 +73,10 @@
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
                 android:textSize="13sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="16dp"
                 android:includeFontPadding="false" />
 
@@ -75,8 +86,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
-                android:textColor="#9AA3B2"
+                android:textColor="#D7DCE5"
                 android:textSize="11sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="14dp"
                 android:includeFontPadding="false" />
         </LinearLayout>
@@ -113,6 +128,10 @@
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
                 android:textSize="13sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="16dp"
                 android:includeFontPadding="false" />
 
@@ -122,8 +141,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
-                android:textColor="#9AA3B2"
+                android:textColor="#D7DCE5"
                 android:textSize="11sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="14dp"
                 android:includeFontPadding="false" />
         </LinearLayout>
@@ -160,6 +183,10 @@
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
                 android:textSize="13sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="16dp"
                 android:includeFontPadding="false" />
 
@@ -169,8 +196,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
-                android:textColor="#9AA3B2"
+                android:textColor="#D7DCE5"
                 android:textSize="11sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="14dp"
                 android:includeFontPadding="false" />
         </LinearLayout>
@@ -207,6 +238,10 @@
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
                 android:textSize="13sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="16dp"
                 android:includeFontPadding="false" />
 
@@ -216,8 +251,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
-                android:textColor="#9AA3B2"
+                android:textColor="#D7DCE5"
                 android:textSize="11sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="14dp"
                 android:includeFontPadding="false" />
         </LinearLayout>
@@ -254,6 +293,10 @@
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
                 android:textSize="13sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="16dp"
                 android:includeFontPadding="false" />
 
@@ -263,8 +306,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
-                android:textColor="#9AA3B2"
+                android:textColor="#D7DCE5"
                 android:textSize="11sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="14dp"
                 android:includeFontPadding="false" />
         </LinearLayout>
@@ -301,6 +348,10 @@
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
                 android:textSize="13sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="16dp"
                 android:includeFontPadding="false" />
 
@@ -310,8 +361,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
-                android:textColor="#9AA3B2"
+                android:textColor="#D7DCE5"
                 android:textSize="11sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="14dp"
                 android:includeFontPadding="false" />
         </LinearLayout>
@@ -348,6 +403,10 @@
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
                 android:textSize="13sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="16dp"
                 android:includeFontPadding="false" />
 
@@ -357,8 +416,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
-                android:textColor="#9AA3B2"
+                android:textColor="#D7DCE5"
                 android:textSize="11sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="14dp"
                 android:includeFontPadding="false" />
         </LinearLayout>
@@ -395,6 +458,10 @@
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
                 android:textSize="13sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="16dp"
                 android:includeFontPadding="false" />
 
@@ -404,8 +471,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
-                android:textColor="#9AA3B2"
+                android:textColor="#D7DCE5"
                 android:textSize="11sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="14dp"
                 android:includeFontPadding="false" />
         </LinearLayout>
@@ -442,6 +513,10 @@
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
                 android:textSize="13sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="16dp"
                 android:includeFontPadding="false" />
 
@@ -451,8 +526,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
-                android:textColor="#9AA3B2"
+                android:textColor="#D7DCE5"
                 android:textSize="11sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="14dp"
                 android:includeFontPadding="false" />
         </LinearLayout>
@@ -489,6 +568,10 @@
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
                 android:textSize="13sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="16dp"
                 android:includeFontPadding="false" />
 
@@ -498,8 +581,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
-                android:textColor="#9AA3B2"
+                android:textColor="#D7DCE5"
                 android:textSize="11sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="14dp"
                 android:includeFontPadding="false" />
         </LinearLayout>
@@ -536,6 +623,10 @@
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
                 android:textSize="13sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="16dp"
                 android:includeFontPadding="false" />
 
@@ -545,8 +636,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
-                android:textColor="#9AA3B2"
+                android:textColor="#D7DCE5"
                 android:textSize="11sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="14dp"
                 android:includeFontPadding="false" />
         </LinearLayout>
@@ -583,6 +678,10 @@
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
                 android:textSize="13sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="16dp"
                 android:includeFontPadding="false" />
 
@@ -592,8 +691,12 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
-                android:textColor="#9AA3B2"
+                android:textColor="#D7DCE5"
                 android:textSize="11sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
                 android:lineHeight="14dp"
                 android:includeFontPadding="false" />
         </LinearLayout>
@@ -605,7 +708,11 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
         android:text="ニュースはまだないよ。タップして開いてね"
-        android:textColor="#9AA3B2"
+        android:textColor="#D7DCE5"
         android:textSize="13sp"
+                android:shadowColor="#CC000000"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="3"
         android:visibility="gone" />
 </LinearLayout>
