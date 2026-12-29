@@ -279,6 +279,8 @@ if grep -q 'updatePeriodMillis="0"' app/src/main/res/xml/news_widget_info.xml; t
 else
   echo "FAIL news widget periodic update"; fail=1
 fi
+check "news widget rows by height" "rowsForHeight" NewsWidgetProvider.java present
+check "news widget article tap" "EXTRA_OPEN_ARTICLE_URL" MainActivity.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

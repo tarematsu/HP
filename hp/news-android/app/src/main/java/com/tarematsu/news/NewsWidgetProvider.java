@@ -1,3 +1,4 @@
+
 package com.tarematsu.news;
 
 import android.app.PendingIntent;
@@ -6,14 +7,18 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
 import android.view.View;
 import android.widget.RemoteViews;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -25,26 +30,76 @@ import java.util.Locale;
  * It renders the cached Yahoo! 主要 headlines the
  * ニュース tab already keeps (NewsStore cache), and
  * updatePeriodMillis is 0, so there are no periodic
- * wakeups. Refresh happens only on placement and right
- * after a 主要 refresh completes (background job or
- * in-app), through {@link #updateAll}, which is a no-op
- * when no widget is placed. Tapping opens the app on
- * the ニュース tab.
+ * wakeups. Refresh happens only on placement, on
+ * resize, and right after a 主要 refresh completes
+ * (background job or in-app), through {@link #updateAll},
+ * which is a no-op when no widget is placed.
+ *
+ * Each row is 見出し + 時間 + コメント数; the row count
+ * follows the widget height (see {@link #rowsForHeight}).
+ * Tapping a row opens that article in the app; tapping
+ * the title opens the ニュース tab.
  */
 public class NewsWidgetProvider extends AppWidgetProvider {
 
     static final String EXTRA_OPEN_NEWS = "openNews";
-    private static final int MAX_HEADLINES = 5;
-    private static final int[] HEADLINE_IDS = {
-        R.id.widget_headline_1,
-        R.id.widget_headline_2,
-        R.id.widget_headline_3,
-        R.id.widget_headline_4,
-        R.id.widget_headline_5,
+    static final String EXTRA_OPEN_ARTICLE_URL =
+            "openArticleUrl";
+    static final int MAX_HEADLINES = 12;
+    private static final int[] ROW_IDS = {
+        R.id.widget_row_1, R.id.widget_row_2,
+        R.id.widget_row_3, R.id.widget_row_4,
+        R.id.widget_row_5, R.id.widget_row_6,
+        R.id.widget_row_7, R.id.widget_row_8,
+        R.id.widget_row_9, R.id.widget_row_10,
+        R.id.widget_row_11, R.id.widget_row_12,
     };
+    private static final int[] HEADLINE_IDS = {
+        R.id.widget_headline_1, R.id.widget_headline_2,
+        R.id.widget_headline_3, R.id.widget_headline_4,
+        R.id.widget_headline_5, R.id.widget_headline_6,
+        R.id.widget_headline_7, R.id.widget_headline_8,
+        R.id.widget_headline_9, R.id.widget_headline_10,
+        R.id.widget_headline_11, R.id.widget_headline_12,
+    };
+    private static final int[] META_IDS = {
+        R.id.widget_meta_1, R.id.widget_meta_2,
+        R.id.widget_meta_3, R.id.widget_meta_4,
+        R.id.widget_meta_5, R.id.widget_meta_6,
+        R.id.widget_meta_7, R.id.widget_meta_8,
+        R.id.widget_meta_9, R.id.widget_meta_10,
+        R.id.widget_meta_11, R.id.widget_meta_12,
+    };
+
+    /** One widget row: headline, meta line, article URL. */
+    static final class Item {
+        final String title;
+        final String meta;
+        final String url;
+
+        Item(String title, String meta, String url) {
+            this.title = title;
+            this.meta = meta;
+            this.url = url;
+        }
+    }
 
     @Override
     public void onUpdate(Context context,
+            AppWidgetManager manager, int[] widgetIds) {
+        renderAsync(context, manager, widgetIds);
+    }
+
+    @Override
+    public void onAppWidgetOptionsChanged(Context context,
+            AppWidgetManager manager, int widgetId,
+            Bundle newOptions) {
+        // Resize: re-render so the row count follows the
+        // new height. Cache read only, no fetch.
+        renderAsync(context, manager, new int[]{widgetId});
+    }
+
+    private void renderAsync(Context context,
             AppWidgetManager manager, int[] widgetIds) {
         // Reading the category cache parses a file; keep
         // it off the broadcast thread.
@@ -88,19 +143,54 @@ public class NewsWidgetProvider extends AppWidgetProvider {
                 context, NewsStore.DEFAULT_CATEGORY);
         JSONArray articles =
                 category.optJSONArray("articles");
-        List<String> titles =
-                headlines(articles, MAX_HEADLINES);
+        List<Item> items = items(articles, MAX_HEADLINES,
+                System.currentTimeMillis());
         long fetchedAt = category.optLong("fetchedAt", 0);
         for (int id : widgetIds) {
+            int rows = rowsForHeight(heightDp(manager, id));
             manager.updateAppWidget(id, buildViews(
-                    context, titles, fetchedAt));
+                    context, items, rows, fetchedAt));
         }
     }
 
-    /** First {@code max} non-empty cached titles. */
-    static List<String> headlines(JSONArray articles,
-            int max) {
-        List<String> out = new ArrayList<>();
+    private static int heightDp(AppWidgetManager manager,
+            int widgetId) {
+        try {
+            Bundle options =
+                    manager.getAppWidgetOptions(widgetId);
+            if (options == null) return 0;
+            int height = options.getInt(
+                    AppWidgetManager
+                            .OPTION_APPWIDGET_MIN_HEIGHT, 0);
+            if (height <= 0) {
+                height = options.getInt(
+                        AppWidgetManager
+                                .OPTION_APPWIDGET_MAX_HEIGHT,
+                        0);
+            }
+            return height;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    /**
+     * Rows that fit a widget of {@code heightDp}: the
+     * title row plus padding takes about 44dp and each
+     * headline row about 22dp. Unknown height (0) keeps
+     * the original 5.
+     */
+    static int rowsForHeight(int heightDp) {
+        if (heightDp <= 0) return 5;
+        int rows = (heightDp - 44) / 22;
+        if (rows < 1) return 1;
+        return Math.min(rows, MAX_HEADLINES);
+    }
+
+    /** First {@code max} cached articles as widget rows. */
+    static List<Item> items(JSONArray articles, int max,
+            long nowMs) {
+        List<Item> out = new ArrayList<>();
         if (articles == null) return out;
         for (int i = 0; i < articles.length()
                 && out.size() < max; i++) {
@@ -108,13 +198,47 @@ public class NewsWidgetProvider extends AppWidgetProvider {
             if (article == null) continue;
             String title =
                     article.optString("title").trim();
-            if (!title.isEmpty()) out.add(title);
+            if (title.isEmpty()) continue;
+            out.add(new Item(title,
+                    metaText(article, nowMs),
+                    article.optString("url").trim()));
         }
         return out;
     }
 
+    /** 時間 + コメント数, e.g. "19:42 · 💬1,234". */
+    static String metaText(JSONObject article, long nowMs) {
+        StringBuilder meta = new StringBuilder();
+        long pub = article.optLong("pubEpoch", 0);
+        if (pub > 0) meta.append(timeText(pub, nowMs));
+        int count = article.optInt("commentCount", 0);
+        JSONArray comments =
+                article.optJSONArray("comments");
+        if (comments != null && count < comments.length()) {
+            count = comments.length();
+        }
+        if (meta.length() > 0) meta.append(" · ");
+        meta.append("💬").append(NumberFormat
+                .getInstance(Locale.JAPAN).format(count));
+        return meta.toString();
+    }
+
+    private static String timeText(long pubMs, long nowMs) {
+        Calendar pub = Calendar.getInstance(Locale.JAPAN);
+        pub.setTimeInMillis(pubMs);
+        Calendar now = Calendar.getInstance(Locale.JAPAN);
+        now.setTimeInMillis(nowMs);
+        boolean sameDay = pub.get(Calendar.YEAR)
+                        == now.get(Calendar.YEAR)
+                && pub.get(Calendar.DAY_OF_YEAR)
+                        == now.get(Calendar.DAY_OF_YEAR);
+        return new SimpleDateFormat(
+                sameDay ? "H:mm" : "M/d H:mm", Locale.JAPAN)
+                .format(new Date(pubMs));
+    }
+
     private static RemoteViews buildViews(Context context,
-            List<String> titles, long fetchedAt) {
+            List<Item> items, int rows, long fetchedAt) {
         RemoteViews views = new RemoteViews(
                 context.getPackageName(),
                 R.layout.widget_news);
@@ -125,27 +249,34 @@ public class NewsWidgetProvider extends AppWidgetProvider {
                                 .format(new Date(fetchedAt))
                                 + "更新"
                         : "");
-        for (int i = 0; i < HEADLINE_IDS.length; i++) {
-            if (i < titles.size()) {
+        int shown = Math.min(rows, items.size());
+        for (int i = 0; i < ROW_IDS.length; i++) {
+            if (i < shown) {
+                Item item = items.get(i);
                 views.setViewVisibility(
-                        HEADLINE_IDS[i], View.VISIBLE);
+                        ROW_IDS[i], View.VISIBLE);
                 views.setTextViewText(
-                        HEADLINE_IDS[i], titles.get(i));
+                        HEADLINE_IDS[i], item.title);
+                views.setTextViewText(
+                        META_IDS[i], item.meta);
+                views.setOnClickPendingIntent(ROW_IDS[i],
+                        item.url.isEmpty()
+                                ? openNewsIntent(context)
+                                : openArticleIntent(
+                                        context, i,
+                                        item.url));
             } else {
                 views.setViewVisibility(
-                        HEADLINE_IDS[i], View.GONE);
+                        ROW_IDS[i], View.GONE);
             }
         }
         views.setViewVisibility(R.id.widget_empty,
-                titles.isEmpty() ? View.VISIBLE : View.GONE);
+                items.isEmpty() ? View.VISIBLE : View.GONE);
         PendingIntent open = openNewsIntent(context);
         views.setOnClickPendingIntent(
                 R.id.widget_root, open);
         views.setOnClickPendingIntent(
                 R.id.widget_title, open);
-        for (int id : HEADLINE_IDS) {
-            views.setOnClickPendingIntent(id, open);
-        }
         return views;
     }
 
@@ -157,6 +288,26 @@ public class NewsWidgetProvider extends AppWidgetProvider {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         return PendingIntent.getActivity(context, 0, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT
+                        | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static PendingIntent openArticleIntent(
+            Context context, int row, String url) {
+        // PendingIntent identity ignores extras, so each
+        // row gets its own request code and data URI;
+        // FLAG_UPDATE_CURRENT then refreshes the URL when
+        // the headlines rotate.
+        Intent intent = new Intent(context,
+                MainActivity.class)
+                .setData(Uri.parse(
+                        "felis-news://article/" + row))
+                .putExtra(EXTRA_OPEN_NEWS, true)
+                .putExtra(EXTRA_OPEN_ARTICLE_URL, url)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(context, row + 1,
+                intent,
                 PendingIntent.FLAG_UPDATE_CURRENT
                         | PendingIntent.FLAG_IMMUTABLE);
     }

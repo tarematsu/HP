@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ニュース widget: cached headlines only, tap opens
-     the ニュース tab. Dark card matching the app. -->
+<!-- ニュース widget: cached headlines + time + comment
+     count, row count follows height, tap a row to open
+     that article. Dark card matching the app. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
@@ -33,25 +34,161 @@
             android:textSize="11sp" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/widget_headline_1"
-        style="@style/WidgetHeadline" />
+    <LinearLayout
+        android:id="@+id/widget_row_1"
+        style="@style/WidgetRow">
 
-    <TextView
-        android:id="@+id/widget_headline_2"
-        style="@style/WidgetHeadline" />
+        <TextView
+            android:id="@+id/widget_headline_1"
+            style="@style/WidgetHeadline" />
 
-    <TextView
-        android:id="@+id/widget_headline_3"
-        style="@style/WidgetHeadline" />
+        <TextView
+            android:id="@+id/widget_meta_1"
+            style="@style/WidgetMeta" />
+    </LinearLayout>
 
-    <TextView
-        android:id="@+id/widget_headline_4"
-        style="@style/WidgetHeadline" />
+    <LinearLayout
+        android:id="@+id/widget_row_2"
+        style="@style/WidgetRow">
 
-    <TextView
-        android:id="@+id/widget_headline_5"
-        style="@style/WidgetHeadline" />
+        <TextView
+            android:id="@+id/widget_headline_2"
+            style="@style/WidgetHeadline" />
+
+        <TextView
+            android:id="@+id/widget_meta_2"
+            style="@style/WidgetMeta" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_3"
+        style="@style/WidgetRow">
+
+        <TextView
+            android:id="@+id/widget_headline_3"
+            style="@style/WidgetHeadline" />
+
+        <TextView
+            android:id="@+id/widget_meta_3"
+            style="@style/WidgetMeta" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_4"
+        style="@style/WidgetRow">
+
+        <TextView
+            android:id="@+id/widget_headline_4"
+            style="@style/WidgetHeadline" />
+
+        <TextView
+            android:id="@+id/widget_meta_4"
+            style="@style/WidgetMeta" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_5"
+        style="@style/WidgetRow">
+
+        <TextView
+            android:id="@+id/widget_headline_5"
+            style="@style/WidgetHeadline" />
+
+        <TextView
+            android:id="@+id/widget_meta_5"
+            style="@style/WidgetMeta" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_6"
+        style="@style/WidgetRow">
+
+        <TextView
+            android:id="@+id/widget_headline_6"
+            style="@style/WidgetHeadline" />
+
+        <TextView
+            android:id="@+id/widget_meta_6"
+            style="@style/WidgetMeta" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_7"
+        style="@style/WidgetRow">
+
+        <TextView
+            android:id="@+id/widget_headline_7"
+            style="@style/WidgetHeadline" />
+
+        <TextView
+            android:id="@+id/widget_meta_7"
+            style="@style/WidgetMeta" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_8"
+        style="@style/WidgetRow">
+
+        <TextView
+            android:id="@+id/widget_headline_8"
+            style="@style/WidgetHeadline" />
+
+        <TextView
+            android:id="@+id/widget_meta_8"
+            style="@style/WidgetMeta" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_9"
+        style="@style/WidgetRow">
+
+        <TextView
+            android:id="@+id/widget_headline_9"
+            style="@style/WidgetHeadline" />
+
+        <TextView
+            android:id="@+id/widget_meta_9"
+            style="@style/WidgetMeta" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_10"
+        style="@style/WidgetRow">
+
+        <TextView
+            android:id="@+id/widget_headline_10"
+            style="@style/WidgetHeadline" />
+
+        <TextView
+            android:id="@+id/widget_meta_10"
+            style="@style/WidgetMeta" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_11"
+        style="@style/WidgetRow">
+
+        <TextView
+            android:id="@+id/widget_headline_11"
+            style="@style/WidgetHeadline" />
+
+        <TextView
+            android:id="@+id/widget_meta_11"
+            style="@style/WidgetMeta" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_row_12"
+        style="@style/WidgetRow">
+
+        <TextView
+            android:id="@+id/widget_headline_12"
+            style="@style/WidgetHeadline" />
+
+        <TextView
+            android:id="@+id/widget_meta_12"
+            style="@style/WidgetMeta" />
+    </LinearLayout>
 
     <TextView
         android:id="@+id/widget_empty"

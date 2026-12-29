@@ -621,7 +621,9 @@ public class MainActivity extends Activity {
             selectedSource = DEFAULT_SOURCE;
         }
         // ニュース widget tap: land on the ニュース tab
-        // even when a restore pointed elsewhere.
+        // even when a restore pointed elsewhere. A row
+        // tap also carries the article URL: pendingDetail
+        // opens it as soon as the cache load below lands.
         if (getIntent() != null && getIntent()
                 .getBooleanExtra(
                         NewsWidgetProvider.EXTRA_OPEN_NEWS,
@@ -629,6 +631,17 @@ public class MainActivity extends Activity {
             selectedSource = DEFAULT_SOURCE;
             selectedNewsService = DEFAULT_SOURCE;
             screen = Screen.LIST;
+            String widgetArticleUrl = getIntent()
+                    .getStringExtra(NewsWidgetProvider
+                            .EXTRA_OPEN_ARTICLE_URL);
+            if (widgetArticleUrl != null
+                    && !widgetArticleUrl.isEmpty()) {
+                pendingDetailKey =
+                        NewsStore.DEFAULT_CATEGORY;
+                pendingDetailUrl = widgetArticleUrl;
+                pendingDetailMailId = "";
+                pendingDetailScrollY = 0;
+            }
         }
         showList();
         loadCategoryAsync(true);
@@ -877,11 +890,58 @@ public class MainActivity extends Activity {
             selectSource("メール");
             return;
         }
-        // ニュース widget tap while already running.
+        // ニュース widget tap while already running: a
+        // row tap opens that article, the title tap just
+        // lands on the ニュース tab.
         if (intent.getBooleanExtra(
                 NewsWidgetProvider.EXTRA_OPEN_NEWS, false)) {
-            selectSource(NEWS_SOURCE);
+            String widgetArticleUrl = intent.getStringExtra(
+                    NewsWidgetProvider
+                            .EXTRA_OPEN_ARTICLE_URL);
+            if (widgetArticleUrl != null
+                    && !widgetArticleUrl.isEmpty()) {
+                openWidgetArticle(widgetArticleUrl);
+            } else {
+                selectSource(NEWS_SOURCE);
+            }
         }
+    }
+
+    /**
+     * ニュース widget row tap: open that article. Fast
+     * path when the 主要 rows are already in memory;
+     * otherwise ride pendingDetail so the detail opens
+     * as soon as the cache load lands, with the news
+     * list behind it for back navigation. Gone from
+     * cache: stay on the news list.
+     */
+    private void openWidgetArticle(String url) {
+        if (screen == Screen.XXX) exitXxx();
+        if (kakuyomuViewer != null) {
+            kakuyomuViewer.invalidateAsync();
+        }
+        if (llmViewer != null) llmViewer.close();
+        if (isNewsService(selectedSource)) {
+            for (int i = 0; i < articles.length(); i++) {
+                JSONObject candidate =
+                        articles.optJSONObject(i);
+                if (candidate != null && url.equals(
+                        candidate.optString("url"))) {
+                    showDetail(candidate, 0);
+                    return;
+                }
+            }
+        }
+        selectedSource = DEFAULT_SOURCE;
+        selectedNewsService = DEFAULT_SOURCE;
+        screen = Screen.LIST;
+        pendingDetailKey = NewsStore.DEFAULT_CATEGORY;
+        pendingDetailUrl = url;
+        pendingDetailMailId = "";
+        pendingDetailScrollY = 0;
+        beginCategorySwitch();
+        showList();
+        loadCategoryAsync(true);
     }
 
     @Override
