@@ -222,7 +222,9 @@ function sanitizePower(raw: unknown): LocalLlmPower {
         ? "realistic-vision"
       : p.model === "cyberrealistic"
         ? "cyberrealistic"
-      : p.model === "chroma" ? "chroma" : "",
+      : p.model === "chroma" ? "chroma"
+      // llm-moss-image-v1
+      : p.model === "moss-image" ? "moss-image" : "",
   };
 }
 
@@ -438,6 +440,7 @@ export async function receiveLocalLlm(
   // model; unknown / missing (old app) is NoobAI.
   const imageModel = [
     "realistic-vision", "cyberrealistic", "chroma",
+    "moss-image", // llm-moss-image-v1
   ].includes(String(body.imageModel))
     ? String(body.imageModel) : "comfy";
   if (kind === "power"

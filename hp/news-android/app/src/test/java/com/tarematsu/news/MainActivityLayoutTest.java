@@ -1029,7 +1029,7 @@ public class MainActivityLayoutTest {
                         .ShadowAlertDialog
                         .getLatestAlertDialog()
                         .getListView();
-        assertEquals("gemma + four image models", 5,
+        assertEquals("gemma + five image models", 6,
                 pickerList.getCount());
         pickerList.getOnItemClickListener()
                 .onItemClick(pickerList, null, 1, 1);
@@ -1132,7 +1132,7 @@ public class MainActivityLayoutTest {
         assertNotNull("model picker missing", picker);
         android.widget.ListView list =
                 picker.getListView();
-        assertEquals("gemma + four image models", 5,
+        assertEquals("gemma + five image models", 6,
                 list.getCount());
         assertTrue(list.getAdapter().getItem(2)
                 .toString()
@@ -1143,6 +1143,10 @@ public class MainActivityLayoutTest {
         assertTrue(list.getAdapter().getItem(4)
                 .toString()
                 .contains("Chroma1-HD Q4"));
+        // llm-moss-image-v1: fifth image model.
+        assertTrue(list.getAdapter().getItem(5)
+                .toString()
+                .contains("MOSS-Image"));
         // llm-seamless-v1: no confirm, immediate.
         list.getOnItemClickListener().onItemClick(
                 list, null, 4, 4);

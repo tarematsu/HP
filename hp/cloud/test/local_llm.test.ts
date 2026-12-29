@@ -437,6 +437,7 @@ describe("local llm image generation mailbox", () => {
         ["l1", "realistic-vision"],
         ["l2", "cyberrealistic"],
         ["l3", "chroma"],
+        ["l4", "moss-image"], // llm-moss-image-v1
       ] as const) {
         await receiveLocalLlm(post({
           id, kind: "image", text: "cat",
@@ -448,7 +449,7 @@ describe("local llm image generation mailbox", () => {
           string, unknown>> };
       expect(job.pending.map((j) => j.imageModel))
         .toEqual(["realistic-vision",
-          "cyberrealistic", "chroma"]);
+          "cyberrealistic", "chroma", "moss-image"]);
       for (const j of job.pending) {
         expect(j).toMatchObject({
           negative: "lowres", steps: 28,

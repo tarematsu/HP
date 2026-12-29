@@ -125,6 +125,10 @@ final class LlmViewer {
                     "Realistic Vision V5.1"},
             {"cyberrealistic", "CyberRealistic V9"},
             {"chroma", "Chroma1-HD Q4"},
+            // llm-moss-image-v1: MOSS-Image SFT
+            // int8 + NSFW LoRA (heavy, ~4min on
+            // 8GB; realistic-leaning).
+            {"moss-image", "MOSS-Image"},
     };
     private TextView modelSelector;
     // llm-log-transition-v1: session counters are
@@ -784,6 +788,17 @@ final class LlmViewer {
                         new int[]{16, 20, 26};
                 selectedSize = "1024x1024";
                 selectedSteps = 20;
+                break;
+            case "moss-image":
+                // llm-moss-image-v1: smoke-tested
+                // preset 1024x1024 / 30 steps.
+                imageSizeValues = new String[]{
+                        "1024x1024", "832x1216",
+                        "1216x832"};
+                imageStepValues =
+                        new int[]{24, 30, 36};
+                selectedSize = "1024x1024";
+                selectedSteps = 30;
                 break;
             default:
                 imageSizeValues = new String[]{
