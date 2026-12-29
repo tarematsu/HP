@@ -19,5 +19,5 @@ TwiVideo取り込み経路（`POST /v1/native/twivideo-import`）へ
   競合するので避ける。
 
 クラウド側は `sourceUrl=https://x.com/adult_witch/media` +
-`sourceAccount=adult_witch` + 分類なしだけを許可する
+`sourceAccount=adult_witch` + `classification=anime` だけを許可する（全件アニメ分類、HD以上保持）
 （`hp/cloud/src/unified_worker.js`）。

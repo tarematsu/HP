@@ -330,11 +330,11 @@ export default {
       const isKaiyoYagiMedia = sourceUrl === 'https://x.com/KaiyoYagi/media'
         && body.sourceAccount === 'KaiyoYagi'
         && body.classification === 'anime';
-      // adult_witch media backfill (tablet collector): no
-      // classification, so the usual orientation/HD feed rules apply.
+      // adult_witch media backfill (tablet collector): classified
+      // anime (user decision 2026-12-30), like KaiyoYagi.
       const isAdultWitchMedia = sourceUrl === 'https://x.com/adult_witch/media'
         && body.sourceAccount === 'adult_witch'
-        && body.classification == null;
+        && body.classification === 'anime';
       if (!isTwivideo && !isKaiyoYagiMedia && !isAdultWitchMedia) {
         return Response.json({ ok: false, error: 'Invalid source URL' }, { status: 400 });
       }
@@ -356,7 +356,7 @@ export default {
               'content-type': 'application/json',
               'X-HomePanel-Diagnostic-Id': diagnosticId
             },
-            body: JSON.stringify({ sourceUrl, urls: importUrls, ...(isKaiyoYagiMedia ? { classification: 'anime', sourceAccount: 'KaiyoYagi' } : {}), ...(metadata.length ? { metadata } : {}) }) },
+            body: JSON.stringify({ sourceUrl, urls: importUrls, ...(isKaiyoYagiMedia ? { classification: 'anime', sourceAccount: 'KaiyoYagi' } : isAdultWitchMedia ? { classification: 'anime', sourceAccount: 'adult_witch' } : {}), ...(metadata.length ? { metadata } : {}) }) },
           env, ctx
         );
         return new Response(response.body, { status: response.status, headers: response.headers });

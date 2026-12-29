@@ -5,7 +5,7 @@ The extension POSTs playable video.twimg.com URLs in batches and a
 final /done with stats. This relay dedups, then imports in chunks
 of 200 through the existing TwiVideo import endpoint with the
 paired-device secret (same file as collect-relay.py). No
-classification is sent, so the normal orientation/HD feed rules
+classification 'anime' is sent (whole account goes to the anime feed; HD+ retention applies)
 apply. Result: ~/.local/state/felis-twivideo/
 x-media-adult-witch-last.json. Stdlib only.
 """
@@ -38,6 +38,7 @@ def import_chunk(chunk):
     body = json.dumps({
         "sourceUrl": SOURCE_URL,
         "sourceAccount": "adult_witch",
+        "classification": "anime",
         "urls": chunk,
     }).encode()
     request = urllib.request.Request(

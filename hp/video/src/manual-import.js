@@ -78,8 +78,10 @@ export async function runManualImport(request, env) {
     return { status: 400, data: { ok: false, error: 'Invalid native video metadata' } };
   }
   if (body.classification != null) {
-    if (body.classification !== 'anime' || body.sourceAccount !== 'KaiyoYagi' ||
-        normalizeImportSourceUrl(body.sourceUrl) !== 'https://x.com/KaiyoYagi/media') {
+    // X accounts whose whole media tab is classified anime.
+    const animeSourceAccounts = ['KaiyoYagi', 'adult_witch'];
+    if (body.classification !== 'anime' || !animeSourceAccounts.includes(body.sourceAccount) ||
+        normalizeImportSourceUrl(body.sourceUrl) !== `https://x.com/${body.sourceAccount}/media`) {
       return { status: 400, data: { ok: false, error: 'Invalid source classification' } };
     }
     const classifiedUrls = normalizeSourceFeedItems(body.urls, sourceMediaHost(env));
@@ -100,8 +102,8 @@ export async function runManualImport(request, env) {
         variantGroupKey: assetId ? `x-media-v1-${assetId}`.slice(0, 200) : null,
         analysisState: 'complete',
         classification: 'anime',
-        sourceAccount: 'KaiyoYagi',
-        analysisVersion: 'source-account:KaiyoYagi'
+        sourceAccount: body.sourceAccount,
+        analysisVersion: `source-account:${body.sourceAccount}`
       };
     });
     const merged = new Map([...(metadata || []), ...classified].map((item) => [item.url, item]));
