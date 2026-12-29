@@ -373,6 +373,8 @@ final class LlmViewer {
                         + "（LLMも止まるよ）")
                 .setPositiveButton("再起動する",
                         (d, w) -> {
+                            JSONObject before =
+                                    snapshotPower();
                             localPending = true;
                             try {
                                 power.put("phase",
@@ -385,7 +387,9 @@ final class LlmViewer {
                             }
                             render();
                             post("power", "",
-                                    "pc-restart");
+                                    "pc-restart", "", null,
+                                    optimisticRollback(
+                                            before, null));
                         })
                 .setNegativeButton("やめる", null)
                 .show());
@@ -553,6 +557,8 @@ final class LlmViewer {
                             (d, w) -> {
                                 // Optimistic status until
                                 // bridge phases arrive.
+                                JSONObject before =
+                                        snapshotPower();
                                 localPending = true;
                                 try {
                                     power.put("phase", on
@@ -574,7 +580,11 @@ final class LlmViewer {
                                 } catch (Exception ignored) {
                                 }
                                 render();
-                                post("power", "", action);
+                                post("power", "", action,
+                                        "", null,
+                                        optimisticRollback(
+                                                before,
+                                                null));
                             })
                     .setNegativeButton("やめる", null)
                     .show();
@@ -693,6 +703,9 @@ final class LlmViewer {
             new AlertDialog.Builder(activity)
                     .setMessage(label + "に切り替える？")
                     .setPositiveButton("切り替える", (d, w) -> {
+                        JSONObject before =
+                                snapshotPower();
+                        String beforeModel = model;
                         model = value;
                         activity.getSharedPreferences("llm-tab",
                                 android.content.Context.MODE_PRIVATE)
@@ -714,7 +727,10 @@ final class LlmViewer {
                         } catch (Exception ignored) {
                         }
                         render();
-                        post("power", "", "switch");
+                        post("power", "", "switch",
+                                "", null,
+                                optimisticRollback(before,
+                                        beforeModel));
                     })
                     .setNegativeButton("やめる", null)
                     .show();
@@ -914,6 +930,39 @@ final class LlmViewer {
             }
         }
         return false;
+    }
+
+    // llm-senderr-rollback-v1: optimistic UI state
+    // is only a loan until the POST lands. A send
+    // error means nothing reached the bridge, so
+    // restore the pre-tap state verbatim; leaving
+    // phase=stopping/starting behind wedged busy()
+    // and locked every button, and the optimistic
+    // power.ts made fetch() reject the bridge's
+    // authoritative snapshot as stale.
+    private JSONObject snapshotPower() {
+        try {
+            return new JSONObject(power.toString());
+        } catch (Exception e) {
+            return power;
+        }
+    }
+
+    private Runnable optimisticRollback(
+            JSONObject before, String beforeModel) {
+        return () -> {
+            power = before;
+            if (beforeModel != null
+                    && !beforeModel.equals(model)) {
+                model = beforeModel;
+                activity.getSharedPreferences("llm-tab",
+                        android.content.Context
+                                .MODE_PRIVATE)
+                        .edit().putString("model", model)
+                        .apply();
+                renderModelSelector();
+            }
+        };
     }
 
     private void sendChat() {
@@ -1232,6 +1281,9 @@ final class LlmViewer {
         String promptFinal = prompt;
         String negative = negativeInput.getText()
                 .toString().trim();
+        JSONObject before = snapshotPower();
+        Runnable rollback =
+                optimisticRollback(before, null);
         localPending = true;
         try {
             power.put("phase", "starting");
@@ -1246,9 +1298,11 @@ final class LlmViewer {
         String bearer = Pairing.bearer(activity);
         if (bearer.isEmpty()) {
             localPending = false;
+            rollback.run();
             Toast.makeText(activity,
                     "送信エラー：ペアリングが必要です",
                     Toast.LENGTH_SHORT).show();
+            render();
             return;
         }
         String[] wh = selectedSize.split("x");
@@ -1278,6 +1332,7 @@ final class LlmViewer {
             } catch (Exception e) {
                 handler.post(() -> {
                     localPending = false;
+                    rollback.run();
                     // llm-attach-v1: restore for retry.
                     if (!attach.isEmpty()
                             && attachBase64.isEmpty()) {
@@ -1289,6 +1344,9 @@ final class LlmViewer {
                             "送信エラー：送信できなかったよ",
                             Toast.LENGTH_SHORT).show();
                     render();
+                    // Reconcile with the bridge in
+                    // case the job actually landed.
+                    fetch();
                 });
             }
         });
@@ -1532,6 +1590,14 @@ final class LlmViewer {
     private void post(String kind, String text,
                       String action, String attach,
                       Bitmap attachBmp) {
+        post(kind, text, action, attach, attachBmp,
+                null);
+    }
+
+    private void post(String kind, String text,
+                      String action, String attach,
+                      Bitmap attachBmp,
+                      Runnable rollback) {
         String bearer = Pairing.bearer(activity);
         if (bearer.isEmpty()) {
             if ("chat".equals(kind)) {
@@ -1542,6 +1608,7 @@ final class LlmViewer {
                 dropOptimisticChat();
             }
             localPending = false;
+            if (rollback != null) rollback.run();
             if ("chat".equals(kind) && input != null
                     && input.getText().toString()
                         .trim().isEmpty()) {
@@ -1603,7 +1670,11 @@ final class LlmViewer {
                     }
                     // sync-strict-v1: never wedge busy;
                     // restore the chat text for retry.
+                    // llm-senderr-rollback-v1: state
+                    // back to exactly pre-tap, then
+                    // reconcile in case it landed.
                     localPending = false;
+                    if (rollback != null) rollback.run();
                     if ("chat".equals(kind)
                             && input != null
                             && input.getText().toString()
@@ -1620,6 +1691,7 @@ final class LlmViewer {
                             "送信エラー：送信できなかったよ",
                             Toast.LENGTH_SHORT).show();
                     render();
+                    fetch();
                 });
             }
         });

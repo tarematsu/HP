@@ -743,6 +743,55 @@ public class MainActivityLayoutTest {
         assertNotNull("thinking error label",
                 findText(activity,
                         "思考エラー：応答がなかったよ"));
+        // llm-senderr-rollback-v1: a send error
+        // leaves the state exactly as before the
+        // tap; optimistic stopping must not wedge
+        // busy/lockout.
+        setField(viewer, "localPending", false);
+        for (int i = 0; i < msgs.length(); i++) {
+            msgs.getJSONObject(i).put("status", "done");
+        }
+        setField(viewer, "power",
+                new org.json.JSONObject()
+                        .put("pc", "on").put("llm", "on")
+                        .put("phase", "idle")
+                        .put("model", "gemma4")
+                        .put("ts", 12345L));
+        java.lang.reflect.Method snapshotPower =
+                viewer.getClass().getDeclaredMethod(
+                        "snapshotPower");
+        snapshotPower.setAccessible(true);
+        Object beforePower = snapshotPower.invoke(viewer);
+        org.json.JSONObject optimistic =
+                (org.json.JSONObject) getField(
+                        viewer, "power");
+        optimistic.put("phase", "stopping");
+        optimistic.put("detail", "切り替え中");
+        optimistic.put("ts",
+                System.currentTimeMillis());
+        java.lang.reflect.Method busyMethod =
+                viewer.getClass()
+                        .getDeclaredMethod("busy");
+        busyMethod.setAccessible(true);
+        assertTrue("optimistic stopping is busy",
+                (Boolean) busyMethod.invoke(viewer));
+        java.lang.reflect.Method rollbackMethod =
+                viewer.getClass().getDeclaredMethod(
+                        "optimisticRollback",
+                        org.json.JSONObject.class,
+                        String.class);
+        rollbackMethod.setAccessible(true);
+        ((Runnable) rollbackMethod.invoke(viewer,
+                beforePower, null)).run();
+        org.json.JSONObject restored =
+                (org.json.JSONObject) getField(
+                        viewer, "power");
+        assertEquals("phase restored", "idle",
+                restored.optString("phase", ""));
+        assertEquals("power ts restored", 12345L,
+                restored.optLong("ts", 0));
+        assertTrue("not busy after rollback",
+                !(Boolean) busyMethod.invoke(viewer));
         // llm-gen-time-v1: generation time right of
         // the assistant bubble must actually render.
         msgs.put(new org.json.JSONObject()
