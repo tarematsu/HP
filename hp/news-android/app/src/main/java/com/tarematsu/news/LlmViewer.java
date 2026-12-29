@@ -261,6 +261,37 @@ final class LlmViewer {
         powerRow.addView(pcToggle, weight());
         powerRow.addView(spacer());
         powerRow.addView(llmToggle, weight());
+        powerRow.addView(spacer());
+        // pc-power-strict-v1: verified PC restart.
+        TextView restartButton = tv("PC再起動", 13,
+                INK, true);
+        restartButton.setGravity(Gravity.CENTER);
+        restartButton.setBackground(rounded(BG2, 14));
+        restartButton.setPadding(dp(8), dp(9),
+                dp(8), dp(9));
+        restartButton.setOnClickListener(v ->
+            new AlertDialog.Builder(activity)
+                .setMessage("PCを再起動する？"
+                        + "（LLMも止まるよ）")
+                .setPositiveButton("再起動する",
+                        (d, w) -> {
+                            localPending = true;
+                            try {
+                                power.put("phase",
+                                        "stopping");
+                                power.put("detail",
+                                        "再起動中");
+                                power.put("ts", System
+                                    .currentTimeMillis());
+                            } catch (Exception ignored) {
+                            }
+                            render();
+                            post("power", "",
+                                    "pc-restart");
+                        })
+                .setNegativeButton("やめる", null)
+                .show());
+        powerRow.addView(restartButton, weight());
         root.addView(powerRow);
 
         // Chat / image-generation buttons one row up,
@@ -1253,7 +1284,13 @@ final class LlmViewer {
                 }
                 seq = Math.max(seq, result.optLong("seq", seq));
                 JSONObject p = result.optJSONObject("power");
-                if (p != null) power = p;
+                // pc-power-strict-v1: ignore stale
+                // snapshots (route switch / replay);
+                // bridge reconcile ts is authoritative.
+                if (p != null && p.optLong("ts", 0)
+                        >= power.optLong("ts", 0) - 2000) {
+                    power = p;
+                }
                 boolean anyPending = false;
                 for (int i = 0; i < messages.length(); i++) {
                     JSONObject m = messages.optJSONObject(i);

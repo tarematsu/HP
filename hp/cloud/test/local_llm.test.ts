@@ -101,6 +101,21 @@ describe("local llm mailbox", () => {
         .toBe("Gemma-4-26B-A4B Platoに切り替え");
     });
 
+  it("queues verified pc-restart", async () => {
+    // pc-power-strict-v1
+    const env = makeEnv();
+    const r = await receiveLocalLlm(post({
+      id: "r1", kind: "power", action: "pc-restart",
+    }), env);
+    expect(r.status).toBe(200);
+    const job = await (await readLocalLlmJob(env))
+      .json() as {
+        pending: Array<{ action?: string;
+          text: string }> };
+    expect(job.pending[0]?.action).toBe("pc-restart");
+    expect(job.pending[0]?.text).toBe("PC再起動");
+  });
+
   it("separates PC power and LLM toggles",
     async () => {
       // llm-power-toggle-v1

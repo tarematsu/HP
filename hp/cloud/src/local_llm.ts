@@ -337,7 +337,9 @@ export async function receiveLocalLlm(
   if (kind === "power"
       && !["on", "off", "status", "switch",
           // llm-power-toggle-v1: PC and LLM separate.
-          "pc-on", "pc-off", "llm-on", "llm-off"]
+          "pc-on", "pc-off", "llm-on", "llm-off",
+          // pc-power-strict-v1: verified restart.
+          "pc-restart"]
         .includes(action)) {
     return json({ error: "bad action" }, { status: 400 });
   }
@@ -350,6 +352,7 @@ export async function receiveLocalLlm(
         ? "PC電源オン"
       : action === "off" || action === "pc-off"
         ? "PC電源オフ"
+      : action === "pc-restart" ? "PC再起動"
       : action === "llm-on" ? "LLMオン"
       : action === "llm-off" ? "LLMオフ"
       : action === "switch"
@@ -559,6 +562,7 @@ export async function receiveLocalLlmJob(
     if (target.kind === "power"
         && (target.action === "off"
             || target.action === "pc-off"
+            || target.action === "pc-restart"
             || target.action === "llm-off")) {
       for (const m of state.messages) {
         if (m.imageId) droppedImages.add(m.imageId);
