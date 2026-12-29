@@ -282,9 +282,43 @@ final class LlmViewer {
                 new LinearLayout.LayoutParams(
                         dp(48),
                         ViewGroup.LayoutParams.MATCH_PARENT));
-        TextView title = tv("LLM", 19, INK, true);
-        header.addView(title, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // llm-avatar-header-v1: Muse avatar centered
+        // at the top (breathing animation, gif-like);
+        // the "LLM" title text is gone.
+        android.widget.FrameLayout avatarBox =
+                new android.widget.FrameLayout(activity);
+        android.widget.ImageView avatar =
+                new android.widget.ImageView(activity);
+        avatar.setImageResource(R.drawable.felis_avatar);
+        avatar.setScaleType(
+                android.widget.ImageView.ScaleType.CENTER_CROP);
+        avatar.setContentDescription("フェリス");
+        android.graphics.drawable.GradientDrawable clip =
+                new android.graphics.drawable.GradientDrawable();
+        clip.setShape(android.graphics.drawable
+                .GradientDrawable.OVAL);
+        clip.setColor(BG2);
+        avatar.setBackground(clip);
+        avatar.setClipToOutline(true);
+        android.widget.FrameLayout.LayoutParams alp =
+                new android.widget.FrameLayout.LayoutParams(
+                        dp(56), dp(56),
+                        Gravity.CENTER);
+        avatarBox.addView(avatar, alp);
+        android.animation.ObjectAnimator breathe =
+                android.animation.ObjectAnimator.ofFloat(
+                        avatar, "scaleY", 1f, 1.04f);
+        breathe.setDuration(1600);
+        breathe.setRepeatCount(
+                android.animation.ValueAnimator.INFINITE);
+        breathe.setRepeatMode(
+                android.animation.ValueAnimator.REVERSE);
+        breathe.setInterpolator(new android.view.animation
+                .AccelerateDecelerateInterpolator());
+        breathe.start();
+        header.addView(avatarBox,
+                new LinearLayout.LayoutParams(
+                        0, dp(64), 1f));
         powerLine = tv("PC … / LLM …", 12, GRAY, false);
         header.addView(powerLine);
         root.addView(header);
