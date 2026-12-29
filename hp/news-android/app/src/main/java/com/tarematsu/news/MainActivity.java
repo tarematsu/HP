@@ -951,6 +951,13 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode,
             int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        // llm-attach-v1: LLM tab image picker.
+        if (requestCode == LlmViewer.PICK_IMAGE_REQUEST
+                && llmViewer != null) {
+            llmViewer.onImagePicked(
+                    resultCode == RESULT_OK && data != null
+                            ? data.getData() : null);
+        }
         if (requestCode == 4205
                 && aiSearchFileCallback != null) {
             aiSearchFileCallback.onReceiveValue(

@@ -357,8 +357,12 @@ describe("local llm image generation mailbox", () => {
           text: async () => value as string,
           body: value,
           arrayBuffer: async () =>
-            new TextEncoder().encode(
-              String(value)).buffer,
+            value instanceof Uint8Array
+              ? value.buffer.slice(
+                  value.byteOffset,
+                  value.byteOffset + value.byteLength)
+              : new TextEncoder().encode(
+                  String(value)).buffer,
           etag: "e1",
           httpMetadata: {
             contentType: meta.get(key) || "image/png",
@@ -505,6 +509,55 @@ describe("local llm image generation mailbox", () => {
       }), env);
       expect(store.has("local-llm/images/g5"))
         .toBe(false);
+    });
+
+  it("attachment rides job read only, dies on complete",
+    async () => {
+      // llm-attach-v1
+      const { env, store } = makeImageEnv();
+      const jpg = Buffer.from(
+        [0xff, 0xd8, 0xff, 0xe0]).toString("base64");
+      const res = await receiveLocalLlm(post({
+        id: "a1", kind: "chat", text: "",
+        attachment: { dataBase64: jpg,
+          contentType: "image/jpeg" },
+      }), env);
+      expect(res.status).toBe(200);
+      await receiveLocalLlm(post({
+        id: "a2", kind: "image", text: "cat ears",
+        denoise: 0.55,
+        attachment: { dataBase64: jpg,
+          contentType: "image/jpeg" },
+      }), env);
+      const job = await (await readLocalLlmJob(env))
+        .json() as { pending: Array<Record<
+          string, unknown>> };
+      expect(job.pending[0]).toMatchObject({
+        hasAttach: true,
+        text: "この画像について教えて",
+        attachment: { dataBase64: jpg,
+          contentType: "image/jpeg" },
+      });
+      expect(job.pending[1]).toMatchObject({
+        hasAttach: true, denoise: 0.55,
+        attachment: { dataBase64: jpg },
+      });
+      // Phone read never carries the bytes.
+      const all = await (await readLocalLlm(new Request(
+        "https://example.test/v1/local-llm?after=0"),
+        env)).json() as { messages: Array<
+          Record<string, unknown>> };
+      expect(JSON.stringify(all)).not.toContain(jpg);
+      expect(all.messages[0]).toMatchObject(
+        { hasAttach: true });
+      // Completion deletes the attachment object.
+      await receiveLocalLlmJob(post({
+        id: "a1", answer: "見えたよ",
+      }), env);
+      expect(store.has("local-llm/attach/a1"))
+        .toBe(false);
+      expect(store.has("local-llm/attach/a2"))
+        .toBe(true);
     });
 
   it("ack keeps session rows until restart/off",

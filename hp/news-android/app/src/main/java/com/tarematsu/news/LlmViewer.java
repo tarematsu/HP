@@ -174,6 +174,22 @@ final class LlmViewer {
     // cannot be fetched outside (never mirrored);
     // do not retry it every poll on the same route.
     private String failedImageKey;
+    // llm-attach-v1: one attached image shared by
+    // chat (Gemma-4 vision) and image generation
+    // (img2img init). RAM only, downscaled JPEG.
+    static final int PICK_IMAGE_REQUEST = 4206;
+    private Bitmap attachBitmap;
+    private String attachBase64 = "";
+    private LinearLayout attachRow;
+    private ImageView attachThumb;
+    private TextView attachLabel;
+    private LinearLayout denoiseRow;
+    private TextView[] denoiseChips;
+    private double selectedDenoise = 0.55;
+    private static final double[] DENOISE_VALUES =
+            {0.35, 0.55, 0.75};
+    private final java.util.Map<String, Bitmap>
+            attachThumbs = new java.util.HashMap<>();
 
     // Realtime status only while this tab is open:
     // poll 1.5s + watch heartbeat 15s, both stop in
@@ -350,6 +366,7 @@ final class LlmViewer {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         buildImagePanel(root);
 
+        buildAttachRow(root);
         // llm-status-single-v1: exactly one status line,
         // directly above the input bar.
         statusLine = tv("● 確認中…", 13, GRAY, true);
@@ -379,6 +396,7 @@ final class LlmViewer {
                 View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setContentDescription("ローカルAIにメッセージ");
         input.setMaxLines(4);
+        bar.addView(attachButton());
         bar.addView(input, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView send = tv("送信", 15, INK, true);
@@ -757,8 +775,15 @@ final class LlmViewer {
     private void sendChat() {
         if (busy()) return;
         String text = input.getText().toString().trim();
-        if (text.isEmpty()) return;
+        // llm-attach-v1: image-only send is allowed.
+        String attach = attachBase64;
+        Bitmap attachBmp = attachBitmap;
+        if (text.isEmpty() && attach.isEmpty()) return;
+        if (text.isEmpty()) {
+            text = "この画像について教えて";
+        }
         input.setText("");
+        clearAttachment();
         localPending = true;
         // llm-send-state-v1: show the bubble at once as
         // 送信中...; the same job id dedups it in
@@ -776,11 +801,18 @@ final class LlmViewer {
             mine.put("ts", System.currentTimeMillis());
             mine.put("_route",
                     localMode ? "local" : "cloud");
+            if (!attach.isEmpty()) {
+                mine.put("hasAttach", true);
+                if (attachBmp != null) {
+                    attachThumbs.put(
+                            chatSendingId, attachBmp);
+                }
+            }
             messages.put(mine);
         } catch (Exception ignored) {
         }
         render();
-        post("chat", text, "");
+        post("chat", text, "", attach, attachBmp);
     }
 
     private void dropOptimisticChat() {
@@ -894,6 +926,31 @@ final class LlmViewer {
         stepsRow.setOrientation(LinearLayout.HORIZONTAL);
         stepsRow.setPadding(0, dp(8), 0, 0);
         panel.addView(stepsRow);
+        // llm-attach-v1: img2img change strength,
+        // shown only while an image is attached.
+        denoiseRow = new LinearLayout(activity);
+        denoiseRow.setOrientation(
+                LinearLayout.HORIZONTAL);
+        denoiseRow.setPadding(0, dp(8), 0, 0);
+        String[] denoiseNames = {
+                "変化小", "変化中", "変化大"};
+        denoiseChips = new TextView[
+                DENOISE_VALUES.length];
+        for (int i = 0; i < DENOISE_VALUES.length;
+                i++) {
+            double value = DENOISE_VALUES[i];
+            denoiseChips[i] = optionChip(
+                    denoiseNames[i], () -> {
+                        selectedDenoise = value;
+                        renderDenoiseChips();
+                    });
+            if (i > 0) denoiseRow.addView(spacer());
+            denoiseRow.addView(denoiseChips[i],
+                    weight());
+        }
+        denoiseRow.setVisibility(View.GONE);
+        panel.addView(denoiseRow);
+        renderDenoiseChips();
         // llm-image-preset-v1: chips + defaults for
         // the saved image model.
         applyImagePreset();
@@ -942,7 +999,8 @@ final class LlmViewer {
         generateButton.setOnClickListener(v -> {
             if (busy()) return;
             if (promptInput.getText().toString()
-                    .trim().isEmpty()) {
+                    .trim().isEmpty()
+                    && attachBase64.isEmpty()) {
                 Toast.makeText(activity,
                         "プロンプトを入れてね",
                         Toast.LENGTH_SHORT).show();
@@ -956,6 +1014,7 @@ final class LlmViewer {
                     .setNegativeButton("やめる", null)
                     .show();
         });
+        imageBar.addView(attachButton());
         imageBar.addView(generateButton, weight());
         imageBar.setVisibility(View.GONE);
         root.addView(imageBar);
@@ -1006,6 +1065,7 @@ final class LlmViewer {
                     imageMode ? View.VISIBLE : View.GONE);
         }
         renderModelSelector();
+        renderAttachRow();
         updateImagePanel();
     }
 
@@ -1013,7 +1073,15 @@ final class LlmViewer {
         if (busy()) return;
         String prompt = promptInput.getText().toString()
                 .trim();
-        if (prompt.isEmpty()) return;
+        String attach = attachBase64;
+        Bitmap attachBmp = attachBitmap;
+        if (prompt.isEmpty() && attach.isEmpty()) return;
+        if (prompt.isEmpty()) {
+            prompt = "same subject, high quality, "
+                    + "detailed";
+        }
+        clearAttachment();
+        String promptFinal = prompt;
         String negative = negativeInput.getText()
                 .toString().trim();
         localPending = true;
@@ -1043,18 +1111,33 @@ final class LlmViewer {
                         + UUID.randomUUID().toString());
                 body.put("kind", "image");
                 body.put("imageModel", imageModel);
-                body.put("text", prompt);
+                body.put("text", promptFinal);
                 body.put("negative", negative);
                 body.put("width",
                         Integer.parseInt(wh[0]));
                 body.put("height",
                         Integer.parseInt(wh[1]));
                 body.put("steps", selectedSteps);
+                // llm-attach-v1: img2img init image.
+                if (!attach.isEmpty()) {
+                    JSONObject att = new JSONObject();
+                    att.put("dataBase64", attach);
+                    att.put("contentType", "image/jpeg");
+                    body.put("attachment", att);
+                    body.put("denoise", selectedDenoise);
+                }
                 requestRouted("POST", "", body.toString());
                 handler.post(this::fetch);
             } catch (Exception e) {
                 handler.post(() -> {
                     localPending = false;
+                    // llm-attach-v1: restore for retry.
+                    if (!attach.isEmpty()
+                            && attachBase64.isEmpty()) {
+                        attachBase64 = attach;
+                        attachBitmap = attachBmp;
+                        renderAttachRow();
+                    }
                     Toast.makeText(activity,
                             "送信エラー：送信できなかったよ",
                             Toast.LENGTH_SHORT).show();
@@ -1271,6 +1354,12 @@ final class LlmViewer {
 
     private void post(String kind, String text,
                       String action) {
+        post(kind, text, action, "", null);
+    }
+
+    private void post(String kind, String text,
+                      String action, String attach,
+                      Bitmap attachBmp) {
         String bearer = Pairing.bearer(activity);
         if (bearer.isEmpty()) {
             if ("chat".equals(kind)) {
@@ -1285,6 +1374,12 @@ final class LlmViewer {
                     && input.getText().toString()
                         .trim().isEmpty()) {
                 input.setText(text);
+            }
+            if (!attach.isEmpty()
+                    && attachBase64.isEmpty()) {
+                attachBase64 = attach;
+                attachBitmap = attachBmp;
+                renderAttachRow();
             }
             Toast.makeText(activity,
                     "送信エラー：ペアリングが必要です",
@@ -1305,6 +1400,13 @@ final class LlmViewer {
                 if (!text.isEmpty()) body.put("text", text);
                 if (!action.isEmpty()) {
                     body.put("action", action);
+                }
+                // llm-attach-v1: chat vision input.
+                if (!attach.isEmpty()) {
+                    JSONObject att = new JSONObject();
+                    att.put("dataBase64", attach);
+                    att.put("contentType", "image/jpeg");
+                    body.put("attachment", att);
                 }
                 // llm-log-transition-v1: chat/power go
                 // through the same route as fetch (home
@@ -1335,6 +1437,12 @@ final class LlmViewer {
                             && input.getText().toString()
                                 .trim().isEmpty()) {
                         input.setText(text);
+                    }
+                    if (!attach.isEmpty()
+                            && attachBase64.isEmpty()) {
+                        attachBase64 = attach;
+                        attachBitmap = attachBmp;
+                        renderAttachRow();
                     }
                     Toast.makeText(activity,
                             "送信エラー：送信できなかったよ",
@@ -1811,6 +1919,166 @@ final class LlmViewer {
                 : "off".equals(value) ? "オフ" : "不明";
     }
 
+    // ---- llm-attach-v1 helpers ----
+    private TextView attachButton() {
+        TextView button = tv("画像", 13, INK, true);
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(rounded(BG, 18));
+        button.setPadding(dp(12), dp(10),
+                dp(12), dp(10));
+        button.setContentDescription("画像を添付");
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(8);
+        button.setLayoutParams(lp);
+        button.setOnClickListener(v -> {
+            if (busy()) return;
+            android.content.Intent intent =
+                    new android.content.Intent(
+                            android.content.Intent
+                                    .ACTION_GET_CONTENT);
+            intent.setType("image/*");
+            intent.addCategory(android.content.Intent
+                    .CATEGORY_OPENABLE);
+            try {
+                activity.startActivityForResult(intent,
+                        PICK_IMAGE_REQUEST);
+            } catch (Exception e) {
+                Toast.makeText(activity,
+                        "画像を選べなかったよ",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+        return button;
+    }
+
+    private void buildAttachRow(LinearLayout root) {
+        attachRow = new LinearLayout(activity);
+        attachRow.setOrientation(
+                LinearLayout.HORIZONTAL);
+        attachRow.setGravity(Gravity.CENTER_VERTICAL);
+        attachRow.setPadding(dp(16), dp(6),
+                dp(16), dp(2));
+        attachThumb = new ImageView(activity);
+        attachThumb.setScaleType(
+                ImageView.ScaleType.CENTER_CROP);
+        attachThumb.setContentDescription("添付画像");
+        attachRow.addView(attachThumb,
+                new LinearLayout.LayoutParams(
+                        dp(48), dp(48)));
+        attachLabel = tv("", 13, GRAY, false);
+        attachLabel.setPadding(dp(10), 0, 0, 0);
+        attachRow.addView(attachLabel, weight());
+        TextView remove = tv("外す", 13, INK, true);
+        remove.setGravity(Gravity.CENTER);
+        remove.setBackground(rounded(BG2, 14));
+        remove.setPadding(dp(14), dp(8),
+                dp(14), dp(8));
+        remove.setOnClickListener(v -> {
+            clearAttachment();
+            render();
+        });
+        attachRow.addView(remove);
+        attachRow.setVisibility(View.GONE);
+        root.addView(attachRow);
+        renderAttachRow();
+    }
+
+    private void renderAttachRow() {
+        if (attachRow == null) return;
+        boolean has = !attachBase64.isEmpty();
+        attachRow.setVisibility(
+                has ? View.VISIBLE : View.GONE);
+        if (has && attachBitmap != null) {
+            attachThumb.setImageBitmap(attachBitmap);
+        }
+        if (attachLabel != null) {
+            attachLabel.setText(imageMode
+                    ? "添付画像をもとに生成するよ"
+                    : "添付画像を見て答えるよ"
+                            + "（Gemma-4）");
+        }
+        if (denoiseRow != null) {
+            denoiseRow.setVisibility(
+                    has ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void renderDenoiseChips() {
+        if (denoiseChips == null) return;
+        for (int i = 0; i < denoiseChips.length; i++) {
+            denoiseChips[i].setBackground(rounded(
+                    DENOISE_VALUES[i] == selectedDenoise
+                            ? BLUE_DARK : BG2, 14));
+        }
+    }
+
+    private void clearAttachment() {
+        attachBase64 = "";
+        attachBitmap = null;
+        renderAttachRow();
+    }
+
+    void onImagePicked(android.net.Uri uri) {
+        if (uri == null) return;
+        executor.execute(() -> {
+            try {
+                Bitmap bmp;
+                try (InputStream in = activity
+                        .getContentResolver()
+                        .openInputStream(uri)) {
+                    bmp = BitmapFactory.decodeStream(in);
+                }
+                if (bmp == null) {
+                    throw new IllegalStateException(
+                            "decode");
+                }
+                // Downscale to 1024 long edge: vision
+                // and img2img need no more, and the
+                // mailbox payload stays small.
+                int max = Math.max(bmp.getWidth(),
+                        bmp.getHeight());
+                if (max > 1024) {
+                    float s = 1024f / max;
+                    bmp = Bitmap.createScaledBitmap(bmp,
+                            Math.max(1, Math.round(
+                                    bmp.getWidth() * s)),
+                            Math.max(1, Math.round(
+                                    bmp.getHeight() * s)),
+                            true);
+                }
+                Bitmap flat = Bitmap.createBitmap(
+                        bmp.getWidth(), bmp.getHeight(),
+                        Bitmap.Config.ARGB_8888);
+                android.graphics.Canvas canvas =
+                        new android.graphics.Canvas(flat);
+                canvas.drawColor(Color.WHITE);
+                canvas.drawBitmap(bmp, 0, 0, null);
+                java.io.ByteArrayOutputStream out =
+                        new java.io.ByteArrayOutputStream();
+                flat.compress(Bitmap.CompressFormat.JPEG,
+                        85, out);
+                String b64 = android.util.Base64
+                        .encodeToString(out.toByteArray(),
+                                android.util.Base64.NO_WRAP);
+                Bitmap shown = flat;
+                handler.post(() -> {
+                    attachBitmap = shown;
+                    attachBase64 = b64;
+                    renderAttachRow();
+                    render();
+                });
+            } catch (Exception e) {
+                handler.post(() -> Toast.makeText(
+                        activity,
+                        "画像を読み込めなかったよ",
+                        Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
     private void render() {
         if (list == null) return;
         String detail = power.optString("detail", "");
@@ -2069,6 +2337,27 @@ final class LlmViewer {
                 slp.rightMargin = dp(6);
                 slp.gravity = Gravity.BOTTOM;
                 row.addView(sending, slp);
+            }
+            // llm-attach-v1: attached image thumbnail
+            // (RAM copy from send time) left of bubble.
+            Bitmap thumb = attachThumbs.get(
+                    m.optString("id", ""));
+            if (mine && thumb != null) {
+                ImageView iv = new ImageView(activity);
+                iv.setImageBitmap(thumb);
+                iv.setScaleType(
+                        ImageView.ScaleType.CENTER_CROP);
+                iv.setContentDescription("添付画像");
+                LinearLayout.LayoutParams ilp =
+                        new LinearLayout.LayoutParams(
+                                dp(72), dp(72));
+                ilp.topMargin = dp(6);
+                ilp.rightMargin = dp(6);
+                ilp.gravity = Gravity.BOTTOM;
+                row.addView(iv, ilp);
+            } else if (mine
+                    && m.optBoolean("hasAttach")) {
+                bubble.setText("画像添付\n" + text);
             }
             row.addView(bubble, lp);
             // llm-speed-bubble-v1: generation time /

@@ -39,6 +39,14 @@ import type { Env } from "./sources";
 //                              assistant message; power
 //                              alone is a status heartbeat.
 //
+// llm-attach-v1: one attached image per chat /
+// image job. Bytes live in R2 (local-llm/attach/<id>)
+// only until the job completes or the log clears;
+// the phone read model carries hasAttach only, the
+// bridge job read carries the bytes. Chat attachment
+// is Gemma-4 vision input; image attachment is the
+// img2img init image (denoise 0.1-0.95).
+//
 // llm-image-gen-v1: image generation mode. Paired phone
 // posts { id, kind:"image", text:prompt, negative?,
 // width, height, steps }; the bridge stops every LLM
@@ -70,6 +78,11 @@ const IMAGE_SIZES = new Set([
 const imageObjectKey = (id: string) =>
   "local-llm/images/"
   + id.replace(/[^A-Za-z0-9:_-]/g, "_");
+// llm-attach-v1
+const MAX_ATTACH_BYTES = 3 * 1024 * 1024;
+const attachObjectKey = (id: string) =>
+  "local-llm/attach/"
+  + id.replace(/[^A-Za-z0-9:_-]/g, "_");
 
 export interface LocalLlmMessage {
   seq: number;
@@ -82,6 +95,10 @@ export interface LocalLlmMessage {
   steps?: number;
   imageModel?: string;
   imageId?: string;
+  // llm-attach-v1
+  attachId?: string;
+  hasAttach?: boolean;
+  denoise?: number;
   // llm-speed-bubble-v1: generation wall time /
   // completion tokens for the bubble-side label.
   genMs?: number;
@@ -271,6 +288,9 @@ async function mutate<T>(
           return true;
         }
         if (m.imageId) expiredImages.push(m.imageId);
+        if (m.attachId) {
+          expiredImages.push("attach:" + m.attachId);
+        }
         return false;
       });
     if (loaded.state.messages.length > MAX_MESSAGES) {
@@ -278,6 +298,9 @@ async function mutate<T>(
         0, loaded.state.messages.length - MAX_MESSAGES);
       for (const m of dropped) {
         if (m.imageId) expiredImages.push(m.imageId);
+        if (m.attachId) {
+          expiredImages.push("attach:" + m.attachId);
+        }
       }
       loaded.state.messages =
         loaded.state.messages.slice(-MAX_MESSAGES);
@@ -293,7 +316,9 @@ async function mutate<T>(
     if (stored !== null) {
       for (const dropped of expiredImages) {
         await env.DATA_BUCKET.delete(
-          imageObjectKey(dropped)).catch(() => {});
+          dropped.startsWith("attach:")
+            ? attachObjectKey(dropped.slice(7))
+            : imageObjectKey(dropped)).catch(() => {});
       }
       return result;
     }
@@ -343,12 +368,44 @@ export async function receiveLocalLlm(
   }
   const kind = body.kind === "power" ? "power"
     : body.kind === "image" ? "image" : "chat";
+  // llm-attach-v1: validated attachment (chat/image).
+  const attRaw = (body.attachment
+      && typeof body.attachment === "object")
+    ? body.attachment as Record<string, unknown> : null;
+  const attB64 = attRaw
+      && typeof attRaw.dataBase64 === "string"
+      && kind !== "power"
+    ? attRaw.dataBase64 : "";
+  const attType = attRaw
+      && ["image/png", "image/jpeg", "image/webp"]
+        .includes(String(attRaw.contentType))
+    ? String(attRaw.contentType) : "image/jpeg";
+  const denoise = Math.min(0.95, Math.max(0.1,
+    Number(body.denoise) || 0.55));
   const action = typeof body.action === "string"
     ? body.action : "";
   const text = typeof body.text === "string"
     ? body.text.trim().slice(0, MAX_TEXT_CHARS) : "";
-  if (kind !== "power" && !text) {
+  if (kind !== "power" && !text && !attB64) {
     return json({ error: "text required" }, { status: 400 });
+  }
+  let attBytes: Uint8Array | null = null;
+  if (attB64) {
+    try {
+      const binary = atob(attB64);
+      attBytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        attBytes[i] = binary.charCodeAt(i);
+      }
+    } catch {
+      return json({ error: "bad attachment" },
+        { status: 400 });
+    }
+    if (!attBytes.length
+        || attBytes.length > MAX_ATTACH_BYTES) {
+      return json({ error: "bad attachment size" },
+        { status: 400 });
+    }
   }
   // llm-image-gen-v1: validated generation parameters;
   // anything off-list falls back to a safe SDXL size.
@@ -395,7 +452,15 @@ export async function receiveLocalLlm(
             : "Gemma-4-26B-A4B Plato")
           + "に切り替え"
         : "電源状態を確認"
-    : text;
+    : text || (kind === "image"
+        ? "same subject, high quality, detailed"
+        : "この画像について教えて");
+  if (attBytes && env.DATA_BUCKET) {
+    await env.DATA_BUCKET.put(
+      attachObjectKey(id), attBytes, {
+        httpMetadata: { contentType: attType },
+      });
+  }
   const droppedImages = new Set<string>();
   const message = await mutate(env, state => {
     droppedImages.clear();
@@ -420,6 +485,9 @@ export async function receiveLocalLlm(
       // the previous session's generated images.
       for (const m of state.messages) {
         if (m.imageId) droppedImages.add(m.imageId);
+        if (m.attachId) {
+          droppedImages.add("attach:" + m.attachId);
+        }
       }
       state.messages = [];
       state.session++;
@@ -434,12 +502,18 @@ export async function receiveLocalLlm(
         negative, width: imgWidth, height: imgHeight,
         steps: imgSteps, imageModel,
       } : {}),
+      ...(attBytes ? {
+        attachId: id, hasAttach: true,
+        ...(kind === "image" ? { denoise } : {}),
+      } : {}),
     });
   });
   if (env.DATA_BUCKET) {
     for (const dropped of droppedImages) {
       await env.DATA_BUCKET.delete(
-        imageObjectKey(dropped)).catch(() => {});
+        dropped.startsWith("attach:")
+          ? attachObjectKey(dropped.slice(7))
+          : imageObjectKey(dropped)).catch(() => {});
     }
   }
   return json({ ok: true, message });
@@ -495,10 +569,34 @@ export async function readLocalLlmJob(
     .map(m => ({ role: m.role, text: m.text }));
   // sync-strict-v1: expired pending jobs are never
   // handed out again after a bridge/line outage.
-  const pending = state.messages
+  const pending = await Promise.all(state.messages
     .filter(m => m.status === "pending"
       && Date.now() - m.ts <= PENDING_TTL_MS)
-    .map(m => ({ ...m, context: chatUpTo(m.seq) }));
+    .map(async m => {
+      // llm-attach-v1: bytes only on the job read.
+      let attachment: unknown;
+      if (m.attachId && env.DATA_BUCKET) {
+        const obj = await env.DATA_BUCKET.get(
+          attachObjectKey(m.attachId));
+        if (obj) {
+          const buf = new Uint8Array(
+            await obj.arrayBuffer());
+          let binary = "";
+          for (let i = 0; i < buf.length; i += 32768) {
+            binary += String.fromCharCode(
+              ...buf.subarray(i, i + 32768));
+          }
+          attachment = {
+            dataBase64: btoa(binary),
+            contentType:
+              obj.httpMetadata?.contentType
+              || "image/jpeg",
+          };
+        }
+      }
+      return { ...m, context: chatUpTo(m.seq),
+        ...(attachment ? { attachment } : {}) };
+    }));
   const context = pending.length
     ? pending[0]!.context
     : chatUpTo(state.seq);
@@ -618,6 +716,12 @@ export async function receiveLocalLlmJob(
               && m.seq > target.seq)) {
           droppedImages.add(m.imageId);
         }
+        if (m.attachId && m.id !== clearExceptId
+            && !(target !== undefined
+              && m.status === "pending"
+              && m.seq > target.seq)) {
+          droppedImages.add("attach:" + m.attachId);
+        }
       }
       state.messages = state.messages.filter(m =>
         m.id === clearExceptId
@@ -643,6 +747,11 @@ export async function receiveLocalLlmJob(
       return { ok: true, duplicate: true };
     }
     target.status = error ? "error" : "done";
+    // llm-attach-v1: attachment dies with the job.
+    if (target.attachId) {
+      droppedImages.add("attach:" + target.attachId);
+      delete target.attachId;
+    }
     const text = error || answer;
     if (text || storedImageId) {
       append(state, {
@@ -667,6 +776,9 @@ export async function receiveLocalLlmJob(
             || target.action === "llm-off")) {
       for (const m of state.messages) {
         if (m.imageId) droppedImages.add(m.imageId);
+        if (m.attachId) {
+          droppedImages.add("attach:" + m.attachId);
+        }
       }
       state.messages = [];
       state.session++;
@@ -690,7 +802,9 @@ export async function receiveLocalLlmJob(
     for (const dropped of droppedImages) {
       if (dropped !== storedImageId) {
         await env.DATA_BUCKET.delete(
-          imageObjectKey(dropped)).catch(() => {});
+          dropped.startsWith("attach:")
+            ? attachObjectKey(dropped.slice(7))
+            : imageObjectKey(dropped)).catch(() => {});
       }
     }
     if (!result.ok && storedImageId) {
