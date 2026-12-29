@@ -199,10 +199,12 @@ public class MainActivity extends Activity {
     // set pendingTransition; setContentViewWithInsets consumes
     // it, so same-screen rebuilds (comment append, font-size
     // change, stats load) stay still and cache-first display
-    // is never delayed. Tab/category switches do not animate
-    // at all: a whole-screen fade + rise on every switch read
-    // as flicker (user report 2026-12-20), so only forward /
-    // back navigation slides, without any alpha change.
+    // is never delayed. Forward / back navigation slides
+    // without any alpha change. Tab/category switches use
+    // the Kakuyomu-style entrance (tab-anim-v1, user
+    // request 2026-12-30): chrome + visible rows fade in
+    // with a small rise, staggered and capped; the bottom
+    // nav stays still and XXX never animates.
     private static final int TRANSITION_NONE = 0;
     private static final int TRANSITION_FORWARD = 1;
     private static final int TRANSITION_BACK = -1;
@@ -228,13 +230,54 @@ public class MainActivity extends Activity {
         return animationsEnabledCache;
     }
 
+    // tab-anim-v1: same fade + small rise as
+    // KakuyomuViewer.animateIn, staggered and capped.
+    private void animateInTab(View view, int index) {
+        if (view == null || index > 14
+                || !animationsEnabled()) {
+            return;
+        }
+        view.animate().cancel();
+        view.setAlpha(0f);
+        view.setTranslationY(dp(14));
+        view.animate().alpha(1f).translationY(0)
+                .setStartDelay(index * 28L)
+                .setDuration(240)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+    }
+
     /** Consume pendingTransition on the freshly set root. */
     private void runPendingTransition(View root) {
         int transition = pendingTransition;
         pendingTransition = TRANSITION_NONE;
         if (transition == TRANSITION_NONE
-                || transition == TRANSITION_TAB
                 || !animationsEnabled()) {
+            return;
+        }
+        if (transition == TRANSITION_TAB) {
+            // tab-anim-v1: list tabs （家計簿/天気/ニュース/
+            // メール） only. Kakuyomu animates itself, LLM
+            // animates in LlmViewer.show, XXX never does.
+            if (screen != Screen.LIST
+                    || !(root instanceof ViewGroup)) {
+                return;
+            }
+            ViewGroup group = (ViewGroup) root;
+            int last = group.getChildCount() - 1;
+            for (int i = 0; i < last; i++) {
+                animateInTab(group.getChildAt(i), i);
+            }
+            if (listView != null) {
+                listView.post(() -> {
+                    int rows = Math.min(
+                            listView.getChildCount(), 8);
+                    for (int i = 0; i < rows; i++) {
+                        animateInTab(
+                                listView.getChildAt(i), i + 2);
+                    }
+                });
+            }
             return;
         }
         float fromX = transition == TRANSITION_FORWARD
@@ -4358,9 +4401,11 @@ public class MainActivity extends Activity {
                 @Override public View getView(int i, View convert,
                                               ViewGroup parent) {
                     JSONObject article = articles.optJSONObject(i);
-                    // No per-row entrance animation: staggered
-                    // fade + rise on every switch flickered
-                    // (user report 2026-12-20).
+                    // tab-anim-v1: visible rows get the
+                    // Kakuyomu-style entrance on tab switch
+                    // (posted from runPendingTransition);
+                    // binding itself never animates, so
+                    // scroll recycling stays still.
                     View row = rowView(i, convert, article);
                     if (row.getAlpha() < 1f
                             || row.getTranslationY() != 0f) {

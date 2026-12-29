@@ -228,6 +228,22 @@ final class LlmViewer {
                 .getDisplayMetrics().density);
     }
 
+    // tab-anim-v1: same fade + small rise as
+    // KakuyomuViewer.animateIn.
+    private void animateInTab(View view, int index) {
+        if (view == null || index > 14) return;
+        view.animate().cancel();
+        view.setAlpha(0f);
+        view.setTranslationY(dp(14));
+        view.animate().alpha(1f).translationY(0)
+                .setStartDelay(index * 28L)
+                .setDuration(240)
+                .setInterpolator(
+                        new android.view.animation
+                                .DecelerateInterpolator())
+                .start();
+    }
+
     private TextView tv(String text, float size, int color,
                         boolean bold) {
         TextView view = new TextView(activity);
@@ -484,6 +500,13 @@ final class LlmViewer {
         buildImageBar(root);
 
         root.addView(bottomNav.get());
+        // tab-anim-v1: Kakuyomu-style entrance for the
+        // LLM tab too; bottom nav stays still.
+        animateInTab(header, 0);
+        animateInTab(powerRow, 1);
+        animateInTab(modelRow, 2);
+        animateInTab(scroll, 3);
+        animateInTab(bar, 4);
         activity.setContentView(root);
         renderMode();
         render();
