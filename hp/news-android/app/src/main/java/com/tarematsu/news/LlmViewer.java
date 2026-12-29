@@ -385,12 +385,23 @@ final class LlmViewer {
         // llm-header2-v1: three status buttons with
         // a leading dot, green/red like the status
         // pill; each tap opens a confirm dialog.
+        // llm-row-v1: PC / LLM / model share one row.
+        // PC and LLM are the same minimal fixed width;
+        // the model selector (added below, once prefs
+        // are loaded) takes all remaining width.
         pcToggle = toggleButton(true);
         llmToggle = toggleButton(false);
-        powerRow.addView(pcToggle, weight());
+        LinearLayout.LayoutParams toggleLp =
+                new LinearLayout.LayoutParams(dp(72),
+                        ViewGroup.LayoutParams
+                                .WRAP_CONTENT);
+        powerRow.addView(pcToggle, toggleLp);
         powerRow.addView(spacer());
-        powerRow.addView(llmToggle, weight());
-        root.addView(powerRow);
+        powerRow.addView(llmToggle,
+                new LinearLayout.LayoutParams(dp(72),
+                        ViewGroup.LayoutParams
+                                .WRAP_CONTENT));
+        powerRow.addView(spacer());
 
         model = activity.getSharedPreferences(
                 "llm-tab", android.content.Context.MODE_PRIVATE)
@@ -419,14 +430,12 @@ final class LlmViewer {
         if (!knownImageModel) {
             imageModel = "moss-image";
         }
-        LinearLayout modelRow = new LinearLayout(activity);
-        modelRow.setOrientation(LinearLayout.HORIZONTAL);
-        modelRow.setPadding(dp(16), 0, dp(16), dp(8));
-        // llm-norestart-v1: no PC restart button;
-        // the model selector takes the full row.
+        // llm-norestart-v1: no PC restart button.
+        // llm-row-v1: model selector fills the rest
+        // of the PC / LLM row.
         modelSelector = modelSelectorButton();
-        modelRow.addView(modelSelector, weight());
-        root.addView(modelRow);
+        powerRow.addView(modelSelector, weight());
+        root.addView(powerRow);
         renderModelSelector();
         buildImageControls(root);
 
@@ -518,9 +527,8 @@ final class LlmViewer {
         // LLM tab too; bottom nav stays still.
         animateInTab(header, 0);
         animateInTab(powerRow, 1);
-        animateInTab(modelRow, 2);
-        animateInTab(scroll, 3);
-        animateInTab(bar, 4);
+        animateInTab(scroll, 2);
+        animateInTab(bar, 3);
         activity.setContentView(root);
         renderMode();
         render();
@@ -571,7 +579,7 @@ final class LlmViewer {
     }
 
     private TextView toggleButton(boolean pc) {
-        TextView button = tv(pc ? "●PC電源" : "●LLM",
+        TextView button = tv(pc ? "●PC" : "●LLM",
                 13, INK, true);
         button.setGravity(Gravity.CENTER);
         button.setBackground(rounded(BG2, 14));
@@ -649,9 +657,9 @@ final class LlmViewer {
         boolean llmOn = "on".equals(
                 power.optString("llm", ""));
         if (pcToggle != null) {
-            pcToggle.setText(dotLabel("PC電源", pcOn));
+            pcToggle.setText(dotLabel("PC", pcOn));
             pcToggle.setBackground(rounded(BG2, 20));
-            pcToggle.setContentDescription("PC電源 "
+            pcToggle.setContentDescription("PC "
                     + powerLabel("pc") + " · "
                     + (localMode ? "ローカル"
                             : "クラウド"));

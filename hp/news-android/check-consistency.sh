@@ -338,6 +338,14 @@ check "sync strict cloud drain" "cloudCheckCounter" FelisInbox.java present
 check "llm avatar header" "llm-avatar-header-v1" LlmViewer.java present
 check "llm muse layout" "llm-muse-layout-v1" LlmViewer.java present
 check "llm header2" "llm-header2-v1" LlmViewer.java present
+check "llm one row" "llm-row-v1" LlmViewer.java present
+check "llm pc label short" "●PC電源" LlmViewer.java absent
+check "llm one row" "llm-row-v1" LlmViewer.java present
+check "llm pc label short" "●PC電源" LlmViewer.java absent
+check "llm one row" "llm-row-v1" LlmViewer.java present
+check "llm pc label short" "●PC電源" LlmViewer.java absent
+check "llm one row" "llm-row-v1" LlmViewer.java present
+check "llm pc label short" "●PC電源" LlmViewer.java absent
 check "llm seamless" "llm-seamless-v1" LlmViewer.java present
 check "llm seamless no mode button" "modeToggleButton" LlmViewer.java absent
 check "tab anim main" "tab-anim-v1" MainActivity.java present

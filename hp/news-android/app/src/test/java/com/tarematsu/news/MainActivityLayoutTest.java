@@ -674,9 +674,32 @@ public class MainActivityLayoutTest {
         // its off button.
         // llm-header2-v1: dot status buttons.
         assertNotNull("PC toggle missing",
-                findText(activity, "●PC電源"));
+                findText(activity, "●PC"));
         assertNotNull("LLM toggle missing",
                 findText(activity, "●LLM"));
+        // llm-row-v1: PC / LLM / model in one row;
+        // PC and LLM same minimal width, model fills
+        // the rest (weight).
+        android.view.View pcBtn =
+                findText(activity, "●PC");
+        android.view.View llmBtn =
+                findText(activity, "●LLM");
+        android.view.View modelBtn = findByDescription(
+                activity, "モデル選択");
+        assertNotNull("model selector missing", modelBtn);
+        assertTrue("PC/LLM/model must share one row",
+                pcBtn.getParent() == llmBtn.getParent()
+                        && llmBtn.getParent()
+                                == modelBtn.getParent());
+        assertEquals("PC and LLM widths must match",
+                pcBtn.getLayoutParams().width,
+                llmBtn.getLayoutParams().width);
+        assertTrue("PC/LLM width must be minimal",
+                pcBtn.getLayoutParams().width > 0);
+        assertEquals("model must take remaining width",
+                1f, ((android.widget.LinearLayout
+                        .LayoutParams) modelBtn
+                        .getLayoutParams()).weight, 0.01f);
         Object viewer = getField(activity, "llmViewer");
         setField(viewer, "power",
                 new org.json.JSONObject()
@@ -691,7 +714,7 @@ public class MainActivityLayoutTest {
         renderToggles.setAccessible(true);
         renderToggles.invoke(viewer);
         assertNotNull("PC dot button stays",
-                findText(activity, "●PC電源"));
+                findText(activity, "●PC"));
         assertNotNull("LLM dot button stays",
                 findText(activity, "●LLM"));
         assertNotNull(viewer);
