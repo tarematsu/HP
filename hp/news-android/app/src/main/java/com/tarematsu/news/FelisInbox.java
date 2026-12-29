@@ -226,9 +226,18 @@ final class FelisInbox {
         }
     }
 
+    // load-reduction-v1: Wi-Fi holds the long-poll 50s
+    // (~71 wakeups/hour instead of ~138 at 25s+1s sleep);
+    // cellular keeps 25s, since carrier NAT idle drops
+    // would otherwise become 60s-backoff cycles.
+    static int pollWaitSeconds(boolean cellular) {
+        return cellular ? 25 : 50;
+    }
+
     private static void pollOnce(Context context)
             throws Exception {
-        pollOnce(context, 25);
+        pollOnce(context, pollWaitSeconds(
+                TrustedWifi.isActiveCellular(context)));
     }
 
     private static void pollOnce(Context context,
@@ -267,7 +276,8 @@ final class FelisInbox {
         if (local) {
             byte[] bytes = LocalDirect.request(context,
                     "GET", "/v1/felis-inbox" + query, null,
-                    2 * 1024 * 1024, 40000);
+                    2 * 1024 * 1024,
+                    (waitSeconds + 15) * 1000);
             result = new JSONObject(new String(bytes,
                     StandardCharsets.UTF_8));
         } else {
@@ -282,7 +292,8 @@ final class FelisInbox {
                         "Bearer "
                                 + Pairing.bearer(context));
                 conn.setConnectTimeout(10000);
-                conn.setReadTimeout(40000);
+                conn.setReadTimeout(
+                        (waitSeconds + 15) * 1000);
                 if (conn.getResponseCode() != 200) {
                     throw new IllegalStateException(
                             "inbox HTTP "

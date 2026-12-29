@@ -553,6 +553,13 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void pollWaitSecondsHalvesWifiWakeups() {
+        // load-reduction-v1: Wi-Fi 50s hold, cellular 25s.
+        assertEquals(50, FelisInbox.pollWaitSeconds(false));
+        assertEquals(25, FelisInbox.pollWaitSeconds(true));
+    }
+
+    @Test
     public void notificationTextStripsBracketsAndEmphasis() {
         // 2026-12-26 request: notifications drop bracketed
         // instruction segments and emphasis symbols; the

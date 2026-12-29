@@ -1302,8 +1302,11 @@ public class MainActivity extends Activity {
                 JobInfo job = new JobInfo.Builder(SYNC_JOB_ID,
                         new ComponentName(
                                 context, RefreshJobService.class))
+                        // load-reduction-v1: wider flex
+                        // window lets JobScheduler batch
+                        // this wakeup with other jobs.
                         .setPeriodic(interval,
-                                10L * 60 * 1000)
+                                15L * 60 * 1000)
                         .setRequiredNetworkType(
                                 JobInfo.NETWORK_TYPE_UNMETERED)
                         .setPersisted(true)
