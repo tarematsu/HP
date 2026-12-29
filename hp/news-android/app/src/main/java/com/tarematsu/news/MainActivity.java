@@ -1735,6 +1735,10 @@ public class MainActivity extends Activity {
         input.setSingleLine(true);
         input.setBackgroundColor(Color.TRANSPARENT);
         input.setPadding(0, dp(12), 0, dp(12));
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType
+                        .TYPE_TEXT_VARIATION_NORMAL);
+        input.setImeHintLocales(android.os.LocaleList.forLanguageTags("ja-JP"));
         input.setImeOptions(android.view.inputmethod
                 .EditorInfo.IME_ACTION_SEARCH);
         input.setContentDescription("AI検索の質問");
@@ -4280,6 +4284,10 @@ public class MainActivity extends Activity {
         input.setSingleLine(true);
         input.setBackgroundColor(Color.TRANSPARENT);
         input.setPadding(0, dp(10), 0, dp(10));
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType
+                        .TYPE_TEXT_VARIATION_NORMAL);
+        input.setImeHintLocales(android.os.LocaleList.forLanguageTags("ja-JP"));
         input.setImeOptions(android.view.inputmethod.EditorInfo
                 .IME_ACTION_SEARCH);
         input.setText(mailQuery);

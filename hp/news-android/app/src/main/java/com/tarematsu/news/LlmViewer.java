@@ -172,7 +172,11 @@ final class LlmViewer {
         input.setBackground(rounded(BG, 18));
         input.setPadding(dp(14), dp(10), dp(14), dp(10));
         input.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_NORMAL
                 | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        // Keep the IME in Japanese: without a hint locale
+        // Gboard can flip this field to English on focus.
+        input.setImeHintLocales(android.os.LocaleList.forLanguageTags("ja-JP"));
         input.setMaxLines(4);
         bar.addView(input, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
