@@ -361,6 +361,31 @@ final class TrustedWifi {
         return ssids.isEmpty() ? null : ssids.get(0);
     }
 
+    /** llm-local-direct-v1: a connected Wi-Fi network
+     *  handle, so LAN requests can bind to Wi-Fi even
+     *  when the default network fell back to cellular
+     *  (home Wi-Fi up, internet line down). */
+    static android.net.Network wifiNetwork(
+            Context context) {
+        ConnectivityManager cm = context.getSystemService(
+                ConnectivityManager.class);
+        if (cm != null) {
+            try {
+                for (Network network : cm.getAllNetworks()) {
+                    NetworkCapabilities caps = cm
+                            .getNetworkCapabilities(network);
+                    if (caps != null && caps.hasTransport(
+                            NetworkCapabilities
+                                    .TRANSPORT_WIFI)) {
+                        return network;
+                    }
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return null;
+    }
+
     static boolean isOnWifi(Context context) {
         ConnectivityManager cm = context.getSystemService(
                 ConnectivityManager.class);

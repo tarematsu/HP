@@ -1,6 +1,6 @@
 import { adminPage } from "./admin";
 import { authorizedAction, authorizedAnyDevice, authorizedAssetsWrite, authorizedCardUsage, authorizedDevice, authorizedReadiness, deviceIdFromRequest } from "./auth";
-import { authorizedAssetsRead, authorizedPairedDevice, issuePairingCode, pairingStatus, registerPairedDevice, revokePairedDevice } from "./pairing";
+import { authorizedAssetsRead, authorizedPairedDevice, issuePairingCode, pairingDevices, pairingStatus, registerPairedDevice, revokePairedDevice } from "./pairing";
 import {
   cachedDashboard,
   cachedDashboardEtag,
@@ -358,6 +358,11 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (request.method !== "POST") return methodNotAllowed(["POST"]);
     return revokePairedDevice(request, env);
   }
+  if (path === "/v1/pairing/devices") {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    return pairingDevices(request, env);
+  }
+
   if (path === "/v1/pairing/status") {
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
     return pairingStatus(request, env);

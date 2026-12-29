@@ -118,6 +118,13 @@ final class LlmViewer {
     private TextView imageError;
     private String selectedSize = "1024x1024";
     private int selectedSteps = 28;
+    // llm-local-direct-v1: home Wi-Fi talks to the
+    // tablet bridge directly over the LAN; outside (or
+    // local unreachable) falls back to the cloud
+    // mailbox. Same JSON shape on both routes.
+    private volatile boolean localMode;
+    private volatile long localRetryAt;
+    private boolean renderedLocal;
     private String cachedImageId;
     private String fetchingImageId;
     private Bitmap cachedBitmap;
@@ -762,8 +769,7 @@ final class LlmViewer {
                 body.put("height",
                         Integer.parseInt(wh[1]));
                 body.put("steps", selectedSteps);
-                request("POST", Routes.localLlmUrl(),
-                        bearer, body.toString());
+                requestRouted("POST", "", body.toString());
                 handler.post(this::fetch);
             } catch (Exception e) {
                 handler.post(() -> {
@@ -843,10 +849,9 @@ final class LlmViewer {
         fetchingImageId = imageId;
         executor.execute(() -> {
             try {
-                String url = Routes.localLlmUrl()
-                        + "/image?id=" + URLEncoder.encode(
-                                imageId, "UTF-8");
-                byte[] bytes = requestBytes(url, bearer);
+                byte[] bytes = requestBytesRouted(
+                        "/image?id=" + URLEncoder.encode(
+                                imageId, "UTF-8"));
                 Bitmap bitmap = BitmapFactory
                         .decodeByteArray(
                                 bytes, 0, bytes.length);
@@ -929,8 +934,7 @@ final class LlmViewer {
                 JSONObject body = new JSONObject();
                 body.put("id", "watch");
                 body.put("kind", "watch");
-                request("POST", Routes.localLlmUrl(), bearer,
-                        body.toString());
+                requestRouted("POST", "", body.toString());
             } catch (Exception ignored) {
             }
         });
@@ -979,9 +983,8 @@ final class LlmViewer {
             try {
                 // Full window each poll (<=200 small rows):
                 // pending -> done flips on old rows too.
-                String json = request("GET",
-                        Routes.localLlmUrl() + "?after=0",
-                        bearer, null);
+                String json = requestRouted("GET",
+                        "?after=0", null);
                 JSONObject result = new JSONObject(json);
                 JSONArray fresh =
                         result.optJSONArray("messages");
@@ -991,6 +994,18 @@ final class LlmViewer {
                 // on restart / power off: drop local copy.
                 long freshSession =
                         result.optLong("session", session);
+                // llm-local-direct-v1: switching route
+                // switches mailbox; drop the other
+                // route's in-memory log before merging.
+                if (localMode != renderedLocal) {
+                    renderedLocal = localMode;
+                    messages = new JSONArray();
+                    lastMessagesSignature = null;
+                    cachedImageId = null;
+                    fetchingImageId = null;
+                    cachedBitmap = null;
+                    session = freshSession;
+                }
                 if (session >= 0
                         && freshSession != session) {
                     messages = new JSONArray();
@@ -1076,6 +1091,224 @@ final class LlmViewer {
         }
     }
 
+
+    // ---- llm-local-direct-v1 routing ----
+    // Home (trusted Wi-Fi, not cellular): try the
+    // tablet bridge on the LAN first with a short
+    // timeout; any failure falls back to the cloud
+    // mailbox and local is retried after 30s. Outside
+    // home Wi-Fi: cloud only. LAN requests are HMAC
+    // signed (key = SHA-256 of the pairing secret,
+    // single-use nonce) and responses are verified, so
+    // the secret never crosses the LAN and a fake
+    // tablet cannot feed answers. Works with the
+    // internet line down: Wi-Fi association + LAN only.
+    private boolean homeWifi() {
+        try {
+            return TrustedWifi.speechAllowed(activity);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean localEligible() {
+        return homeWifi()
+                && (localMode || System.currentTimeMillis()
+                        >= localRetryAt)
+                && !Pairing.localKeyHex(activity).isEmpty();
+    }
+
+    private String requestRouted(String method,
+            String suffix, String body) throws Exception {
+        String bearer = Pairing.bearer(activity);
+        if (localEligible()) {
+            try {
+                String json = localRequest(method, suffix,
+                        body == null ? null
+                                : body.getBytes(
+                                        StandardCharsets.UTF_8),
+                        1024 * 1024);
+                localMode = true;
+                return json;
+            } catch (Exception e) {
+                localMode = false;
+                localRetryAt = System.currentTimeMillis()
+                        + 30_000;
+            }
+        } else if (!homeWifi()) {
+            localMode = false;
+        }
+        return request(method,
+                Routes.localLlmUrl() + suffix, bearer, body);
+    }
+
+    private byte[] requestBytesRouted(String suffix)
+            throws Exception {
+        String bearer = Pairing.bearer(activity);
+        if (localEligible()) {
+            try {
+                byte[] bytes = localRequestBytes("GET",
+                        suffix, null, 16 * 1024 * 1024);
+                localMode = true;
+                return bytes;
+            } catch (Exception e) {
+                localMode = false;
+                localRetryAt = System.currentTimeMillis()
+                        + 30_000;
+            }
+        } else if (!homeWifi()) {
+            localMode = false;
+        }
+        return requestBytes(
+                Routes.localLlmUrl() + suffix, bearer);
+    }
+
+    private String localRequest(String method,
+            String suffix, byte[] body, int cap)
+            throws Exception {
+        return new String(localRequestBytes(method,
+                suffix, body, cap), StandardCharsets.UTF_8);
+    }
+
+    private byte[] localRequestBytes(String method,
+            String suffix, byte[] body, int cap)
+            throws Exception {
+        String base = Routes.localDirectUrl();
+        String path = "/v1/local-llm" + suffix;
+        // 1) single-use nonce from the bridge.
+        JSONObject challenge = new JSONObject(new String(
+                localRaw("GET", base + "/challenge",
+                        null, null, 64 * 1024),
+                StandardCharsets.UTF_8));
+        String nonce = challenge.optString("nonce", "");
+        if (nonce.isEmpty()) {
+            throw new IllegalStateException("challenge");
+        }
+        // 2) signed request; verify signed response.
+        String keyHex = Pairing.localKeyHex(activity);
+        String sig = localSign(keyHex, nonce, method,
+                path, body);
+        java.util.Map<String, String> headers =
+                new java.util.HashMap<>();
+        headers.put("X-Felis-Device",
+                Pairing.deviceId(activity));
+        headers.put("X-Felis-Nonce", nonce);
+        headers.put("X-Felis-Sig", sig);
+        LocalResponse resp = localRawFull(method,
+                base + suffix, body, headers, cap);
+        String expect = localSign(keyHex, nonce,
+                String.valueOf(resp.status), path,
+                resp.bytes);
+        if (!expect.equals(resp.sig)) {
+            throw new IllegalStateException("bad sig");
+        }
+        if (resp.status < 200 || resp.status >= 300) {
+            throw new IllegalStateException(
+                    "HTTP " + resp.status);
+        }
+        return resp.bytes;
+    }
+
+    private static final class LocalResponse {
+        int status;
+        byte[] bytes;
+        String sig;
+    }
+
+    private byte[] localRaw(String method, String url,
+            byte[] body,
+            java.util.Map<String, String> headers,
+            int cap) throws Exception {
+        LocalResponse resp = localRawFull(method, url,
+                body, headers, cap);
+        if (resp.status < 200 || resp.status >= 300) {
+            throw new IllegalStateException(
+                    "HTTP " + resp.status);
+        }
+        return resp.bytes;
+    }
+
+    private LocalResponse localRawFull(String method,
+            String url, byte[] body,
+            java.util.Map<String, String> headers,
+            int cap) throws Exception {
+        android.net.Network wifi =
+                TrustedWifi.wifiNetwork(activity);
+        URL target = new URL(url);
+        HttpURLConnection conn = (HttpURLConnection)
+                (wifi != null
+                        ? wifi.openConnection(target)
+                        : target.openConnection());
+        try {
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod(method);
+            conn.setRequestProperty("User-Agent",
+                    NewsStore.UA);
+            conn.setConnectTimeout(1500);
+            conn.setReadTimeout(8000);
+            if (headers != null) {
+                for (java.util.Map.Entry<String, String> e
+                        : headers.entrySet()) {
+                    conn.setRequestProperty(e.getKey(),
+                            e.getValue());
+                }
+            }
+            if (body != null) {
+                conn.setRequestProperty("Content-Type",
+                        "application/json");
+                conn.setDoOutput(true);
+                try (OutputStream out =
+                             conn.getOutputStream()) {
+                    out.write(body);
+                }
+            }
+            LocalResponse resp = new LocalResponse();
+            resp.status = conn.getResponseCode();
+            InputStream in = resp.status >= 200
+                    && resp.status < 300
+                    ? conn.getInputStream()
+                    : conn.getErrorStream();
+            resp.bytes = in == null ? new byte[0]
+                    : NewsStore.readAll(in, cap);
+            resp.sig = conn.getHeaderField("X-Felis-Sig");
+            return resp;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static String localSign(String keyHex,
+            String nonce, String methodOrStatus,
+            String path, byte[] body) throws Exception {
+        byte[] key = new byte[keyHex.length() / 2];
+        for (int i = 0; i < key.length; i++) {
+            key[i] = (byte) Integer.parseInt(
+                    keyHex.substring(i * 2, i * 2 + 2), 16);
+        }
+        byte[] bodyHash = java.security.MessageDigest
+                .getInstance("SHA-256").digest(
+                        body == null ? new byte[0] : body);
+        StringBuilder hashHex = new StringBuilder();
+        for (byte b : bodyHash) {
+            hashHex.append(String.format(
+                    java.util.Locale.ROOT, "%02x", b));
+        }
+        String msg = nonce + "\n" + methodOrStatus
+                + "\n" + path + "\n" + hashHex;
+        javax.crypto.Mac mac = javax.crypto.Mac
+                .getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(
+                key, "HmacSHA256"));
+        byte[] out = mac.doFinal(
+                msg.getBytes(StandardCharsets.UTF_8));
+        StringBuilder hex = new StringBuilder();
+        for (byte b : out) {
+            hex.append(String.format(
+                    java.util.Locale.ROOT, "%02x", b));
+        }
+        return hex.toString();
+    }
+
     private String powerLabel(String key) {
         String value = power.optString(key, "unknown");
         return "on".equals(value) ? "オン"
@@ -1086,7 +1319,9 @@ final class LlmViewer {
         if (list == null) return;
         String detail = power.optString("detail", "");
         powerLine.setText("PC " + powerLabel("pc")
-                + " / LLM " + powerLabel("llm"));
+                + " / LLM " + powerLabel("llm")
+                + (localMode ? " · ローカル"
+                        : " · クラウド"));
         renderToggles();
         if (statusLine != null) {
             String phase = power.optString("phase", "");

@@ -3,6 +3,7 @@ import {
   readLocalLlm, readLocalLlmImage, readLocalLlmJob,
   receiveLocalLlm, receiveLocalLlmJob,
 } from "../src/local_llm";
+import { pairingDevices } from "../src/pairing";
 import type { Env } from "../src/sources";
 
 function makeEnv() {
@@ -453,5 +454,47 @@ describe("local llm image generation mailbox", () => {
       // Session log stays while running.
       expect(after.messages.map(m => m.text)).toEqual([
         "質問", "答え", "次の質問"]);
+    });
+
+  it("pairing devices hashes are job-token only",
+    async () => {
+      // llm-local-direct-v1: bridge LAN HMAC verify.
+      const env = makeEnv() as unknown as
+        Record<string, unknown>;
+      env.ASSETS_TOKEN = "job-secret";
+      const store = new Map<string, unknown>();
+      store.set("pairing/state.json", JSON.stringify({
+        devices: [{ id: "dev1", secretHash: "abc123",
+          label: "フェリス", createdAt: 1 }],
+        codes: [],
+      }));
+      env.DATA_BUCKET = {
+        async get(key: string) {
+          const value = store.get(key);
+          return value === undefined ? null : {
+            text: async () => value as string,
+            etag: "e1",
+          };
+        },
+        async put(key: string, value: unknown) {
+          store.set(key, value);
+          return {};
+        },
+      };
+      const req = (token: string) => new Request(
+        "https://example.test/v1/pairing/devices", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      const denied = await pairingDevices(
+        req("pair.dev1.whatever"), env as never);
+      expect(denied.status).toBe(401);
+      const ok = await pairingDevices(
+        req("job-secret"), env as never);
+      expect(ok.status).toBe(200);
+      const body = await ok.json() as {
+        devices: Array<{ id: string;
+          secretHash: string }> };
+      expect(body.devices).toEqual([
+        { id: "dev1", secretHash: "abc123" }]);
     });
 });

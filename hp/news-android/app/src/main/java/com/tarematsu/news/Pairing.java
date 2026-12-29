@@ -72,6 +72,32 @@ final class Pairing {
     }
 
     /**
+     * llm-local-direct-v1: HMAC key for LAN requests to
+     * the tablet bridge: SHA-256 hex of the device
+     * secret. The secret itself never crosses the LAN;
+     * the bridge verifies with the same hash it fetched
+     * from the cloud. Empty when unpaired.
+     */
+    static String localKeyHex(Context context) {
+        String secret = secret(context);
+        if (secret.isEmpty()) return "";
+        try {
+            byte[] digest = java.security.MessageDigest
+                    .getInstance("SHA-256").digest(
+                            secret.getBytes(
+                                    StandardCharsets.UTF_8));
+            StringBuilder out = new StringBuilder();
+            for (byte b : digest) {
+                out.append(String.format(
+                        java.util.Locale.ROOT, "%02x", b));
+            }
+            return out.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
      * Exchange a one-time pairing code for this device's
      * secret and store it encrypted. Returns an error message
      * for display, or null on success. Call off the UI thread.

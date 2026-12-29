@@ -216,6 +216,27 @@ export async function authorizedPairedDevice(
     device.secretHash, await sha256Hex(match[2] ?? ""));
 }
 
+/** GET /v1/pairing/devices — job token only.
+ *  llm-local-direct-v1: the tablet bridge verifies
+ *  phone HMAC signatures on the LAN with these secret
+ *  hashes (the secret itself never leaves the phone);
+ *  it caches them on disk so home auth keeps working
+ *  while the internet line is down. */
+export async function pairingDevices(
+  request: Request, env: Env,
+): Promise<Response> {
+  if (!authorizedAssetsWrite(request, env)) {
+    return json({ error: "unauthorized" }, { status: 401 });
+  }
+  const state = await loadPairingState(env);
+  return json({
+    devices: state.devices.map(device => ({
+      id: device.id,
+      secretHash: device.secretHash,
+    })),
+  });
+}
+
 /** GET /v1/pairing/status — paired device or job token. */
 export async function pairingStatus(
   request: Request, env: Env,
