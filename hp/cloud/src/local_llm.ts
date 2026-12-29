@@ -94,6 +94,7 @@ function sanitizePower(raw: unknown): LocalLlmPower {
       && PHASES.has(p.phase)
       ? p.phase : "unknown") as LocalLlmPhase,
     model: p.model === "llm-jp" ? "llm-jp"
+      : p.model === "qwen35" ? "qwen35"
       : p.model === "qwen" ? "qwen" : "",
   };
 }
@@ -213,12 +214,14 @@ export async function receiveLocalLlm(
         .includes(action)) {
     return json({ error: "bad action" }, { status: 400 });
   }
-  const model = body.model === "llm-jp" ? "llm-jp" : "qwen";
+  const model = body.model === "llm-jp" ? "llm-jp"
+    : body.model === "qwen35" ? "qwen35" : "qwen";
   const label = kind === "power"
     ? action === "on" ? "PC電源オン"
       : action === "off" ? "PC電源オフ"
       : action === "switch"
-        ? (model === "llm-jp" ? "LLM-jp" : "Qwen")
+        ? (model === "llm-jp" ? "LLM-jp"
+            : model === "qwen35" ? "Qwen35" : "Qwen")
           + "に切り替え"
         : "電源状態を確認"
     : text;

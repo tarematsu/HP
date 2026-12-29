@@ -81,6 +81,7 @@ final class LlmViewer {
     private String lastMessagesSignature;
     private TextView qwenChip;
     private TextView llmjpChip;
+    private TextView qwen35Chip;
 
     // Realtime status only while this tab is open:
     // poll 1.5s + watch heartbeat 15s, both stop in
@@ -171,9 +172,12 @@ final class LlmViewer {
                 .getString("model", "qwen");
         qwenChip = modelChip("Qwen", "qwen");
         llmjpChip = modelChip("LLM-jp", "llm-jp");
+        qwen35Chip = modelChip("Qwen35", "qwen35");
         modelRow.addView(qwenChip, weight());
         modelRow.addView(spacer());
         modelRow.addView(llmjpChip, weight());
+        modelRow.addView(spacer());
+        modelRow.addView(qwen35Chip, weight());
         root.addView(modelRow);
         renderModelChips();
 
@@ -321,6 +325,9 @@ final class LlmViewer {
                 "qwen".equals(model) ? BLUE_DARK : BG2, 14));
         llmjpChip.setBackground(rounded(
                 "llm-jp".equals(model) ? BLUE_DARK : BG2, 14));
+        if (qwen35Chip != null) qwen35Chip.setBackground(
+                rounded("qwen35".equals(model)
+                        ? BLUE_DARK : BG2, 14));
     }
 
     private boolean busy() {
@@ -522,7 +529,8 @@ final class LlmViewer {
             }
             String m = power.optString("model", "");
             String modelLabel = "llm-jp".equals(m)
-                    ? "LLM-jp" : "qwen".equals(m)
+                    ? "LLM-jp" : "qwen35".equals(m)
+                    ? "Qwen35" : "qwen".equals(m)
                     ? "Qwen" : "";
             long ts = power.optLong("ts", 0);
             long age = ts > 0 ? Math.max(0,
