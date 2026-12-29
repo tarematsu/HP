@@ -43,7 +43,8 @@ describe("local llm mailbox", () => {
     expect(job.pending.map(m => m.id)).toEqual(["c1"]);
     await receiveLocalLlmJob(post({
       id: "c1", answer: "やあ、ゆうき",
-      power: { pc: "on", llm: "on", detail: "", ts: 1 },
+      power: { pc: "on", llm: "on", detail: "", ts: 1,
+        phase: "responding", model: "qwen" },
     }), env);
     // Duplicate completion never appends a second answer.
     await receiveLocalLlmJob(post({
@@ -59,7 +60,9 @@ describe("local llm mailbox", () => {
     expect(all.messages.map(m => m.text))
       .toEqual(["やあ", "やあ、ゆうき"]);
     expect(all.messages[0]?.status).toBe("done");
-    expect(all.power).toMatchObject({ pc: "on", llm: "on" });
+    expect(all.power).toMatchObject({
+      pc: "on", llm: "on", phase: "responding",
+      model: "qwen" });
   });
 
   it("queues power commands and rejects bad actions",
@@ -78,5 +81,23 @@ describe("local llm mailbox", () => {
       };
       expect(job.pending[0]?.action).toBe("off");
       expect(job.context).toEqual([]);
+    });
+
+  it("watch heartbeat gates status, adds no message",
+    async () => {
+      const env = makeEnv();
+      const before = Date.now();
+      await receiveLocalLlm(
+        post({ id: "w1", kind: "watch" }), env);
+      const job = await (await readLocalLlmJob(env))
+        .json() as { pending: unknown[];
+          watchUntil: number };
+      expect(job.pending).toEqual([]);
+      expect(job.watchUntil).toBeGreaterThan(before);
+      const all = await (await readLocalLlm(
+        new Request(
+          "https://example.test/v1/local-llm?after=0"),
+        env)).json() as { messages: unknown[] };
+      expect(all.messages).toEqual([]);
     });
 });

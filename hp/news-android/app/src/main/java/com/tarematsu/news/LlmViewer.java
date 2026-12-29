@@ -69,17 +69,28 @@ final class LlmViewer {
     private LinearLayout list;
     private ScrollView scroll;
     private TextView powerLine;
+    private TextView statusLine;
     private EditText input;
     private boolean polling;
     private String model = "qwen";
     private TextView qwenChip;
     private TextView llmjpChip;
 
+    // Realtime status only while this tab is open:
+    // poll 1.5s + watch heartbeat 15s, both stop in
+    // close(); nothing runs in the background.
     private final Runnable poll = new Runnable() {
         @Override public void run() {
             if (!open) return;
             fetch();
-            handler.postDelayed(this, 3000);
+            handler.postDelayed(this, 1500);
+        }
+    };
+    private final Runnable watch = new Runnable() {
+        @Override public void run() {
+            if (!open) return;
+            postWatch();
+            handler.postDelayed(this, 15000);
         }
     };
 
@@ -126,6 +137,9 @@ final class LlmViewer {
         powerLine = tv("PC … / LLM …", 12, GRAY, false);
         header.addView(powerLine);
         root.addView(header);
+        statusLine = tv("● 確認中…", 13, GRAY, true);
+        statusLine.setPadding(dp(16), 0, dp(16), dp(8));
+        root.addView(statusLine);
 
         LinearLayout powerRow = new LinearLayout(activity);
         powerRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -199,7 +213,8 @@ final class LlmViewer {
         fetch();
         if (!polling) {
             polling = true;
-            handler.postDelayed(poll, 3000);
+            handler.postDelayed(poll, 1500);
+            handler.post(watch);
         }
     }
 
@@ -207,6 +222,7 @@ final class LlmViewer {
         open = false;
         polling = false;
         handler.removeCallbacks(poll);
+        handler.removeCallbacks(watch);
         // No on-device history: drop the in-memory copy.
         messages = new JSONArray();
         seq = 0;
@@ -271,6 +287,21 @@ final class LlmViewer {
         if (text.isEmpty()) return;
         input.setText("");
         post("chat", text, "");
+    }
+
+    private void postWatch() {
+        String bearer = Pairing.bearer(activity);
+        if (bearer.isEmpty()) return;
+        executor.execute(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("id", "watch");
+                body.put("kind", "watch");
+                request("POST", Routes.localLlmUrl(), bearer,
+                        body.toString());
+            } catch (Exception ignored) {
+            }
+        });
     }
 
     private void post(String kind, String text,
@@ -387,8 +418,46 @@ final class LlmViewer {
         if (list == null) return;
         String detail = power.optString("detail", "");
         powerLine.setText("PC " + powerLabel("pc")
-                + " / LLM " + powerLabel("llm")
-                + (detail.isEmpty() ? "" : "（" + detail + "）"));
+                + " / LLM " + powerLabel("llm"));
+        if (statusLine != null) {
+            String phase = power.optString("phase", "");
+            String label;
+            int color;
+            switch (phase) {
+                case "responding":
+                    label = "応答中"; color = BLUE; break;
+                case "starting":
+                    label = "起動中"; color = GREEN; break;
+                case "checking":
+                    label = "確認中（試行中）";
+                    color = GRAY; break;
+                case "stopping":
+                    label = "停止中"; color = RED; break;
+                case "error":
+                    label = "エラー"; color = RED; break;
+                case "idle":
+                    label = "待機中"; color = GREEN; break;
+                case "off":
+                    label = "オフ"; color = GRAY; break;
+                default:
+                    label = "確認中…"; color = GRAY; break;
+            }
+            String m = power.optString("model", "");
+            String modelLabel = "llm-jp".equals(m)
+                    ? "LLM-jp" : "qwen".equals(m)
+                    ? "Qwen" : "";
+            long ts = power.optLong("ts", 0);
+            long age = ts > 0 ? Math.max(0,
+                    (System.currentTimeMillis() - ts)
+                            / 1000) : -1;
+            statusLine.setTextColor(color);
+            statusLine.setText("● " + label
+                    + (modelLabel.isEmpty() ? ""
+                            : " · " + modelLabel)
+                    + (detail.isEmpty() ? ""
+                            : "（" + detail + "）")
+                    + (age >= 0 ? " · " + age + "秒前" : ""));
+        }
         list.removeAllViews();
         if (messages.length() == 0) {
             TextView empty = tv(

@@ -43,22 +43,40 @@ export interface LocalLlmMessage {
   model?: string;
 }
 
+export type LocalLlmPhase =
+  | "off" | "idle" | "checking" | "starting"
+  | "responding" | "stopping" | "error" | "unknown";
+
 export interface LocalLlmPower {
   pc: "on" | "off" | "unknown";
   llm: "on" | "off" | "unknown";
   detail: string;
   ts: number;
+  // Realtime phase while the LLM tab is open:
+  // 起動中/応答中/確認中(試行中)/待機中/停止中.
+  phase: LocalLlmPhase;
+  model: string;
 }
 
 interface LocalLlmState {
   seq: number;
   messages: LocalLlmMessage[];
   power: LocalLlmPower;
+  // Epoch ms until which the phone LLM tab is open.
+  // The bridge only probes/posts status while watched;
+  // in the background it does no status work at all.
+  watchUntil: number;
 }
 
 const EMPTY_POWER: LocalLlmPower = {
   pc: "unknown", llm: "unknown", detail: "", ts: 0,
+  phase: "unknown", model: "",
 };
+
+const PHASES = new Set([
+  "off", "idle", "checking", "starting",
+  "responding", "stopping", "error", "unknown",
+]);
 
 function sanitizePower(raw: unknown): LocalLlmPower {
   const p = (raw && typeof raw === "object")
@@ -72,6 +90,11 @@ function sanitizePower(raw: unknown): LocalLlmPower {
       ? p.detail.slice(0, 200) : "",
     ts: typeof p.ts === "number" && p.ts > 0
       ? p.ts : Date.now(),
+    phase: (typeof p.phase === "string"
+      && PHASES.has(p.phase)
+      ? p.phase : "unknown") as LocalLlmPhase,
+    model: p.model === "llm-jp" ? "llm-jp"
+      : p.model === "qwen" ? "qwen" : "",
   };
 }
 
@@ -81,6 +104,10 @@ async function load(env: Env): Promise<{
 }> {
   const empty: LocalLlmState = {
     seq: 0, messages: [], power: { ...EMPTY_POWER },
+    watchUntil: 0,
+    watchUntil: 0,
+    watchUntil: 0,
+    watchUntil: 0,
   };
   if (!env.DATA_BUCKET) {
     return { state: empty, etag: null, exists: false };
@@ -101,6 +128,8 @@ async function load(env: Env): Promise<{
             && typeof m.text === "string")
         : [],
       power: sanitizePower(parsed.power),
+      watchUntil: typeof parsed.watchUntil === "number"
+        ? parsed.watchUntil : 0,
     },
     etag: typeof object.etag === "string"
       ? object.etag : null,
@@ -118,6 +147,10 @@ async function mutate<T>(
   if (!env.DATA_BUCKET) {
     const state: LocalLlmState = {
       seq: 0, messages: [], power: { ...EMPTY_POWER },
+    watchUntil: 0,
+    watchUntil: 0,
+    watchUntil: 0,
+    watchUntil: 0,
     };
     return apply(state);
   }
@@ -163,6 +196,46 @@ export async function receiveLocalLlm(
     ? body.id.slice(0, 128) : "";
   if (!id) return json({ error: "id required" },
     { status: 400 });
+  if (body.kind === "watch") {
+    // LLM tab open heartbeat (every ~15s from the app,
+    // only while the tab is showing). No message row.
+    const watchUntil = Date.now() + 35_000;
+    await mutate(env, state => {
+      state.watchUntil = Math.max(
+        state.watchUntil, watchUntil);
+    });
+    return json({ ok: true, watchUntil });
+  }
+  if (body.kind === "watch") {
+    // LLM tab open heartbeat (every ~15s from the app,
+    // only while the tab is showing). No message row.
+    const watchUntil = Date.now() + 35_000;
+    await mutate(env, state => {
+      state.watchUntil = Math.max(
+        state.watchUntil, watchUntil);
+    });
+    return json({ ok: true, watchUntil });
+  }
+  if (body.kind === "watch") {
+    // LLM tab open heartbeat (every ~15s from the app,
+    // only while the tab is showing). No message row.
+    const watchUntil = Date.now() + 35_000;
+    await mutate(env, state => {
+      state.watchUntil = Math.max(
+        state.watchUntil, watchUntil);
+    });
+    return json({ ok: true, watchUntil });
+  }
+  if (body.kind === "watch") {
+    // LLM tab open heartbeat (every ~15s from the app,
+    // only while the tab is showing). No message row.
+    const watchUntil = Date.now() + 35_000;
+    await mutate(env, state => {
+      state.watchUntil = Math.max(
+        state.watchUntil, watchUntil);
+    });
+    return json({ ok: true, watchUntil });
+  }
   const kind = body.kind === "power" ? "power" : "chat";
   const action = typeof body.action === "string"
     ? body.action : "";
@@ -201,7 +274,8 @@ export async function readLocalLlm(
   try {
     state = (await load(env)).state;
   } catch {
-    state = { seq: 0, messages: [], power: { ...EMPTY_POWER } };
+    state = { seq: 0, messages: [],
+      power: { ...EMPTY_POWER }, watchUntil: 0 };
   }
   return json({
     seq: state.seq,
@@ -217,7 +291,8 @@ export async function readLocalLlmJob(
   try {
     state = (await load(env)).state;
   } catch {
-    state = { seq: 0, messages: [], power: { ...EMPTY_POWER } };
+    state = { seq: 0, messages: [],
+      power: { ...EMPTY_POWER }, watchUntil: 0 };
   }
   const pending = state.messages.filter(
     m => m.status === "pending");
@@ -229,7 +304,7 @@ export async function readLocalLlmJob(
     .slice(-20)
     .map(m => ({ role: m.role, text: m.text }));
   return json({ seq: state.seq, pending, context,
-    power: state.power });
+    power: state.power, watchUntil: state.watchUntil });
 }
 
 export async function receiveLocalLlmJob(
