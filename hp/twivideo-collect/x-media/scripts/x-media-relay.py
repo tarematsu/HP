@@ -4,9 +4,9 @@
 The extension POSTs playable video.twimg.com URLs in batches and a
 final /done with stats. This relay dedups, then imports in chunks
 of 200 through the existing TwiVideo import endpoint with the
-paired-device secret (same file as collect-relay.py). No
-classification 'anime' is sent (whole account goes to the anime feed; HD+ retention applies)
-apply. Result: ~/.local/state/felis-twivideo/
+paired-device secret (same file as collect-relay.py).
+Classification 'anime' is sent (whole account goes to the anime
+feed; HD+ retention applies). Result: ~/.local/state/felis-twivideo/
 x-media-adult-witch-last.json. Stdlib only.
 """
 import json
