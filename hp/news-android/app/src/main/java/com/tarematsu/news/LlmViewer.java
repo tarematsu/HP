@@ -1146,7 +1146,8 @@ final class LlmViewer {
                 case "starting":
                     label = "起動中"; color = GREEN; break;
                 case "checking":
-                    label = "確認中（試行中）";
+                    // llm-status-label-v1: no （試行中）.
+                    label = "確認中";
                     color = GRAY; break;
                 case "stopping":
                     label = "停止中"; color = RED; break;
@@ -1159,7 +1160,16 @@ final class LlmViewer {
                 default:
                     label = "確認中…"; color = GRAY; break;
             }
-            String m = power.optString("model", "");
+            // llm-status-label-v1: while stopping/off
+            // nothing runs, so hide the model name;
+            // while starting hide the （試行中） detail.
+            boolean hideModel = "stopping".equals(phase)
+                    || "off".equals(phase);
+            String shownDetail = "starting".equals(phase)
+                    && detail.contains("試行中")
+                    ? "" : detail;
+            String m = hideModel ? ""
+                    : power.optString("model", "");
             String modelLabel = "llm-jp".equals(m)
                     ? "LLM-jp" : "glimmer".equals(m)
                     ? "Muse-Glimmer-30B (8GB)" : "qwen35".equals(m)
@@ -1174,10 +1184,10 @@ final class LlmViewer {
             statusLine.setText("● " + label
                     + (modelLabel.isEmpty() ? ""
                             : " · " + modelLabel)
-                    + (detail.isEmpty()
-                            || "生成中".equals(detail)
+                    + (shownDetail.isEmpty()
+                            || "生成中".equals(shownDetail)
                             ? ""
-                            : "（" + detail + "）")
+                            : "（" + shownDetail + "）")
                     + (age >= 0 && !"responding".equals(phase)
                             && !"generating".equals(phase)
                             ? " · " + age + "秒前" : ""));

@@ -631,6 +631,54 @@ public class MainActivityLayoutTest {
                 findText(activity, "こんにちは"));
         assertNull("no ellipsis inside bubble",
                 findText(activity, "こんにちは …"));
+        // llm-status-label-v1: stopping hides the model
+        // name; starting hides the （試行中） detail.
+        setField(viewer, "power",
+                new org.json.JSONObject()
+                        .put("pc", "on").put("llm", "off")
+                        .put("phase", "stopping")
+                        .put("model", "qwen")
+                        .put("detail", "切り替え中")
+                        .put("ts",
+                                System.currentTimeMillis()));
+        render.invoke(viewer);
+        shadowOf(Looper.getMainLooper()).idle();
+        java.util.List<android.widget.TextView> stopping =
+                new java.util.ArrayList<>();
+        collectStatusTexts(
+                activity.getWindow().getDecorView(),
+                stopping);
+        assertEquals(1, stopping.size());
+        String stoppingText = stopping.get(0).getText()
+                .toString();
+        assertTrue("stopping label: " + stoppingText,
+                stoppingText.contains("停止中"));
+        assertTrue("no model while stopping: "
+                        + stoppingText,
+                !stoppingText.contains("Qwen3-8B"));
+        setField(viewer, "power",
+                new org.json.JSONObject()
+                        .put("pc", "on").put("llm", "off")
+                        .put("phase", "starting")
+                        .put("model", "qwen")
+                        .put("detail", "LLM応答待ち（試行中）")
+                        .put("ts",
+                                System.currentTimeMillis()));
+        render.invoke(viewer);
+        shadowOf(Looper.getMainLooper()).idle();
+        java.util.List<android.widget.TextView> starting =
+                new java.util.ArrayList<>();
+        collectStatusTexts(
+                activity.getWindow().getDecorView(),
+                starting);
+        assertEquals(1, starting.size());
+        String startingText = starting.get(0).getText()
+                .toString();
+        assertTrue("starting label: " + startingText,
+                startingText.contains("起動中"));
+        assertTrue("no 試行中 while starting: "
+                        + startingText,
+                !startingText.contains("試行中"));
     }
 
 
