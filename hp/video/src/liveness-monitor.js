@@ -12,7 +12,7 @@ const BASE_UPPER_ID_SQL = `(SELECT COALESCE(max_video_id, 0)
 const DEATH_UPPER_KEY_SQL = `(SELECT COALESCE(MAX(canonical_key), '')
   FROM video_death_list)`;
 
-export const LIVENESS_BATCH_SIZE = 5;
+export const LIVENESS_BATCH_SIZE = 25;
 export const BASE_LIVENESS_SELECT_SQL = `SELECT video.id, video.media_url AS mediaUrl,
        video.canonical_key AS canonicalKey,
        video.last_http_status AS lastHttpStatus,
@@ -432,7 +432,15 @@ export async function runLivenessMonitor(env) {
       }
 
       const phase = state.phase;
-      const probes = await Promise.all(rows.map(row => probeVideoUrl(row.mediaUrl)));
+      // Probe in waves so a larger hourly batch does not raise peak
+      // parallelism (CPU / subrequest pressure stays at the old level).
+      const probes = [];
+      for (let offset = 0; offset < rows.length; offset += PROBE_CONCURRENCY) {
+        probes.push(...await Promise.all(
+          rows.slice(offset, offset + PROBE_CONCURRENCY)
+            .map(row => probeVideoUrl(row.mediaUrl))
+        ));
+      }
       const checkedAt = new Date().toISOString();
       const result = await applyProbeResults(env.DB, phase, rows, probes, checkedAt);
 

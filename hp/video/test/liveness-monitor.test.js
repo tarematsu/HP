@@ -64,10 +64,10 @@ function probeRows(count) {
   }));
 }
 
-test('liveness preserves 120 daily checks as five-probe hourly invocations', () => {
+test('liveness preserves 600 daily checks as 25-probe hourly invocations', () => {
   assert.equal(LIVENESS_CRON, '0 * * * *');
-  assert.equal(LIVENESS_BATCH_SIZE, 5);
-  assert.equal(24 * LIVENESS_BATCH_SIZE, 120);
+  assert.equal(LIVENESS_BATCH_SIZE, 25);
+  assert.equal(24 * LIVENESS_BATCH_SIZE, 600);
 });
 
 test('liveness status is built from the shared state row and list count', () => {
@@ -88,7 +88,7 @@ test('liveness status is built from the shared state row and list count', () => 
   assert.equal(status.upperBound, 'video-z');
   assert.equal(status.checkedTotal, 250);
   assert.equal(status.lastCheckedCount, 5);
-  assert.equal(status.batchSize, 5);
+  assert.equal(status.batchSize, 25);
   assert.equal(status.concurrency, 5);
 });
 
