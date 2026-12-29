@@ -118,6 +118,62 @@ describe("local llm mailbox", () => {
       expect(all.messages).toEqual([]);
     });
 
+  it("clears the chat log on every LLM start",
+    async () => {
+      const env = makeEnv();
+      const texts = async () => {
+        const all = await (await readLocalLlm(
+          new Request(
+            "https://example.test/v1/local-llm?after=0"),
+          env)).json() as {
+            messages: Array<{ text: string }> };
+        return all.messages.map(m => m.text);
+      };
+      await receiveLocalLlm(post({
+        id: "c1", kind: "chat", text: "前の質問",
+      }), env);
+      await receiveLocalLlmJob(post({
+        id: "c1", answer: "前の答え",
+      }), env);
+      // Power on starts fresh.
+      await receiveLocalLlm(post({
+        id: "p1", kind: "power", action: "on",
+      }), env);
+      expect(await texts()).toEqual(["PC電源オン"]);
+      await receiveLocalLlmJob(post({
+        id: "p1", answer: "PCとLLMを起動したよ",
+      }), env);
+      await receiveLocalLlm(post({
+        id: "c2", kind: "chat", text: "新しい質問",
+      }), env);
+      // Model switch starts fresh too.
+      await receiveLocalLlm(post({
+        id: "s1", kind: "power", action: "switch",
+        model: "llm-jp",
+      }), env);
+      expect(await texts()).toEqual(["LLM-jpに切り替え"]);
+      // A chat that auto-started the LLM clears all
+      // but its own prompt; context then has no past.
+      await receiveLocalLlm(post({
+        id: "c3", kind: "chat", text: "自動起動の質問",
+      }), env);
+      await receiveLocalLlmJob(post({
+        clearExceptId: "c3",
+      }), env);
+      expect(await texts()).toEqual(["自動起動の質問"]);
+      const job = await (await readLocalLlmJob(env))
+        .json() as {
+          context: Array<{ text: string }> };
+      expect(job.context.map(m => m.text))
+        .toEqual(["自動起動の質問"]);
+      // Power off does not clear; the next start does.
+      await receiveLocalLlm(post({
+        id: "p2", kind: "power", action: "off",
+      }), env);
+      expect(await texts()).toEqual([
+        "自動起動の質問", "PC電源オフ"]);
+    });
+
   it("job context ends at the pending prompt",
     async () => {
       const env = makeEnv();

@@ -225,6 +225,14 @@ export async function receiveLocalLlm(
   const message = await mutate(env, state => {
     const existing = state.messages.find(m => m.id === id);
     if (existing) return existing;
+    // llm-clear-on-start-v1: every LLM start (power on
+    // or model switch) begins a fresh chat log; the
+    // previous session's messages are deleted here so
+    // neither the app nor the model context sees them.
+    if (kind === "power"
+        && (action === "on" || action === "switch")) {
+      state.messages = [];
+    }
     return append(state, {
       id, role: "user", kind, text: label,
       status: "pending", model,
@@ -301,12 +309,29 @@ export async function receiveLocalLlmJob(
     ? body.error.trim().slice(0, 500) : "";
   const power = body.power !== undefined
     ? sanitizePower(body.power) : null;
-  if (!id && !power) {
+  // llm-clear-on-start-v1: a chat that auto-started
+  // the LLM also begins fresh; the bridge asks to
+  // delete every row except the current prompt.
+  const clearExceptId =
+    typeof body.clearExceptId === "string"
+      ? body.clearExceptId : "";
+  if (!id && !power && !clearExceptId) {
     return json({ error: "id or power required" },
       { status: 400 });
   }
   const result = await mutate(env, state => {
     if (power) state.power = power;
+    if (clearExceptId) {
+      // Keep the current prompt and anything queued
+      // after it; delete only the previous session.
+      const target = state.messages.find(
+        m => m.id === clearExceptId);
+      state.messages = state.messages.filter(m =>
+        m.id === clearExceptId
+        || (target !== undefined
+          && m.status === "pending"
+          && m.seq > target.seq));
+    }
     if (!id) return { ok: true };
     const target = state.messages.find(m => m.id === id);
     if (!target) return { ok: false };
