@@ -304,6 +304,8 @@ check "xxx black load error" "onReceivedError" XxxPlayer.java present
 check "xxx black recovery" "reloadPlayerManually" XxxPlayer.java present
 check "qwen official name" "Qwen4-35B-A3B" LlmViewer.java present
 check "llm thinking label plain" "思考中…" LlmViewer.java absent
+check "llm send state split" "llm-send-state-v1" LlmViewer.java present
+check "llm send state labels" "送信中..." LlmViewer.java present
 check "llm image preset" "llm-image-preset-v1" LlmViewer.java present
 check "llm image status name" "imageModelLabelFor" LlmViewer.java present
 check "load reduction long poll" "load-reduction-v1" FelisInbox.java present

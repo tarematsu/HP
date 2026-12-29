@@ -706,11 +706,17 @@ public class MainActivityLayoutTest {
         org.json.JSONArray msgs =
                 new org.json.JSONArray();
         msgs.put(new org.json.JSONObject()
+                .put("id", "llm-send-state-test")
                 .put("role", "user")
                 .put("text", "こんにちは")
                 .put("status", "pending"));
         setField(viewer, "messages", msgs);
         setField(viewer, "lastMessagesSignature", null);
+        // llm-send-state-v1: POST in flight -> 送信中...
+        setField(viewer, "chatSending", true);
+        setField(viewer, "chatThinking", false);
+        setField(viewer, "chatSendingId",
+                "llm-send-state-test");
         java.lang.reflect.Method render =
                 viewer.getClass()
                         .getDeclaredMethod("render");
@@ -720,6 +726,19 @@ public class MainActivityLayoutTest {
         layout(activity);
         assertNotNull("sending label outside bubble",
                 findText(activity, "送信中..."));
+        assertNull("not thinking while sending",
+                findText(activity, "思考中..."));
+        // Delivered, answer pending -> 思考中...
+        setField(viewer, "chatSending", false);
+        setField(viewer, "chatThinking", true);
+        render.invoke(viewer);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("thinking label outside bubble",
+                findText(activity, "思考中..."));
+        assertNull("not sending once delivered",
+                findText(activity, "送信中..."));
+        setField(viewer, "chatThinking", false);
         assertNotNull("bubble text unchanged",
                 findText(activity, "こんにちは"));
         assertNull("no ellipsis inside bubble",
