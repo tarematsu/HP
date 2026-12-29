@@ -149,6 +149,7 @@ function sanitizePower(raw: unknown): LocalLlmPower {
       && PHASES.has(p.phase)
       ? p.phase : "unknown") as LocalLlmPhase,
     model: p.model === "llm-jp" ? "llm-jp"
+      : p.model === "gemma4" ? "gemma4"
       : p.model === "glimmer" ? "glimmer"
       : p.model === "qwen35" ? "qwen35"
       : p.model === "comfy" ? "comfy"
@@ -321,6 +322,7 @@ export async function receiveLocalLlm(
     return json({ error: "bad action" }, { status: 400 });
   }
   const model = body.model === "llm-jp" ? "llm-jp"
+    : body.model === "gemma4" ? "gemma4"
     : body.model === "glimmer" ? "glimmer"
     : body.model === "qwen35" ? "qwen35" : "qwen";
   const label = kind === "power"
@@ -332,6 +334,7 @@ export async function receiveLocalLlm(
       : action === "llm-off" ? "LLMオフ"
       : action === "switch"
         ? (model === "llm-jp" ? "LLM-jp"
+            : model === "gemma4" ? "Gemma-4-26B-A4B Plato"
             : model === "glimmer" ? "Muse-Glimmer-30B (8GB)"
             : model === "qwen35" ? "Qwen4-35B (Strata)" : "Qwen3-8B")
           + "に切り替え"

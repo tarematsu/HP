@@ -95,6 +95,7 @@ final class LlmViewer {
             {"llm-jp", "LLM-jp"},
             {"qwen35", "Qwen4-35B (Strata)"},
             {"glimmer", "Muse-Glimmer-30B (8GB)"},
+            {"gemma4", "Gemma-4-26B-A4B Plato"},
     };
     private static final String[][] IMAGE_MODELS = {
             {"comfy", "NoobAI-XL v1.0"},
@@ -1372,7 +1373,8 @@ final class LlmViewer {
             String m = hideModel ? ""
                     : power.optString("model", "");
             String modelLabel = "llm-jp".equals(m)
-                    ? "LLM-jp" : "glimmer".equals(m)
+                    ? "LLM-jp" : "gemma4".equals(m)
+                    ? "Gemma-4-26B-A4B Plato" : "glimmer".equals(m)
                     ? "Muse-Glimmer-30B (8GB)" : "qwen35".equals(m)
                     ? "Qwen4-35B (Strata)" : "comfy".equals(m)
                     ? "画像生成" : "qwen".equals(m)
