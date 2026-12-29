@@ -155,10 +155,40 @@ final class AppUpdater {
                 }
                 return;
             }
-            JSONObject manifest = new JSONObject(new String(
-                    fetch(MANIFEST_URL, bearer,
-                            64 * 1024, 20_000),
-                    "UTF-8"));
+            long current = activity.getPackageManager()
+                    .getPackageInfo(activity.getPackageName(), 0)
+                    .getLongVersionCode();
+            // lan-home-v1: at home, the tablet bridge
+            // serves the same manifest + APK over the LAN
+            // (HMAC signed, see LanDirect). It is used
+            // only when it advertises a newer version;
+            // anything else (stale LAN copy, bridge down,
+            // outside home) falls through to the cloud
+            // manifest, so the LAN can never hide a newer
+            // cloud release. Verification below is
+            // identical for both routes.
+            JSONObject manifest = null;
+            boolean fromLan = false;
+            if (LanDirect.homeWifi(activity)) {
+                try {
+                    JSONObject lan = LanDirect.requestJson(
+                            activity, "GET",
+                            "/v1/home/update/manifest", null);
+                    if (lan.optLong("versionCode", 0)
+                            > current) {
+                        manifest = lan;
+                        fromLan = true;
+                    }
+                } catch (Exception ignored) {
+                    // Bridge unreachable: cloud route.
+                }
+            }
+            if (manifest == null) {
+                manifest = new JSONObject(new String(
+                        fetch(MANIFEST_URL, bearer,
+                                64 * 1024, 20_000),
+                        "UTF-8"));
+            }
             long latest = manifest.getLong("versionCode");
             String versionName = manifest.optString("versionName", "");
             String apkUrl = manifest.getString("apkUrl");
@@ -176,9 +206,8 @@ final class AppUpdater {
                 }
                 return;
             }
-            long current = activity.getPackageManager()
-                    .getPackageInfo(activity.getPackageName(), 0)
-                    .getLongVersionCode();
+            // (current version read above, before the
+            // LAN manifest check)
             File dir = new File(activity.getCacheDir(), "updates");
             if (!dir.exists()) dir.mkdirs();
             // Clear APKs from previous updates (installed or
@@ -210,6 +239,19 @@ final class AppUpdater {
                     // sha256 verification). Retry once on
                     // mismatch anyway.
                     boolean verified = false;
+                    if (fromLan) {
+                        try {
+                            LanDirect.download(activity,
+                                    "/v1/home/update/apk",
+                                    tmp, 64 * 1024 * 1024,
+                                    120_000);
+                            verified = sha256.equalsIgnoreCase(
+                                    sha256Hex(tmp));
+                        } catch (Exception ignored) {
+                            // LAN download failed: the same
+                            // manifest's cloud APK below.
+                        }
+                    }
                     for (int attempt = 0; attempt < 2
                             && !verified; attempt++) {
                         fetchToFile(apkUrl, bearer,

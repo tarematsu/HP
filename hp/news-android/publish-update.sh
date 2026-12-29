@@ -165,6 +165,22 @@ r2_put "kurashi/News-$VERSION_CODE.apk" dist/News.apk \
 r2_put "kurashi/update-manifest.json" \
   "$WORK/update-manifest.json" application/json
 
+# lan-home-v1: sync the same APK + manifest to the
+# tablet bridge for LAN distribution at home (manifest
+# last, like R2). Best-effort: without the tablet the
+# cloud route above still works, so warn and continue.
+TABLET_SH="$HOME/workspace/ssh/tablet.sh"
+if [ -x "$TABLET_SH" ]; then
+  UPD_DIR=/home/felis-gadget/.local/state/musegadget/updates
+  if "$TABLET_SH" "mkdir -p /tmp/felis-upd && cat > /tmp/felis-upd/News-$VERSION_CODE.apk" < dist/News.apk \
+     && "$TABLET_SH" "cat > /tmp/felis-upd/update-manifest.json" < "$WORK/update-manifest.json" \
+     && "$TABLET_SH" "sudo install -d -o felis-gadget -g felis-gadget $UPD_DIR && sudo install -o felis-gadget -g felis-gadget -m 644 /tmp/felis-upd/News-$VERSION_CODE.apk $UPD_DIR/News-$VERSION_CODE.apk && sudo install -o felis-gadget -g felis-gadget -m 644 /tmp/felis-upd/update-manifest.json $UPD_DIR/update-manifest.json && rm -rf /tmp/felis-upd"; then
+    echo "tablet LAN update synced $VERSION_NAME"
+  else
+    echo "WARN: tablet LAN update sync failed (cloud route unaffected)" >&2
+  fi
+fi
+
 if [ "${1:-}" != "" ]; then cp dist/News.apk "$1"; fi
 echo "mapping: dist/mapping-$VERSION_NAME.txt"
 echo "published News $VERSION_NAME (versionCode $VERSION_CODE) to R2 sha256=$SHA256"

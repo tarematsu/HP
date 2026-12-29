@@ -26,6 +26,13 @@ check() { # label, grep-pattern, file, want: present|absent
 # Attachment order/resolution (2026-12-26): segments in
 # appearance order, 2048px decode, ref-preserving merge.
 # TTS queue wedge: player must be rooted + watchdog.
+# lan-home-v1: LAN update + appliance control stay
+# signed, home-gated and confirmation-guarded.
+check "lan signed client" "X-Felis-Sig" LanDirect.java present
+check "lan home gate" "homeWifi" LanDirect.java present
+check "lan update route" "/v1/home/update/manifest" AppUpdater.java present
+check "home panel" "homeControlPanel" MainActivity.java present
+check "home confirm dialog" "confirmHomeAction" MainActivity.java present
 check "rooted voice player" "static MediaPlayer currentPlayer" FelisInbox.java present
 check "voice watchdog" "postDelayed(done" FelisInbox.java present
 # Read-aloud volume = device media volume (2026-12-25):

@@ -2281,6 +2281,12 @@ public class MainActivity extends Activity {
         updateParams.topMargin = dp(8);
         body.addView(updateButton, updateParams);
 
+        // lan-home-v1: home appliance buttons (LAN only).
+        TextView homeTitle = tv("家電", 15, INK, true);
+        homeTitle.setPadding(0, dp(14), 0, 0);
+        body.addView(homeTitle);
+        body.addView(homeControlPanel());
+
         TextView usageTitle = tv("データ使用量", 15, INK, true);
         usageTitle.setPadding(0, dp(14), 0, 0);
         body.addView(usageTitle);
@@ -2402,6 +2408,168 @@ public class MainActivity extends Activity {
                 }
             });
         }, "news-usage").start();
+    }
+
+
+    /**
+     * lan-home-v1: TV / tablet screen / PC power buttons.
+     * LAN only (trusted home Wi-Fi + signed bridge
+     * requests, see LanDirect); outside home the buttons
+     * are disabled and nothing is fetched. State is
+     * fetched once when settings opens and after an
+     * action, never in the background. Every action is
+     * behind a confirmation dialog. No address is shown.
+     */
+    private LinearLayout homeControlPanel() {
+        LinearLayout panel = col();
+        panel.setPadding(0, dp(6), 0, 0);
+        boolean home = LanDirect.homeWifi(this);
+        TextView note = tv(home
+                ? "家の中からだけ操作できるよ"
+                : "家の中（家のWi-Fi）でだけ操作できるよ",
+                13, GRAY, false);
+        note.setPadding(0, 0, 0, dp(4));
+        panel.addView(note);
+        String[][] rows = {
+                {"tv", "テレビ"},
+                {"tablet", "タブレット画面"},
+                {"pc", "PC電源"}};
+        java.util.Map<String, TextView> states =
+                new java.util.HashMap<>();
+        for (String[] rowDef : rows) {
+            String target = rowDef[0];
+            LinearLayout line = row();
+            line.setPadding(0, dp(4), 0, dp(4));
+            line.addView(tv(rowDef[1], 14, INK, false),
+                    weight(1f));
+            TextView state = tv(home ? "確認中…" : "―",
+                    13, GRAY, false);
+            state.setGravity(Gravity.CENTER_VERTICAL);
+            states.put(target, state);
+            line.addView(state);
+            for (String action : new String[]{"on", "off"}) {
+                TextView button = tv(
+                        "on".equals(action) ? "オン" : "オフ",
+                        13, home ? BLUE : GRAY, true);
+                button.setGravity(Gravity.CENTER);
+                button.setPadding(dp(14), dp(6), dp(14),
+                        dp(6));
+                button.setBackground(outline(
+                        home ? BLUE : BORDER, 24));
+                LinearLayout.LayoutParams params = wrap();
+                params.leftMargin = dp(8);
+                if (home) {
+                    button.setOnClickListener(v ->
+                            confirmHomeAction(target,
+                                    rowDef[1], action,
+                                    states));
+                }
+                line.addView(button, params);
+            }
+            panel.addView(line);
+        }
+        if (home) {
+            refreshHomeState(states);
+        }
+        return panel;
+    }
+
+    private void refreshHomeState(
+            java.util.Map<String, TextView> states) {
+        new Thread(() -> {
+            String tv = "unknown";
+            String tablet = "unknown";
+            String pc = "unknown";
+            try {
+                org.json.JSONObject state =
+                        LanDirect.requestJson(this, "GET",
+                                "/v1/home/state", null);
+                tv = state.optString("tv", "unknown");
+                tablet = state.optString("tablet",
+                        "unknown");
+                pc = state.optString("pc", "unknown");
+            } catch (Exception ignored) {
+                // Bridge unreachable: states stay 不明.
+            }
+            String fTv = tv;
+            String fTablet = tablet;
+            String fPc = pc;
+            runOnUiThread(() -> {
+                if (screen != Screen.SETTINGS) return;
+                states.get("tv").setText(
+                        LanDirect.stateLabel(fTv));
+                states.get("tablet").setText(
+                        LanDirect.stateLabel(fTablet));
+                states.get("pc").setText(
+                        LanDirect.stateLabel(fPc));
+            });
+        }, "home-state").start();
+    }
+
+    private void confirmHomeAction(String target,
+            String label, String action,
+            java.util.Map<String, TextView> states) {
+        if (!LanDirect.validTargetAction(target, action)) {
+            return;
+        }
+        String verb = "on".equals(action)
+                ? "オンにする" : "オフにする";
+        String extra = "";
+        if ("pc".equals(target) && "off".equals(action)) {
+            extra = "\nLLMも一緒に終了するよ。";
+        } else if ("tablet".equals(target)
+                && "on".equals(action)) {
+            extra = "\n12〜21時の画面オフ時間帯でも、"
+                    + "2時間だけ手動を優先するよ。";
+        } else if ("tablet".equals(target)
+                && "off".equals(action)) {
+            extra = "\n2時間だけ手動を優先して、"
+                    + "その後は通常スケジュールに戻るよ。";
+        }
+        new AlertDialog.Builder(this)
+                .setMessage(label + "を" + verb + "？"
+                        + extra)
+                .setPositiveButton(verb, (dialog, which) ->
+                        runHomeAction(target, action,
+                                states))
+                .setNegativeButton("やめる", null)
+                .show();
+    }
+
+    private void runHomeAction(String target,
+            String action,
+            java.util.Map<String, TextView> states) {
+        new Thread(() -> {
+            String message;
+            try {
+                org.json.JSONObject body =
+                        new org.json.JSONObject();
+                body.put("target", target);
+                body.put("action", action);
+                org.json.JSONObject result =
+                        LanDirect.requestJson(this, "POST",
+                                "/v1/home/action", body);
+                message = result.optString("message",
+                        "操作したよ");
+            } catch (Exception e) {
+                message = "操作できなかったよ"
+                        + "（家の中か確認してね）";
+            }
+            String text = message;
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    android.widget.Toast.makeText(this,
+                            text,
+                            android.widget.Toast.LENGTH_LONG)
+                            .show();
+                }
+            });
+            try {
+                Thread.sleep(2500);
+            } catch (InterruptedException ignored) {
+            }
+            refreshHomeState(states);
+        }, "home-action").start();
     }
 
     /**

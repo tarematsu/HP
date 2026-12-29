@@ -7161,6 +7161,37 @@ public class MainActivityLayoutTest {
                         + "0123456789abcdef0123456789abcdef"));
         assertFalse(AppUpdater.isSha256Hex(""));
         assertFalse(AppUpdater.isSha256Hex("xyz"));
+        // lan-home-v1: appliance target/action gate,
+        // state labels, and the HMAC signing shape the
+        // bridge verifies (nonce/method/path/body-hash).
+        assertTrue(LanDirect.validTargetAction("tv", "on"));
+        assertTrue(LanDirect.validTargetAction(
+                "tablet", "off"));
+        assertTrue(LanDirect.validTargetAction("pc", "off"));
+        assertFalse(LanDirect.validTargetAction(
+                "tv", "explode"));
+        assertFalse(LanDirect.validTargetAction(
+                "door", "on"));
+        assertFalse(LanDirect.validTargetAction(null, "on"));
+        assertEquals("オン", LanDirect.stateLabel("on"));
+        assertEquals("オフ", LanDirect.stateLabel("off"));
+        assertEquals("不明", LanDirect.stateLabel("?"));
+        assertEquals("不明", LanDirect.stateLabel(null));
+        String keyHex = LanDirect.sha256Hex(
+                "test-secret".getBytes(
+                        java.nio.charset.StandardCharsets.UTF_8));
+        String sig = LanDirect.sign(keyHex, "nonce1",
+                "GET", "/v1/home/state",
+                LanDirect.sha256Hex(new byte[0]));
+        assertTrue(AppUpdater.isSha256Hex(sig));
+        assertFalse(sig.equals(LanDirect.sign(keyHex,
+                "nonce2", "GET", "/v1/home/state",
+                LanDirect.sha256Hex(new byte[0]))));
+        assertFalse(sig.equals(LanDirect.sign(keyHex,
+                "nonce1", "POST", "/v1/home/state",
+                LanDirect.sha256Hex(new byte[0]))));
+        assertFalse(LanDirect.origin().endsWith(
+                "/v1/local-llm"));
         assertTrue(KakuyomuViewer.isKakuyomuUrl(
                 android.net.Uri.parse(
                         "https://kakuyomu.jp/works/1")));
