@@ -217,13 +217,10 @@ final class SettingsBackup {
             if ("gemma4".equals(model)) {
                 le.putString("model", model);
             }
-            String imageModel =
-                    prefs.optString("llmImageModel");
-            if (!imageModel.isEmpty()
-                    && imageModel.length() <= 64
-                    && imageModel.matches("[a-z0-9_-]+")) {
-                le.putString("imageModel", imageModel);
-            }
+            // llm-moss-only-v1: deleted image ids
+            // in an old backup restore as
+            // moss-image.
+            le.putString("imageModel", "moss-image");
             le.apply();
         }
         return summary.length() == 0

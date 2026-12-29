@@ -312,6 +312,11 @@ check "llm pull refresh" "llm-pullrefresh-v1" LlmViewer.java present
 check "llm pull refresh force" "forceRefreshStatus" LlmViewer.java present
 check "llm image preset" "llm-image-preset-v1" LlmViewer.java present
 check "llm moss image" "llm-moss-image-v1" LlmViewer.java present
+check "moss only image" "llm-moss-only-v1" LlmViewer.java present
+check "noobai deleted" "NoobAI" LlmViewer.java absent
+check "realistic deleted" "realistic-vision" LlmViewer.java absent
+check "cyberrealistic deleted" "cyberrealistic" LlmViewer.java absent
+check "chroma deleted" "\"chroma\"" LlmViewer.java absent
 check "llm status no model" "imageModelLabelFor" LlmViewer.java absent
 check "load reduction long poll" "load-reduction-v1" FelisInbox.java present
 check "load reduction sync flex" "load-reduction-v1" MainActivity.java present

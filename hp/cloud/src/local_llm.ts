@@ -161,7 +161,8 @@ interface LocalLlmState {
 
 const EMPTY_SYNC = {
   epoch: "legacy", clearGen: 0, clearTs: 0,
-  selectedModel: "gemma4", selectedImageModel: "comfy",
+  selectedModel: "gemma4",
+  selectedImageModel: "moss-image",
 };
 
 const EMPTY_POWER: LocalLlmPower = {
@@ -217,14 +218,9 @@ function sanitizePower(raw: unknown): LocalLlmPower {
     // through so the status can name the model.
     // llm-gemma-only-v1: deleted chat ids
     // sanitize to "".
+    // llm-moss-only-v1: deleted image ids
+    // sanitize to "".
     model: p.model === "gemma4" ? "gemma4"
-      : p.model === "comfy" ? "comfy"
-      : p.model === "realistic-vision"
-        ? "realistic-vision"
-      : p.model === "cyberrealistic"
-        ? "cyberrealistic"
-      : p.model === "chroma" ? "chroma"
-      // llm-moss-image-v1
       : p.model === "moss-image" ? "moss-image" : "",
   };
 }
@@ -267,10 +263,9 @@ async function load(env: Env): Promise<{
       clearTs: typeof parsed.clearTs === "number"
         ? parsed.clearTs : 0,
       selectedModel: "gemma4",
-      selectedImageModel:
-        typeof parsed.selectedImageModel === "string"
-        && parsed.selectedImageModel
-          ? parsed.selectedImageModel : "comfy",
+      // llm-moss-only-v1: deleted selection
+      // falls back to moss-image.
+      selectedImageModel: "moss-image",
     },
     etag: typeof object.etag === "string"
       ? object.etag : null,
@@ -434,16 +429,13 @@ export async function receiveLocalLlm(
   const imgWidth = sizeParts[0] ?? 1024;
   const imgHeight = sizeParts[1] ?? 1024;
   const imgSteps = Math.min(50, Math.max(10,
-    Math.round(Number(body.steps) || 28)));
+    Math.round(Number(body.steps) || 30)));
   const negative = typeof body.negative === "string"
     ? body.negative.trim().slice(0, 2000) : "";
-  // llm-lowram3-v1: imageModel selects the image
-  // model; unknown / missing (old app) is NoobAI.
-  const imageModel = [
-    "realistic-vision", "cyberrealistic", "chroma",
-    "moss-image", // llm-moss-image-v1
-  ].includes(String(body.imageModel))
-    ? String(body.imageModel) : "comfy";
+  // llm-moss-only-v1: image generation is
+  // MOSS-Image only; deleted/unknown ids (old
+  // app) go to moss-image.
+  const imageModel = "moss-image";
   if (kind === "power"
       && !["on", "off", "status", "switch",
           // llm-power-toggle-v1: PC and LLM separate.
@@ -698,10 +690,8 @@ export async function receiveLocalLlmJob(
     if (typeof body.selectedModel === "string") {
       state.selectedModel = "gemma4";
     }
-    if (typeof body.selectedImageModel === "string"
-        && body.selectedImageModel) {
-      state.selectedImageModel =
-        body.selectedImageModel.slice(0, 64);
+    if (typeof body.selectedImageModel === "string") {
+      state.selectedImageModel = "moss-image";
     }
     // llm-keep-log-v1: clear sentinel ignored.
     if (!id) return { ok: true };

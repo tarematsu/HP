@@ -965,8 +965,8 @@ public class MainActivityLayoutTest {
         // the status line (chat idle / image gen).
         for (String[] scene : new String[][]{
                 {"idle", "gemma4", "待機中", "Gemma"},
-                {"generating", "comfy", "生成中",
-                        "NoobAI"}}) {
+                {"generating", "moss-image",
+                        "生成中", "MOSS"}}) {
             setField(viewer, "power",
                     new org.json.JSONObject()
                             .put("pc", "on")
@@ -1029,7 +1029,7 @@ public class MainActivityLayoutTest {
                         .ShadowAlertDialog
                         .getLatestAlertDialog()
                         .getListView();
-        assertEquals("gemma + five image models", 6,
+        assertEquals("gemma + moss only", 2,
                 pickerList.getCount());
         pickerList.getOnItemClickListener()
                 .onItemClick(pickerList, null, 1, 1);
@@ -1045,9 +1045,9 @@ public class MainActivityLayoutTest {
                         activity, "画像生成ネガティブ"));
         assertNotNull("size chip missing",
                 findByDescription(
-                        activity, "サイズ 832x1216"));
+                        activity, "サイズ 1024x1024"));
         assertNotNull("steps chip missing",
-                findText(activity, "28ステップ"));
+                findText(activity, "30ステップ"));
         assertNull("generate button must be gone",
                 findText(activity, "生成する"));
         assertNotNull("send button missing",
@@ -1088,11 +1088,11 @@ public class MainActivityLayoutTest {
     }
 
     @Test
-    public void llmTabLowRam3ImageModelSwitch()
+    public void llmTabMossOnlyImageModel()
             throws Exception {
-        // llm-lowram3-v1: image picker has NoobAI +
-        // low-RAM trio; switching (with confirm) saves
-        // the choice on device.
+        // llm-moss-only-v1: image picker is Gemma +
+        // MOSS-Image only; picking MOSS enters image
+        // mode with its preset and saves the choice.
         seedCache();
         MainActivity activity = Robolectric
                 .buildActivity(MainActivity.class)
@@ -1104,67 +1104,38 @@ public class MainActivityLayoutTest {
         ((View) icon.getParent()).performClick();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        // llm-seamless-v1: enter image mode by
-        // picking NoobAI in the unified picker.
         TextView selector = (TextView) findByDescription(
                 activity, "モデル選択");
         selector.performClick();
         shadowOf(Looper.getMainLooper()).idle();
-        android.widget.ListView enterList =
+        android.widget.ListView list =
                 org.robolectric.shadows
                         .ShadowAlertDialog
                         .getLatestAlertDialog()
                         .getListView();
-        enterList.getOnItemClickListener()
-                .onItemClick(enterList, null, 1, 1);
-        shadowOf(Looper.getMainLooper()).idle();
-        layout(activity);
-        assertNotNull(selector);
-        assertTrue("default is NoobAI: "
-                        + selector.getText(),
-                selector.getText().toString()
-                        .contains("NoobAI-XL v1.0"));
-        selector.performClick();
-        shadowOf(Looper.getMainLooper()).idle();
-        android.app.AlertDialog picker =
-                org.robolectric.shadows.ShadowAlertDialog
-                        .getLatestAlertDialog();
-        assertNotNull("model picker missing", picker);
-        android.widget.ListView list =
-                picker.getListView();
-        assertEquals("gemma + five image models", 6,
+        assertEquals("gemma + moss only", 2,
                 list.getCount());
-        assertTrue(list.getAdapter().getItem(2)
-                .toString()
-                .contains("Realistic Vision V5.1"));
-        assertTrue(list.getAdapter().getItem(3)
-                .toString()
-                .contains("CyberRealistic V9"));
-        assertTrue(list.getAdapter().getItem(4)
-                .toString()
-                .contains("Chroma1-HD Q4"));
-        // llm-moss-image-v1: fifth image model.
-        assertTrue(list.getAdapter().getItem(5)
+        assertTrue(list.getAdapter().getItem(1)
                 .toString()
                 .contains("MOSS-Image"));
         // llm-seamless-v1: no confirm, immediate.
         list.getOnItemClickListener().onItemClick(
-                list, null, 4, 4);
+                list, null, 1, 1);
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        assertTrue("selector shows Chroma: "
+        assertTrue("selector shows MOSS: "
                         + selector.getText(),
                 selector.getText().toString()
-                        .contains("Chroma1-HD Q4"));
-        // llm-image-preset-v1: Chroma preset chips
-        // (16/20/26 steps, SDXL sizes).
-        assertNotNull("chroma steps preset",
-                findText(activity, "16ステップ"));
-        assertNotNull("chroma size preset",
+                        .contains("MOSS-Image"));
+        // llm-image-preset-v1: MOSS preset chips
+        // (24/30/36 steps, square 1024x1024).
+        assertNotNull("moss steps preset",
+                findText(activity, "30ステップ"));
+        assertNotNull("moss size preset",
                 findText(activity,
                         "正方形\n1024x1024"));
         assertEquals("choice saved on device",
-                "chroma",
+                "moss-image",
                 activity.getSharedPreferences("llm-tab",
                         android.content.Context
                                 .MODE_PRIVATE)

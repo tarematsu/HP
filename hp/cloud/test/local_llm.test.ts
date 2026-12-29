@@ -427,11 +427,11 @@ describe("local llm image generation mailbox", () => {
     expect(job.context).toEqual([]);
   });
 
-  it("imageModel accepts the low-RAM trio",
+  it("imageModel is moss only",
     async () => {
-      // llm-lowram3-v1: realistic-vision /
-      // cyberrealistic / chroma pass through with
-      // steps and negative intact.
+      // llm-moss-only-v1: deleted image ids from
+      // an old app all land on moss-image, steps
+      // and negative intact.
       const { env } = makeImageEnv();
       for (const [id, imageModel] of [
         ["l1", "realistic-vision"],
@@ -448,8 +448,8 @@ describe("local llm image generation mailbox", () => {
         .json() as { pending: Array<Record<
           string, unknown>> };
       expect(job.pending.map((j) => j.imageModel))
-        .toEqual(["realistic-vision",
-          "cyberrealistic", "chroma", "moss-image"]);
+        .toEqual(["moss-image", "moss-image",
+          "moss-image", "moss-image"]);
       for (const j of job.pending) {
         expect(j).toMatchObject({
           negative: "lowres", steps: 28,
@@ -474,7 +474,7 @@ describe("local llm image generation mailbox", () => {
             contentType: "image/png" },
           power: { pc: "on", llm: "on", detail: "",
             ts: 1, phase: "idle",
-            model: "cyberrealistic" },
+            model: "moss-image" },
         }), env);
         expect(res.status).toBe(200);
       }
@@ -501,7 +501,7 @@ describe("local llm image generation mailbox", () => {
           && m.genSteps === 28)).toBe(true);
       // llm-image-preset-v1: image model name id
       // reaches the app status line.
-      expect(all.power.model).toBe("cyberrealistic");
+      expect(all.power.model).toBe("moss-image");
       expect(store.has("local-llm/images/g1"))
         .toBe(false);
       expect(store.has("local-llm/images/g5"))

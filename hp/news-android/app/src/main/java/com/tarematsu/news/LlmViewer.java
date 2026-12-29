@@ -116,15 +116,11 @@ final class LlmViewer {
     private static final String[][] MODELS = {
             {"gemma4", "Gemma-4-26B-A4B Plato"},
     };
+    // llm-moss-only-v1: every other image model
+    // was deleted 2026-12-30; image generation
+    // is MOSS-Image only. Deleted ids in
+    // prefs/mailbox fall back to moss-image.
     private static final String[][] IMAGE_MODELS = {
-            {"comfy", "NoobAI-XL v1.0"},
-            // llm-lowram3-v1: low-RAM trio from
-            // pengsonal/NSFW-Image-Models-All-Devices
-            // (SD1.5 x2 for 4-6GB, Chroma Q4 for 8GB).
-            {"realistic-vision",
-                    "Realistic Vision V5.1"},
-            {"cyberrealistic", "CyberRealistic V9"},
-            {"chroma", "Chroma1-HD Q4"},
             // llm-moss-image-v1: MOSS-Image SFT
             // int8 + NSFW LoRA (heavy, ~4min on
             // 8GB; realistic-leaning).
@@ -158,17 +154,17 @@ final class LlmViewer {
     private EditText negativeInput;
     private TextView[] sizeChips;
     private TextView[] stepsChips;
-    private String imageModel = "comfy";
-    private String selectedSize = "832x1216";
-    private int selectedSteps = 28;
-    // llm-image-preset-v1: size/steps options and
-    // defaults follow the selected image model
-    // (SDXL family vs SD1.5 native vs Chroma).
+    private String imageModel = "moss-image";
+    private String selectedSize = "1024x1024";
+    private int selectedSteps = 30;
+    // llm-image-preset-v1: size/steps options
+    // and defaults are the MOSS-Image preset
+    // (llm-moss-only-v1).
     private LinearLayout sizeRow;
     private LinearLayout stepsRow;
     private String[] imageSizeValues =
             {"1024x1024", "832x1216", "1216x832"};
-    private int[] imageStepValues = {20, 28, 36};
+    private int[] imageStepValues = {24, 30, 36};
     // llm-local-direct-v1: home Wi-Fi talks to the
     // tablet bridge directly over the LAN; outside (or
     // local unreachable) falls back to the cloud
@@ -407,11 +403,13 @@ final class LlmViewer {
             if (m[0].equals(model)) knownModel = true;
         }
         if (!knownModel) model = "gemma4";
-        // llm-lowram3-v1: image model choice saved on
-        // device; anything unknown is NoobAI.
+        // llm-moss-only-v1: image model choice
+        // saved on device; anything deleted or
+        // unknown falls back to MOSS-Image.
         imageModel = activity.getSharedPreferences(
                 "llm-tab", android.content.Context.MODE_PRIVATE)
-                .getString("imageModel", "comfy");
+                .getString("imageModel",
+                        "moss-image");
         boolean knownImageModel = false;
         for (String[] m : IMAGE_MODELS) {
             if (m[0].equals(imageModel)) {
@@ -419,7 +417,7 @@ final class LlmViewer {
             }
         }
         if (!knownImageModel) {
-            imageModel = "comfy";
+            imageModel = "moss-image";
         }
         LinearLayout modelRow = new LinearLayout(activity);
         modelRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -727,18 +725,21 @@ final class LlmViewer {
         // llm-seamless-v1: reflect immediately.
         if (image) {
             imageMode = true;
-            if (!value.equals(imageModel)) {
-                imageModel = value;
-                activity.getSharedPreferences(
-                        "llm-tab",
-                        android.content.Context
-                                .MODE_PRIVATE)
-                        .edit()
-                        .putString("imageModel",
-                                imageModel)
-                        .apply();
-                applyImagePreset();
-            }
+            // llm-moss-only-v1: always persist
+            // the pick so a deleted id left in
+            // prefs is overwritten.
+            boolean changed =
+                    !value.equals(imageModel);
+            imageModel = value;
+            activity.getSharedPreferences(
+                    "llm-tab",
+                    android.content.Context
+                            .MODE_PRIVATE)
+                    .edit()
+                    .putString("imageModel",
+                            imageModel)
+                    .apply();
+            if (changed) applyImagePreset();
             renderMode();
             render();
             return;
@@ -762,41 +763,11 @@ final class LlmViewer {
         return IMAGE_MODELS[0][1];
     }
 
-    // llm-image-preset-v1: optimal defaults per
-    // model. NoobAI-XL (Illustrious SDXL): portrait
-    // 832x1216, 28 steps. SD1.5 pair: native
-    // 512x768, 30 (Realistic Vision) / 25
-    // (CyberRealistic) steps. Chroma1-HD: square
-    // 1024x1024, 20 steps (slow on 8GB).
+    // llm-image-preset-v1 + llm-moss-only-v1:
+    // MOSS-Image preset, square 1024x1024,
+    // 30 steps (slow on 8GB).
     private void applyImagePreset() {
         switch (imageModel) {
-            case "realistic-vision":
-                imageSizeValues = new String[]{
-                        "512x768", "768x512",
-                        "512x512"};
-                imageStepValues =
-                        new int[]{20, 25, 30};
-                selectedSize = "512x768";
-                selectedSteps = 30;
-                break;
-            case "cyberrealistic":
-                imageSizeValues = new String[]{
-                        "512x768", "768x512",
-                        "512x512"};
-                imageStepValues =
-                        new int[]{20, 25, 30};
-                selectedSize = "512x768";
-                selectedSteps = 25;
-                break;
-            case "chroma":
-                imageSizeValues = new String[]{
-                        "1024x1024", "832x1216",
-                        "1216x832"};
-                imageStepValues =
-                        new int[]{16, 20, 26};
-                selectedSize = "1024x1024";
-                selectedSteps = 20;
-                break;
             case "moss-image":
                 // llm-moss-image-v1: smoke-tested
                 // preset 1024x1024 / 30 steps.
@@ -813,9 +784,9 @@ final class LlmViewer {
                         "1024x1024", "832x1216",
                         "1216x832"};
                 imageStepValues =
-                        new int[]{20, 28, 36};
-                selectedSize = "832x1216";
-                selectedSteps = 28;
+                        new int[]{24, 30, 36};
+                selectedSize = "1024x1024";
+                selectedSteps = 30;
                 break;
         }
         rebuildImageChips();
@@ -826,9 +797,8 @@ final class LlmViewer {
             return;
         }
         String[] names = {"正方形", "縦長", "横長"};
-        // Chip order is square/portrait/landscape for
-        // SDXL sizes; SD1.5 preset lists portrait
-        // first, so label by aspect instead.
+        // Chip order is square/portrait/landscape;
+        // label by aspect.
         sizeRow.removeAllViews();
         sizeChips = new TextView[
                 imageSizeValues.length];
@@ -1769,8 +1739,10 @@ final class LlmViewer {
                 }
                 String selImg = result.optString(
                         "selectedImageModel", "");
+                // llm-moss-only-v1: a deleted id
+                // left in the mailbox never wins.
                 if (!selImg.isEmpty() && !busy()) {
-                    imageModel = selImg;
+                    imageModel = "moss-image";
                 }
                 if (fresh != null) {
                     mergeMessages(fresh,
