@@ -229,6 +229,16 @@ final class XxxPlayer {
     private boolean foreground = true;
     private boolean clearHistoryAfterLoad;
     private boolean playerLoaded;
+    // xxx-black-v1: black-screen self-recovery. The
+    // watchdog probes page readiness while the player
+    // shows; bounded auto-reloads, then a native reload
+    // button instead of a dead black tab.
+    private TextView recoveryView;
+    private int playerReloadAttempts;
+    private int playerNotReadyStreak;
+    private double lastProbeVideoTime = -1;
+    private final Runnable playerWatchdog =
+            this::probePlayerReady;
     private long mangaRendererGoneAt;
     private volatile int playerOrientation =
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
@@ -246,6 +256,11 @@ final class XxxPlayer {
 
     /** Attaches (or re-attaches) the player into the tab container. */
     void attach(FrameLayout container) {
+        // xxx-black-v1: attach only happens on tab entry
+        // in the foreground; a stale foreground=false
+        // (destroy()) made authenticate() a silent no-op
+        // behind the black overlay.
+        foreground = true;
         if (root == null) build();
         // lock() destroyed the player WebView to free its
         // renderer while other tabs are in use; recreate it
@@ -269,9 +284,213 @@ final class XxxPlayer {
         privacyOverlay.setBackgroundColor(0xff000000);
         privacyOverlay.setClickable(true);
         privacyOverlay.setFocusable(true);
+        // xxx-black-v1: tapping the black overlay is an
+        // escape hatch, never a dead end: re-authenticate
+        // when locked, reload the player when unlocked.
+        privacyOverlay.setOnClickListener(v -> {
+            if (!authenticated && !authPromptActive) {
+                authenticate();
+            } else if (authenticated
+                    && mangaPage < 1 && !novelOpen) {
+                reloadPlayerManually();
+            }
+        });
         root.addView(privacyOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        recoveryView = new TextView(activity);
+        recoveryView.setText("再読み込み");
+        recoveryView.setTextSize(15);
+        recoveryView.setTextColor(0xddffffff);
+        recoveryView.setGravity(Gravity.CENTER);
+        recoveryView.setBackgroundColor(0x882563eb);
+        recoveryView.setPadding(dp(28), dp(14), dp(28), dp(14));
+        recoveryView.setClickable(true);
+        recoveryView.setFocusable(true);
+        recoveryView.setVisibility(View.GONE);
+        recoveryView.setOnClickListener(
+                v -> reloadPlayerManually());
+        FrameLayout.LayoutParams recoveryLp =
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        recoveryLp.gravity = Gravity.CENTER;
+        root.addView(recoveryView, recoveryLp);
+    }
+
+    // ---- xxx-black-v1: black-screen self-recovery ----
+
+    private void reloadPlayerManually() {
+        playerReloadAttempts = 0;
+        playerNotReadyStreak = 0;
+        hideRecovery();
+        reloadPlayer();
+    }
+
+    private void reloadPlayer() {
+        if (!ensurePlayerView() || root == null) return;
+        hideRecovery();
+        setPrivacyOverlayVisible(false);
+        webView.setVisibility(View.VISIBLE);
+        webView.bringToFront();
+        webView.onResume();
+        webView.stopLoading();
+        clearHistoryAfterLoad = true;
+        playerLoaded = true;
+        lastProbeVideoTime = -1;
+        webView.loadUrl(playerUrl());
+        webView.requestFocus();
+        schedulePlayerWatchdog();
+    }
+
+    private void hideRecovery() {
+        if (recoveryView != null) {
+            recoveryView.setVisibility(View.GONE);
+        }
+    }
+
+    private void showRecovery() {
+        if (recoveryView == null || root == null) return;
+        recoveryView.setVisibility(View.VISIBLE);
+        recoveryView.bringToFront();
+    }
+
+    private void schedulePlayerWatchdog() {
+        if (root == null) return;
+        root.removeCallbacks(playerWatchdog);
+        root.postDelayed(playerWatchdog, 10_000);
+    }
+
+    private void cancelPlayerWatchdog() {
+        if (root != null) {
+            root.removeCallbacks(playerWatchdog);
+        }
+        playerNotReadyStreak = 0;
+        lastProbeVideoTime = -1;
+        hideRecovery();
+    }
+
+    /**
+     * Probe whether the player page is actually usable:
+     * token gate showing, an error message showing, or
+     * an active video with frames / advancing time all
+     * count as ready (the user sees something and can
+     * act). Anything else for two consecutive probes
+     * (~20s) auto-reloads, bounded; after that the
+     * native reload button appears. Never runs while
+     * manga / novel / fullscreen custom view shows.
+     */
+    private void probePlayerReady() {
+        if (!authenticated || !foreground || root == null
+                || webView == null || mangaPage >= 1
+                || novelOpen || customView != null
+                || activity.isFinishing()
+                || activity.isDestroyed()) {
+            return;
+        }
+        final WebView view = webView;
+        view.evaluateJavascript(
+                "(function(){var b=document.body;"
+                + "if(!b||b.classList.contains("
+                + "'is-auth-pending'))return 'pending';"
+                + "var g=document.querySelector('#authGate');"
+                + "if(g&&!g.hidden){var gs=getComputedStyle(g);"
+                + "if(gs.display!=='none'"
+                + "&&gs.visibility!=='hidden')return 'gate';}"
+                + "var m=document.querySelector('#message');"
+                + "var msg=m&&!m.hidden"
+                + "&&m.textContent.trim()?'1':'0';"
+                + "var l=document.querySelector('#loader');"
+                + "var load=l&&!l.hidden?'1':'0';"
+                + "var v=document.querySelector("
+                + "'video.is-active');"
+                + "if(!v)return 'novideo:'+msg+':'+load;"
+                + "return 'video:'+v.readyState+':'"
+                + "+v.currentTime+':'+msg+':'+load})()",
+                value -> onPlayerProbe(view, value));
+        schedulePlayerWatchdog();
+    }
+
+    private void onPlayerProbe(WebView view, String raw) {
+        if (view != webView || !authenticated
+                || !foreground || mangaPage >= 1
+                || novelOpen || customView != null) {
+            return;
+        }
+        String state = raw == null ? ""
+                : raw.replace("\"", "").trim();
+        boolean ready = false;
+        String[] stateParts = state.split(":");
+        boolean messageShown = stateParts.length >= 2
+                && (state.startsWith("novideo:")
+                        ? stateParts[1].equals("1")
+                        : stateParts.length >= 4
+                                && stateParts[3].equals("1"));
+        boolean loaderShown = state.endsWith(":1")
+                && !messageShown;
+        if (state.equals("gate")) {
+            ready = true;
+        } else if (state.startsWith("video:")) {
+            String[] parts = state.split(":");
+            try {
+                int readyState = Integer.parseInt(parts[1]);
+                double time = Double.parseDouble(parts[2]);
+                ready = readyState >= 2
+                        || (lastProbeVideoTime >= 0
+                                && time > lastProbeVideoTime
+                                        + 0.1);
+                lastProbeVideoTime = time;
+            } catch (RuntimeException ignored) {
+            }
+        }
+        if (ready) {
+            playerNotReadyStreak = 0;
+            playerReloadAttempts = 0;
+            hideRecovery();
+            return;
+        }
+        // An error message is visible UI, not black:
+        // leave it (swipe / category tap / message tap
+        // recover in-page) instead of reload-looping.
+        if (messageShown) {
+            playerNotReadyStreak = 0;
+            return;
+        }
+        playerNotReadyStreak++;
+        // A visible loader means work is in flight
+        // (feed fetch, first-video search): give it
+        // ~40s before reloading, ~20s otherwise.
+        if (playerNotReadyStreak < (loaderShown ? 4 : 2)) {
+            return;
+        }
+        playerNotReadyStreak = 0;
+        if (playerReloadAttempts < 2) {
+            playerReloadAttempts++;
+            reloadPlayer();
+        } else {
+            showRecovery();
+        }
+    }
+
+    /** Main-frame load failure: bounded retry, then UI. */
+    private void onPlayerLoadError() {
+        if (!authenticated || !foreground
+                || mangaPage >= 1 || novelOpen) {
+            return;
+        }
+        if (playerReloadAttempts < 2) {
+            playerReloadAttempts++;
+            if (root != null) {
+                root.postDelayed(() -> {
+                    if (authenticated && foreground
+                            && mangaPage < 1 && !novelOpen) {
+                        reloadPlayer();
+                    }
+                }, 1500);
+            }
+        } else {
+            showRecovery();
+        }
     }
 
     /** Recreate the player view if lock/background freed it. */
@@ -382,8 +601,28 @@ final class XxxPlayer {
                 cancellationSignal = null;
             }
         }
-        if (!foreground || authenticated || authPromptActive
+        if (!foreground || authPromptActive
                 || activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
+        if (authenticated) {
+            // xxx-black-v1: already unlocked but the
+            // overlay / view state may have desynced
+            // (permanent black). Repair instead of
+            // silently returning.
+            ensurePlayerView();
+            if (mangaPage < 1 && !novelOpen
+                    && webView != null) {
+                setPrivacyOverlayVisible(false);
+                webView.setVisibility(View.VISIBLE);
+                webView.onResume();
+                if (!playerLoaded) {
+                    clearHistoryAfterLoad = true;
+                    playerLoaded = true;
+                    webView.loadUrl(playerUrl());
+                }
+                schedulePlayerWatchdog();
+            }
             return;
         }
         // Backgrounding destroyed the player view; rebuild
@@ -464,7 +703,10 @@ final class XxxPlayer {
                 restoreMangaAfterAuth();
             } else {
                 setPrivacyOverlayVisible(false);
+                webView.setVisibility(View.VISIBLE);
                 webView.onResume();
+                playerReloadAttempts = 0;
+                playerNotReadyStreak = 0;
                 if (!playerLoaded) {
                     clearHistoryAfterLoad = true;
                     playerLoaded = true;
@@ -474,6 +716,7 @@ final class XxxPlayer {
                     muteAndPause();
                 }
                 webView.requestFocus();
+                schedulePlayerWatchdog();
             }
         }
 
@@ -522,6 +765,8 @@ final class XxxPlayer {
             cancellationSignal = null;
         }
         hideCustomView();
+        cancelPlayerWatchdog();
+        playerReloadAttempts = 0;
         // Leaving the tab destroys the player outright:
         // page JS and the bridge die with it (no audio can
         // restart behind other tabs), history is gone, and
@@ -538,6 +783,7 @@ final class XxxPlayer {
 
     void onPause() {
         // Cover before anything else; return requires re-auth.
+        cancelPlayerWatchdog();
         setPrivacyOverlayVisible(true);
         hideCustomView();
         foreground = false;
@@ -780,6 +1026,7 @@ final class XxxPlayer {
             cancellationSignal.cancel();
             cancellationSignal = null;
         }
+        cancelPlayerWatchdog();
         // Never leave the process-wide timer pause behind.
         resumeTimers();
         foreground = false;
@@ -934,6 +1181,7 @@ final class XxxPlayer {
     private void showManga(int page) {
         if (!authenticated || activity.isFinishing()
                 || activity.isDestroyed()) return;
+        cancelPlayerWatchdog();
         muteAndPause();
         destroyNovel();
         host.setXxxOrientation(
@@ -1194,6 +1442,7 @@ final class XxxPlayer {
                 webView.loadUrl(playerUrl());
             }
             webView.requestFocus();
+            if (authenticated) schedulePlayerWatchdog();
         }
     }
 
@@ -1225,6 +1474,7 @@ final class XxxPlayer {
     private void showNovel() {
         if (!authenticated || activity.isFinishing()
                 || activity.isDestroyed()) return;
+        cancelPlayerWatchdog();
         muteAndPause();
         host.setXxxOrientation(
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
@@ -1492,6 +1742,32 @@ final class XxxPlayer {
             onConfigurationChanged();
         }
 
+        // xxx-black-v1: a failed main-frame load used to
+        // strand the tab on the black WebView background
+        // with playerLoaded already true. Retry bounded,
+        // then show the native reload button.
+        @Override
+        public void onReceivedError(WebView view,
+                WebResourceRequest request,
+                android.webkit.WebResourceError error) {
+            if (request != null && request.isForMainFrame()
+                    && !"about:blank".equals(
+                            String.valueOf(request.getUrl()))) {
+                onPlayerLoadError();
+            }
+        }
+
+        @Override
+        public void onReceivedHttpError(WebView view,
+                WebResourceRequest request,
+                WebResourceResponse response) {
+            if (request != null && request.isForMainFrame()
+                    && response != null
+                    && response.getStatusCode() >= 400) {
+                onPlayerLoadError();
+            }
+        }
+
         @Override
         public boolean onRenderProcessGone(WebView view,
                 RenderProcessGoneDetail detail) {
@@ -1518,7 +1794,9 @@ final class XxxPlayer {
                 view.destroy();
             }
             if (webView == view) webView = null;
+            cancelPlayerWatchdog();
             privacyOverlay = null;
+            recoveryView = null;
             playerLoaded = false;
             root = null;
             // Rebuild on next entry; leave the tab now.

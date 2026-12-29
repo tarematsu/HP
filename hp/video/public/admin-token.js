@@ -174,6 +174,35 @@ function saveAdminToken(token) {
   return value;
 }
 
+// xxx-black-v1: a hung fetch (cloud stall, deploy
+// window) used to pend forever -- the player sat black
+// with moving=true and dead swipes. Bound every admin
+// fetch; callers surface the error and can retry.
+const ADMIN_FETCH_TIMEOUT_MS = 15000;
+
+async function fetchWithTimeout(input, init = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(), ADMIN_FETCH_TIMEOUT_MS);
+  const callerSignal = init.signal;
+  const forwardAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort();
+    else callerSignal.addEventListener(
+      'abort', forwardAbort, { once: true });
+  }
+  try {
+    return await fetch(input, {
+      ...init,
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timer);
+    callerSignal?.removeEventListener(
+      'abort', forwardAbort);
+  }
+}
+
 export async function verifyAdminToken(token) {
   const value = String(token || '').trim();
   if (!value) return false;
@@ -181,7 +210,7 @@ export async function verifyAdminToken(token) {
   // Token verification must not touch D1: the previous exclusions-status
   // endpoint reads D1, so a correct token was rejected whenever the D1
   // daily row-read limit was exceeded.
-  const response = await fetch('/api/admin/verify', {
+  const response = await fetchWithTimeout('/api/admin/verify', {
     cache: 'no-store',
     credentials: 'same-origin',
     headers: {
@@ -241,7 +270,7 @@ export async function adminFetch(input, init = {}, options = {}) {
   const headers = new Headers(init.headers || {});
   headers.set('authorization', `Bearer ${token}`);
 
-  let response = await fetch(input, {
+  let response = await fetchWithTimeout(input, {
     ...init,
     credentials: 'same-origin',
     headers
@@ -260,7 +289,7 @@ export async function adminFetch(input, init = {}, options = {}) {
 
   const retryHeaders = new Headers(init.headers || {});
   retryHeaders.set('authorization', `Bearer ${refreshed}`);
-  response = await fetch(input, {
+  response = await fetchWithTimeout(input, {
     ...init,
     credentials: 'same-origin',
     headers: retryHeaders

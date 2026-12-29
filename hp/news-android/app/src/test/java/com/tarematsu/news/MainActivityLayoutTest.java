@@ -296,6 +296,66 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void xxxBlackRecoveryRepairsAuthenticatedDesync()
+            throws Exception {
+        // xxx-black-v1: authenticated=true with the black
+        // overlay still up (and the player unloaded) used
+        // to strand XXX on a dead black screen because
+        // authenticate() silently returned. It now
+        // repairs the state; the recovery button exists
+        // as the bounded-retry escape hatch.
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class).create().get();
+        XxxPlayer player = new XxxPlayer(activity,
+                new XxxPlayer.Host() {
+                    @Override
+                    public void setXxxOrientation(int o) {
+                    }
+
+                    @Override
+                    public void onXxxAuthCancelled() {
+                    }
+                });
+        android.widget.FrameLayout container =
+                new android.widget.FrameLayout(activity);
+        player.attach(container);
+        java.lang.reflect.Field overlayField =
+                XxxPlayer.class.getDeclaredField(
+                        "privacyOverlay");
+        overlayField.setAccessible(true);
+        android.view.View overlay =
+                (android.view.View) overlayField.get(player);
+        assertEquals(android.view.View.VISIBLE,
+                overlay.getVisibility());
+        java.lang.reflect.Field authField =
+                XxxPlayer.class.getDeclaredField(
+                        "authenticated");
+        authField.setAccessible(true);
+        authField.setBoolean(player, true);
+        player.authenticate();
+        assertEquals(android.view.View.GONE,
+                overlay.getVisibility());
+        java.lang.reflect.Field loadedField =
+                XxxPlayer.class.getDeclaredField(
+                        "playerLoaded");
+        loadedField.setAccessible(true);
+        assertTrue(loadedField.getBoolean(player));
+        java.lang.reflect.Field recoveryField =
+                XxxPlayer.class.getDeclaredField(
+                        "recoveryView");
+        recoveryField.setAccessible(true);
+        android.view.View recovery =
+                (android.view.View) recoveryField.get(player);
+        assertNotNull(recovery);
+        assertEquals(android.view.View.GONE,
+                recovery.getVisibility());
+        player.lock();
+        assertEquals(android.view.View.VISIBLE,
+                overlay.getVisibility());
+        player.destroy();
+    }
+
+    @Test
     public void prefetchTiersGateByRankAndNeverRefetchLight()
             throws Exception {
         // Yahoo: ranked top 10 full (50 comments / 10 reply

@@ -597,10 +597,28 @@ function toggleSoundOrPlay() {
 
 function selectOrientation(value) {
   const orientation = normalizeOrientation(value);
-  if (orientation === state.orientation) return;
+  if (orientation === state.orientation) {
+    // xxx-black-v1: tapping the current category is
+    // the retry gesture when the feed failed / never
+    // loaded; it used to do nothing on a black screen.
+    if (!state.items.length && !state.moving) {
+      showFirst().catch(() => {});
+    }
+    return;
+  }
   state.orientation = orientation;
   rememberOrientation();
-  updateOrientationControls();
+  // xxx-black-v1: tapping the error message retries a
+// failed feed, or advances past an unplayable video.
+message.addEventListener('click', () => {
+  if (!state.items.length && !state.moving) {
+    showFirst().catch(() => {});
+  } else if (!state.moving) {
+    nextVideo(-1).catch(() => {});
+  }
+});
+
+updateOrientationControls();
   showFirst().catch(() => {});
 }
 
