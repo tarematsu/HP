@@ -9,6 +9,7 @@ import {
 import {
   inferVideoDimensions,
   inferVideoOrientation as inferServerOrientation,
+  isFullHdVideo,
   isHdVideo,
   matchesVideoOrientationFilter,
   normalizeVideoOrientationFilter
@@ -31,8 +32,8 @@ test('orientation is determined only by portrait or landscape aspect ratio', () 
 });
 
 test('the three playback categories are vertical, horizontal and anime', () => {
-  const vertical = 'https://cdn.example/video/360x640/a.mp4';
-  const horizontal = 'https://cdn.example/video/640x360/b.mp4';
+  const vertical = 'https://cdn.example/video/720x1280/a.mp4';
+  const horizontal = 'https://cdn.example/video/1280x720/b.mp4';
 
   assert.equal(matchesOrientation(vertical, 'vertical'), true);
   assert.equal(matchesOrientation(horizontal, 'horizontal'), true);
@@ -85,12 +86,25 @@ test('dimension parser extracts only what is needed to determine orientation', (
   assert.equal(inferVideoDimensions('not a url'), null);
 });
 
+test('Full-HD floor keeps 1080p-class and drops HD or unknown', () => {
+  assert.equal(isFullHdVideo('https://cdn.example/video/1920x1080/a.mp4'), true);
+  assert.equal(isFullHdVideo('https://cdn.example/video/1080x1920/b.mp4'), true);
+  assert.equal(isFullHdVideo('https://cdn.example/video/3840x2160/c.mp4'), true);
+  assert.equal(isFullHdVideo('https://cdn.example/video/1280x720/d.mp4'), false);
+  assert.equal(isFullHdVideo('https://cdn.example/video/720x1280/e.mp4'), false);
+  assert.equal(isFullHdVideo('https://cdn.example/video/1080x1440/f.mp4'), false);
+  assert.equal(isFullHdVideo('https://cdn.example/video/1920x1078/g.mp4'), false);
+  assert.equal(isFullHdVideo('https://cdn.example/video/no-dimensions/h.mp4'), false);
+  assert.equal(isFullHdVideo('https://cdn.example/video/1920x1080/i.mp4', 1280, 720), false);
+  assert.equal(isFullHdVideo('https://cdn.example/video/1280x720/j.mp4', 1920, 1080), true);
+});
+
 test('recent/past feed split at exactly 7 days since first collection', async () => {
   const { feedSnapshotCategory, FEED_RECENT_WINDOW_MS } =
     await import('../src/video-orientation.js');
   const now = Date.parse('2026-12-29T00:00:00.000Z');
-  const v = 'https://cdn.example/video/720x1280/a.mp4';
-  const h = 'https://cdn.example/video/1280x720/b.mp4';
+  const v = 'https://cdn.example/video/1080x1920/a.mp4';
+  const h = 'https://cdn.example/video/1920x1080/b.mp4';
   const at = (ms) => new Date(ms).toISOString();
   const boundary = now - FEED_RECENT_WINDOW_MS;
   // Exactly 7 days old is still recent; 1ms older is past.
@@ -109,4 +123,26 @@ test('recent/past feed split at exactly 7 days since first collection', async ()
   assert.equal(feedSnapshotCategory(v, 'anime', at(boundary - 1), now), 'anime');
   assert.equal(normalizeVideoOrientationFilter('vertical-past'), 'vertical-past');
   assert.equal(normalizeOrientation('horizontal-past'), 'horizontal-past');
+
+  // Resolution floors: past feeds are Full HD only, recent feeds
+  // and anime are HD or above, unknown resolution passes neither.
+  const vHd = 'https://cdn.example/video/720x1280/hd.mp4';
+  const hHd = 'https://cdn.example/video/1280x720/hd.mp4';
+  const vSd = 'https://cdn.example/video/360x640/sd.mp4';
+  const noDims = 'https://cdn.example/video/no-dimensions/x.mp4';
+  assert.equal(matchesVideoOrientationFilter(vHd, 'vertical', null, at(now), now), true);
+  assert.equal(matchesVideoOrientationFilter(vHd, 'vertical-past', null, at(boundary - 1), now), false);
+  assert.equal(matchesVideoOrientationFilter(hHd, 'horizontal-past', null, at(boundary - 1), now), false);
+  assert.equal(matchesVideoOrientationFilter(v, 'vertical-past', null, at(boundary - 1), now), true);
+  assert.equal(matchesVideoOrientationFilter(h, 'horizontal-past', null, at(boundary - 1), now), true);
+  assert.equal(matchesVideoOrientationFilter(vSd, 'vertical', null, at(now), now), false);
+  assert.equal(matchesVideoOrientationFilter(vSd, 'anime', 'anime', at(now), now), false);
+  assert.equal(matchesVideoOrientationFilter(hHd, 'anime', 'anime', at(now), now), true);
+  assert.equal(matchesVideoOrientationFilter(noDims, 'anime', 'anime', at(now), now), false);
+  assert.equal(matchesVideoOrientationFilter(noDims, 'vertical-past', null, at(boundary - 1), now), false);
+  assert.equal(feedSnapshotCategory(vHd, null, at(boundary - 1), now), null);
+  assert.equal(feedSnapshotCategory(hHd, null, at(boundary - 1), now), null);
+  assert.equal(feedSnapshotCategory(vHd, null, at(now), now), 'vertical');
+  assert.equal(feedSnapshotCategory(vSd, 'anime', at(now), now), null);
+  assert.equal(feedSnapshotCategory(hHd, 'anime', at(now), now), 'anime');
 });

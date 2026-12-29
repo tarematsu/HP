@@ -77,6 +77,29 @@ export function isHdVideo(mediaUrl, width = null, height = null) {
     : false;
 }
 
+// Full-HD floor for the past feeds: long edge >= 1920 and short
+// edge >= 1080 (1920x1080 / 1080x1920 and above pass; 1280x720,
+// 1080x1440 and 1920x1078 do not). Same dimension source and
+// unknown-resolution rule as the HD floor.
+export function isFullHdVideoDimensions(width, height) {
+  const w = Number(width);
+  const h = Number(height);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    return false;
+  }
+  return Math.max(w, h) >= 1920 && Math.min(w, h) >= 1080;
+}
+
+export function isFullHdVideo(mediaUrl, width = null, height = null) {
+  if (Number(width) > 0 && Number(height) > 0) {
+    return isFullHdVideoDimensions(width, height);
+  }
+  const dimensions = inferVideoDimensions(mediaUrl);
+  return dimensions
+    ? isFullHdVideoDimensions(dimensions.width, dimensions.height)
+    : false;
+}
+
 export function inferVideoOrientation(mediaUrl) {
   const dimensions = inferVideoDimensions(mediaUrl);
   return dimensions && dimensions.height > dimensions.width ? 'vertical' : 'horizontal';
@@ -97,10 +120,18 @@ export function matchesVideoOrientationFilter(
   mediaUrl, filter, classification = null, firstSeenAt = null, nowMs = Date.now()
 ) {
   const normalized = normalizeVideoOrientationFilter(filter);
-  if (normalized === 'both') return true;
-  if (normalized === 'anime') return classification === 'anime';
+  // Resolution floors live here so every read path (category
+  // snapshot, combined snapshot, D1 fallback) enforces them even
+  // against snapshots published before a floor change: recent
+  // vertical/horizontal and anime are HD or above, past
+  // vertical/horizontal are Full HD only.
+  if (normalized === 'both') return isHdVideo(mediaUrl);
+  if (normalized === 'anime') {
+    return classification === 'anime' && isHdVideo(mediaUrl);
+  }
   if (classification === 'anime') return false;
   const past = normalized.endsWith('-past');
+  if (past ? !isFullHdVideo(mediaUrl) : !isHdVideo(mediaUrl)) return false;
   const orientation = past ? normalized.slice(0, -'-past'.length) : normalized;
   if (inferVideoOrientation(mediaUrl) !== orientation) return false;
   // Without a first-seen time the age split cannot be decided; treat
@@ -120,10 +151,17 @@ export const FEED_SNAPSHOT_CATEGORIES = [
   'vertical', 'horizontal', 'vertical-past', 'horizontal-past', 'anime'
 ];
 
+// Returns null when the item is below its category's resolution
+// floor (past = Full HD only, recent/anime = HD or above), so
+// category snapshots never publish it. The combined snapshot stays
+// an HD superset; read-time filtering enforces the same floors.
 export function feedSnapshotCategory(mediaUrl, classification, firstSeenAt, nowMs) {
-  if (classification === 'anime') return 'anime';
+  if (classification === 'anime') return isHdVideo(mediaUrl) ? 'anime' : null;
   const orientation = inferVideoOrientation(mediaUrl);
-  return isRecentFeedItem(firstSeenAt, nowMs) ? orientation : `${orientation}-past`;
+  if (isRecentFeedItem(firstSeenAt, nowMs)) {
+    return isHdVideo(mediaUrl) ? orientation : null;
+  }
+  return isFullHdVideo(mediaUrl) ? `${orientation}-past` : null;
 }
 export const LEGACY_FEED_PERIOD = '24h';
 
