@@ -139,7 +139,11 @@ final class FelisInbox {
         // playing/queued right now.
         if (open) interruptVoice();
     }
-    private static final long BACKOFF_MS = 60_000;
+    // tts-stale-drop-v1: 60s of silence after one poll
+    // failure turned into a late batch read aloud; recover
+    // in 10s, and anything still stale then is discarded
+    // by voiceFresh below instead of spoken.
+    private static final long BACKOFF_MS = 10_000;
 
     private FelisInbox() {}
 
@@ -232,6 +236,21 @@ final class FelisInbox {
     // would otherwise become 60s-backoff cycles.
     static int pollWaitSeconds(boolean cellular) {
         return cellular ? 25 : 50;
+    }
+
+    // tts-stale-drop-v1: read-aloud is realtime only. A
+    // message/chunk whose ts is older than this when it
+    // reaches the phone (poll failure + backoff, fallback
+    // job, process restart) is notification-only; the
+    // voice is discarded, never read late. Missing ts
+    // (legacy payload) cannot prove staleness and plays;
+    // small future skew (tablet/server clock) plays too.
+    static final long VOICE_FRESH_MS = 90_000;
+
+    static boolean voiceFresh(long ts, long now) {
+        if (ts <= 0) return true;
+        long age = now - ts;
+        return age <= VOICE_FRESH_MS && age >= -30_000;
     }
 
     private static void pollOnce(Context context)
@@ -352,12 +371,37 @@ final class FelisInbox {
         JSONArray voice = result.optJSONArray("voice");
         long maxVoiceSeq = lastVoiceSeq;
         if (voice != null) {
+            // tts-stale-drop-v1: a recovered poll can carry
+            // chunks for several replies; latest wins, the
+            // rest are discarded without downloading.
+            long now = System.currentTimeMillis();
+            String liveStreamId;
+            synchronized (FelisInbox.class) {
+                liveStreamId = streamId;
+            }
+            String lastChunkId = "";
+            for (int i = 0; i < voice.length(); i++) {
+                JSONObject chunk = voice.optJSONObject(i);
+                if (chunk != null && voiceFresh(
+                        chunk.optLong("ts", 0), now)
+                        && (!seenDelivered(context,
+                                chunk.optString("id", ""))
+                            || chunk.optString("id", "")
+                                    .equals(liveStreamId))) {
+                    lastChunkId = chunk.optString("id", "");
+                }
+            }
             for (int i = 0; i < voice.length(); i++) {
                 JSONObject chunk = voice.optJSONObject(i);
                 if (chunk == null) continue;
                 maxVoiceSeq = Math.max(maxVoiceSeq,
                         chunk.optLong("vseq", 0));
-                handleVoiceChunk(context, chunk, local);
+                boolean speak = voiceFresh(
+                        chunk.optLong("ts", 0), now)
+                        && lastChunkId.equals(
+                                chunk.optString("id", ""));
+                handleVoiceChunk(context, chunk, local,
+                        speak);
             }
         }
         if (maxVoiceSeq != lastVoiceSeq) {
@@ -366,6 +410,33 @@ final class FelisInbox {
         }
         JSONArray messages = result.optJSONArray("messages");
         long maxSeq = lastSeq;
+        // tts-stale-drop-v1: in a recovered batch only the
+        // last fresh speakable message reads aloud; older
+        // ones are notification-only instead of each
+        // interrupting the previous clip in turn.
+        int lastSpeakable = -1;
+        if (messages != null) {
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject m = messages.optJSONObject(i);
+                if (m == null) continue;
+                boolean hasAudio = m.optBoolean("audio", false)
+                        || m.optInt("audio", 0) == 1;
+                if ((hasAudio
+                        || m.optInt("voiceChunks", 0) > 0)
+                        && !m.optString("text", "").isEmpty()
+                        && !seenDelivered(context,
+                                m.optString("id", ""))
+                        && !m.optBoolean("renotify", false)
+                        && voiceFresh(m.optLong("ts", 0), now)
+                        && !"sakura".equals(
+                                m.optString("speaker"))
+                        && !"alt-sakura".equals(
+                                m.optString("speaker"))) {
+                    lastSpeakable = i;
+                }
+            }
+        }
         if (messages != null) {
             for (int i = 0; i < messages.length(); i++) {
                 JSONObject message =
@@ -421,6 +492,10 @@ final class FelisInbox {
                             // route (LAN/cloud): advance
                             // the cursor only.
                         } else {
+                            boolean speak = voiceFresh(
+                                    message.optLong("ts", 0),
+                                    System.currentTimeMillis())
+                                    && i >= lastSpeakable;
                             deliver(context, mid, text,
                                     audioSeq,
                                     message.optInt(
@@ -428,7 +503,8 @@ final class FelisInbox {
                                     routeForSpeaker(
                                             message.optString(
                                                     "speaker")),
-                                    local);
+                                    local, speak,
+                                    message.optLong("ts", 0));
                             markDelivered(context, mid);
                         }
                     }
@@ -501,17 +577,30 @@ final class FelisInbox {
     private static void deliver(Context context, String id,
             String rawText, long audioSeq, int voiceChunks,
             String route, boolean localAudio) {
+        deliver(context, id, rawText, audioSeq, voiceChunks,
+                route, localAudio, true, 0);
+    }
+
+    private static void deliver(Context context, String id,
+            String rawText, long audioSeq, int voiceChunks,
+            String route, boolean localAudio, boolean speak,
+            long ts) {
         if (isAudioOnly(rawText)) return;
         String text = displayText(rawText);
         if (text.isEmpty()) text = "新しいメッセージ";
         notifyMessage(context, rawText, route, false, id);
-        if (!voiceEnabled(context)) return;
+        // A stream that started fresh keeps playing even
+        // if its final lands late; merge before the stale
+        // gate. Stale/superseded otherwise: notification
+        // only, and never interrupt a fresh clip for it.
         if (voiceChunks > 0 && mergeStreamedVoice(
                 id, voiceChunks)) {
             return;
         }
+        if (!speak || !voiceEnabled(context)) return;
         if (audioSeq > 0) {
-            playAudio(context, audioSeq, false, localAudio);
+            playAudio(context, audioSeq, false, localAudio,
+                    ts);
         } else {
             interruptVoice();
         }
@@ -616,6 +705,14 @@ final class FelisInbox {
     private static int streamTotal = -1;
     private static final java.util.TreeMap<Integer, Runnable>
             streamPending = new java.util.TreeMap<>();
+    // tts-stale-drop-v1: idxs discarded as stale; the
+    // drain must step over them or every later chunk of
+    // the stream wedges behind the gap forever.
+    private static final java.util.TreeSet<Integer>
+            streamSkipped = new java.util.TreeSet<>();
+    // Last interrupted stream id: its late chunks are
+    // superseded and must not restart as a new stream.
+    private static String streamDeadId = "";
 
     /** Pure ordering core, unit-tested: given the next
      *  expected idx and the pending idx set, which idxs
@@ -633,18 +730,35 @@ final class FelisInbox {
     }
 
     private static void handleVoiceChunk(
-            Context context, JSONObject chunk) {
-        handleVoiceChunk(context, chunk, false);
-    }
-
-    private static void handleVoiceChunk(
             Context context, JSONObject chunk,
-            boolean localAudio) {
+            boolean localAudio, boolean speak) {
         String id = chunk.optString("id", "");
         int idx = chunk.optInt("idx", -1);
         String text = chunk.optString("text", "");
         if (id.isEmpty() || idx < 0 || text.isEmpty()) return;
-        if (!voiceEnabled(context)) return;
+        if (!speak) {
+            // Stale/superseded chunk: discard without
+            // interrupting whatever is playing; step the
+            // live stream over the gap if it is ours.
+            skipStreamChunk(id, idx);
+            return;
+        }
+        if (!voiceEnabled(context)) {
+            // Voice off / XXX / off Wi-Fi mid-stream: clear
+            // the stream instead of leaving an idx gap that
+            // wedges the next reply.
+            interruptVoice();
+            synchronized (FelisInbox.class) {
+                streamDeadId = id;
+            }
+            return;
+        }
+        synchronized (FelisInbox.class) {
+            if (id.equals(streamDeadId)
+                    && !id.equals(streamId)) {
+                return;  // superseded stream, late chunk
+            }
+        }
         // local-inbox-env-v1: chunks redelivered via the
         // other route after the final already landed
         // must not re-read the reply. A continuation of
@@ -666,6 +780,7 @@ final class FelisInbox {
                 streamNextIdx = 0;
                 streamTotal = -1;
                 streamPending.clear();
+                streamSkipped.clear();
             } else {
                 gen = streamGen;
             }
@@ -675,14 +790,20 @@ final class FelisInbox {
             }
         }
         long vseq = chunk.optLong("vseq", 0);
+        long ts = chunk.optLong("ts", 0);
         boolean hasAudio = chunk.optBoolean("audio", false)
                 || chunk.optInt("audio", 0) == 1;
         byte[] wav = null;
         if (hasAudio && vseq > 0) {
             wav = downloadAudio(context, "/audio?voice="
                     + vseq, "voice=" + vseq, localAudio);
-            if (wav == null) {
-                try { Thread.sleep(500); }
+            // Retry only while still current and fresh:
+            // downloads block the poll thread, so a dead
+            // retry also delays realtime reception.
+            if (wav == null && gen == voiceGeneration
+                    && voiceFresh(ts,
+                            System.currentTimeMillis())) {
+                try { Thread.sleep(300); }
                 catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
@@ -690,34 +811,81 @@ final class FelisInbox {
                         + vseq, "voice=" + vseq, localAudio);
             }
         }
+        // A download that dragged past the freshness
+        // window is discarded, not read late.
+        if (wav != null && !voiceFresh(ts,
+                System.currentTimeMillis())) {
+            wav = null;
+        }
         Context app = context.getApplicationContext();
-        byte[] audio = wav;
+        // WAV file written here (poll thread), not on the
+        // main Looper at clip start.
+        java.io.File file = wav == null ? null
+                : writeVoiceFile(app, wav);
         Runnable play = () -> {
             if (gen != voiceGeneration) {
+                if (file != null) file.delete();
                 runNextVoice();
                 return;
             }
-            if (audio != null) {
-                playVoiceNow(app, vseq, audio, gen);
+            if (file != null) {
+                playVoiceNow(app, vseq, file, gen);
             } else {
-                // Synthesis/download failed for this
-                // sentence: skip it silently, in order,
-                // and move on to the next chunk.
+                // Synthesis/download failed (or went stale)
+                // for this sentence: skip it silently, in
+                // order, and move on to the next chunk.
                 runNextVoice();
             }
         };
-        java.util.List<Runnable> ready =
-                new java.util.ArrayList<>();
+        java.util.List<Runnable> ready;
         synchronized (FelisInbox.class) {
             if (gen != streamGen || !id.equals(streamId)) {
+                if (file != null) file.delete();
                 return;  // superseded while downloading
             }
             streamPending.put(idx, play);
-            for (int readyIdx : streamDrainOrder(
-                    streamNextIdx, streamPending.keySet())) {
-                ready.add(streamPending.remove(readyIdx));
-                streamNextIdx = readyIdx + 1;
+            ready = collectReadyLocked();
+        }
+        for (Runnable runnable : ready) {
+            enqueueStreamVoice(runnable, gen);
+        }
+    }
+
+    /** Caller holds FelisInbox.class: contiguous ready
+     *  chunks from streamNextIdx, stepping over skipped
+     *  (stale-discarded) idxs. */
+    private static java.util.List<Runnable>
+            collectReadyLocked() {
+        java.util.List<Runnable> ready =
+                new java.util.ArrayList<>();
+        for (;;) {
+            if (streamSkipped.remove(streamNextIdx)) {
+                streamNextIdx++;
+            } else if (streamPending.containsKey(
+                    streamNextIdx)) {
+                ready.add(streamPending.remove(
+                        streamNextIdx));
+                streamNextIdx++;
+            } else {
+                return ready;
             }
+        }
+    }
+
+    /** Discard one chunk idx of the live stream (stale
+     *  arrival) and drain whatever was waiting behind it. */
+    private static void skipStreamChunk(String id, int idx) {
+        java.util.List<Runnable> ready;
+        int gen;
+        synchronized (FelisInbox.class) {
+            if (!id.equals(streamId)
+                    || idx < streamNextIdx
+                    || streamPending.containsKey(idx)) {
+                return;
+            }
+            streamSkipped.add(idx);
+            gen = streamGen;
+            ready = collectReadyLocked();
         }
         for (Runnable runnable : ready) {
             enqueueStreamVoice(runnable, gen);
@@ -763,7 +931,21 @@ final class FelisInbox {
      *  own clip after this, so FIFO order on MAIN stops
      *  the old clip before the new one starts. */
     private static int interruptVoice() {
-        int gen = ++voiceGeneration;
+        int gen;
+        synchronized (FelisInbox.class) {
+            gen = ++voiceGeneration;
+            // No stale stream may merge into, or wedge,
+            // the next reply after an interrupt.
+            if (!streamId.isEmpty()) {
+                streamDeadId = streamId;
+            }
+            streamId = "";
+            streamGen = gen;
+            streamNextIdx = 0;
+            streamTotal = -1;
+            streamPending.clear();
+            streamSkipped.clear();
+        }
         MAIN.post(() -> {
             synchronized (voiceQueue) {
                 voiceQueue.clear();
@@ -781,15 +963,25 @@ final class FelisInbox {
     private static boolean playAudio(
             Context context, long seq, boolean manual,
             boolean localAudio) {
+        return playAudio(context, seq, manual, localAudio,
+                0);
+    }
+
+    private static boolean playAudio(
+            Context context, long seq, boolean manual,
+            boolean localAudio, long ts) {
         // Stop the previous clip now, not after the
         // download: the new message takes over at once.
         int gen = interruptVoice();
         byte[] wav = downloadAudio(context,
                 "/audio?seq=" + seq, "seq=" + seq,
                 localAudio);
-        if (wav == null) {
-            // One retry for a transient fetch failure.
-            try { Thread.sleep(1000); }
+        if (wav == null && gen == voiceGeneration
+                && (manual || voiceFresh(ts,
+                        System.currentTimeMillis()))) {
+            // One retry for a transient fetch failure,
+            // only while current and still fresh.
+            try { Thread.sleep(500); }
             catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
@@ -802,11 +994,34 @@ final class FelisInbox {
             return gen != voiceGeneration;
         }
         if (gen != voiceGeneration) return true;
+        if (!manual && !voiceFresh(ts,
+                System.currentTimeMillis())) {
+            return true;  // went stale while downloading
+        }
         Context app = context.getApplicationContext();
-        byte[] audio = wav;
+        java.io.File file = writeVoiceFile(app, wav);
+        if (file == null) return false;
         MAIN.post(() -> enqueueVoice(
-                app, seq, audio, gen, manual));
+                app, seq, file, gen, manual));
         return true;
+    }
+
+    /** Unique temp WAV in cache (poll thread): seq-only
+     *  names collided across LAN/cloud namespaces, and
+     *  the old clip's cleanup could delete the new
+     *  clip's file. Null on IO failure = silent skip. */
+    private static java.io.File writeVoiceFile(
+            Context context, byte[] wav) {
+        try {
+            java.io.File file = java.io.File.createTempFile(
+                    "felis-voice-", ".wav",
+                    context.getCacheDir());
+            java.nio.file.Files.write(file.toPath(), wav);
+            return file;
+        } catch (Exception e) {
+            Log.w(TAG, "voice file write failed: " + e);
+            return null;
+        }
     }
 
  
@@ -833,7 +1048,7 @@ final class FelisInbox {
             try {
                 byte[] wav = LocalDirect.request(context,
                         "GET", "/v1/felis-inbox" + path,
-                        null, 8 * 1024 * 1024, 30000);
+                        null, 8 * 1024 * 1024, 10000);
                 return isWav(wav) ? wav : null;
             } catch (Exception e) {
                 Log.w(TAG, "voice download " + label
@@ -849,8 +1064,8 @@ final class FelisInbox {
             conn.setRequestProperty("User-Agent", NewsStore.UA);
             conn.setRequestProperty("Authorization",
                     "Bearer " + Pairing.bearer(context));
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(30000);
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(10000);
             int code = conn.getResponseCode();
             if (code != 200) {
                 Log.w(TAG, "voice download " + label
@@ -878,8 +1093,11 @@ final class FelisInbox {
     }
 
     private static void enqueueVoice(Context context, long seq,
-            byte[] wav, int gen, boolean manual) {
-        if (gen != voiceGeneration) return;
+            java.io.File file, int gen, boolean manual) {
+        if (gen != voiceGeneration) {
+            file.delete();
+            return;
+        }
         // Latest wins even if the interrupt post has not
         // run yet: drop queued clips and stop the current
         // one synchronously (we are on the main Looper).
@@ -891,7 +1109,7 @@ final class FelisInbox {
         synchronized (voiceQueue) {
             voicePlaying = true;
         }
-        playVoiceNow(context, seq, wav, gen, manual);
+        playVoiceNow(context, seq, file, gen, manual);
     }
 
     private static void runNextVoice() {
@@ -909,12 +1127,17 @@ final class FelisInbox {
     }
 
     private static void playVoiceNow(Context context, long seq,
-            byte[] wav, int gen) {
-        playVoiceNow(context, seq, wav, gen, false);
+            java.io.File file, int gen) {
+        playVoiceNow(context, seq, file, gen, false);
     }
 
     private static void playVoiceNow(Context context, long seq,
-            byte[] wav, int gen, boolean manual) {
+            java.io.File file, int gen, boolean manual) {
+        if (gen != voiceGeneration) {
+            file.delete();
+            runNextVoice();
+            return;
+        }
         // Gate at clip start too (2026-12-27 report): a
         // clip queued/streamed while on Wi-Fi must not
         // start after switching to mobile data, and XXX
@@ -922,20 +1145,18 @@ final class FelisInbox {
         // the start is checked; a clip already playing
         // is not cut off. Manual = settings voice test.
         if (!manual && (xxxOpen
+                || !prefs(context).getBoolean(KEY_VOICE, true)
                 || !TrustedWifi.speechAllowed(context))) {
+            file.delete();
             runNextVoice();
             return;
         }
-        java.io.File file = new java.io.File(
-                context.getCacheDir(),
-                "felis-voice-" + seq + ".wav");
         AudioManager audioManager = context.getSystemService(
                 AudioManager.class);
         AudioFocusRequest focus = null;
         MediaPlayer playerRef = null;
         Runnable doneRef = null;
         try {
-            java.nio.file.Files.write(file.toPath(), wav);
             // Read-aloud volume follows the device media
             // volume (2026-12-25 user request): always
             // USAGE_MEDIA, never reroute to the
@@ -973,6 +1194,7 @@ final class FelisInbox {
                 if (!finished.compareAndSet(false, true)) {
                     return;
                 }
+                MAIN.removeCallbacks(thisDone[0]);
                 activeDone.remove(thisDone[0]);
                 if (currentPlayer == player) {
                     currentPlayer = null;

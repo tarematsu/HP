@@ -422,9 +422,11 @@ public class FelisPathsTest {
         setPrivate("currentPlayer", null);
         callPrivate("enqueueVoice",
                 new Class<?>[] {Context.class, long.class,
-                        byte[].class, int.class,
+                        java.io.File.class, int.class,
                         boolean.class},
-                context(), 1L, new byte[64], gen - 1, false);
+                context(), 1L, new java.io.File(
+                        context().getCacheDir(), "stale.wav"),
+                gen - 1, false);
         assertNull("stale clip must not start a player",
                 getPrivate("currentPlayer"));
     }
@@ -557,6 +559,50 @@ public class FelisPathsTest {
         // load-reduction-v1: Wi-Fi 50s hold, cellular 25s.
         assertEquals(50, FelisInbox.pollWaitSeconds(false));
         assertEquals(25, FelisInbox.pollWaitSeconds(true));
+    }
+
+    @Test
+    public void voiceFreshDiscardsLateArrivals() {
+        // tts-stale-drop-v1: realtime only; a message
+        // landing after a reception failure is discarded
+        // for voice. Legacy missing ts and small clock
+        // skew still play.
+        long now = 1_000_000L;
+        assertTrue(FelisInbox.voiceFresh(now - 5_000, now));
+        assertTrue(FelisInbox.voiceFresh(
+                now - FelisInbox.VOICE_FRESH_MS, now));
+        assertFalse(FelisInbox.voiceFresh(
+                now - FelisInbox.VOICE_FRESH_MS - 1, now));
+        assertFalse(FelisInbox.voiceFresh(
+                now - 15 * 60_000L, now));
+        assertTrue(FelisInbox.voiceFresh(0, now));
+        assertTrue(FelisInbox.voiceFresh(now + 10_000, now));
+        assertFalse(FelisInbox.voiceFresh(
+                now + 60_000, now));
+    }
+
+    @Test
+    public void staleChunkSkipUnwedgesStream()
+            throws Exception {
+        // A discarded chunk idx must not wedge later
+        // chunks of the same stream behind the gap.
+        setPrivate("streamId", "m-stale");
+        setPrivate("streamNextIdx", 1);
+        @SuppressWarnings("unchecked")
+        java.util.TreeMap<Integer, Runnable> pending =
+                (java.util.TreeMap<Integer, Runnable>)
+                        getPrivate("streamPending");
+        pending.put(2, () -> {});
+        callPrivate("skipStreamChunk",
+                new Class<?>[] {String.class, int.class},
+                "m-stale", 1);
+        assertEquals(3, getPrivate("streamNextIdx"));
+        assertTrue(pending.isEmpty());
+        // Another stream's stale chunk changes nothing.
+        callPrivate("skipStreamChunk",
+                new Class<?>[] {String.class, int.class},
+                "m-other", 3);
+        assertEquals(3, getPrivate("streamNextIdx"));
     }
 
     @Test
