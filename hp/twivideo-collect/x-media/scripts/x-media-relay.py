@@ -63,6 +63,12 @@ def finish():
     for url in urls:
         m = re.search(r"/(\d{2,5}x\d{2,5})/", url)
         dims[m.group(1) if m else "nodim"] += 1
+    # Persist collected URLs (600) so a failed import (e.g. cloud
+    # deploy not finished) can be retried without re-scraping.
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    urls_file = STATE_DIR / "x-media-adult-witch-urls.txt"
+    urls_file.write_text("\n".join(urls) + ("\n" if urls else ""))
+    urls_file.chmod(0o600)
     imports = []
     for i in range(0, len(urls), CHUNK):
         imports.append(import_chunk(urls[i:i + CHUNK]))
