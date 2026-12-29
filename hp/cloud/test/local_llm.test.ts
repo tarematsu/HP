@@ -100,6 +100,48 @@ describe("local llm mailbox", () => {
         .toBe("LLM-jpに切り替え");
     });
 
+  it("separates PC power and LLM toggles",
+    async () => {
+      // llm-power-toggle-v1
+      const env = makeEnv();
+      const texts = async () => {
+        const all = await (await readLocalLlm(
+          new Request(
+            "https://example.test/v1/local-llm?after=0"),
+          env)).json() as {
+            messages: Array<{ text: string }> };
+        return all.messages.map(m => m.text);
+      };
+      await receiveLocalLlm(post({
+        id: "c1", kind: "chat", text: "前の質問",
+      }), env);
+      // pc-on alone does not start the LLM: no clear.
+      await receiveLocalLlm(post({
+        id: "t1", kind: "power", action: "pc-on",
+      }), env);
+      expect(await texts()).toEqual([
+        "前の質問", "PC電源オン"]);
+      // llm-off queues without clearing either.
+      await receiveLocalLlm(post({
+        id: "t2", kind: "power", action: "llm-off",
+      }), env);
+      expect(await texts()).toEqual([
+        "前の質問", "PC電源オン", "LLMオフ"]);
+      // llm-on is an LLM start: log clears.
+      await receiveLocalLlm(post({
+        id: "t3", kind: "power", action: "llm-on",
+      }), env);
+      expect(await texts()).toEqual(["LLMオン"]);
+      await receiveLocalLlm(post({
+        id: "t4", kind: "power", action: "pc-off",
+      }), env);
+      const job = await (await readLocalLlmJob(env))
+        .json() as {
+          pending: Array<{ action?: string }> };
+      expect(job.pending.map(m => m.action))
+        .toEqual(["llm-on", "pc-off"]);
+    });
+
   it("watch heartbeat gates status, adds no message",
     async () => {
       const env = makeEnv();

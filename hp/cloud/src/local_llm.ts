@@ -268,7 +268,9 @@ export async function receiveLocalLlm(
   const negative = typeof body.negative === "string"
     ? body.negative.trim().slice(0, 2000) : "";
   if (kind === "power"
-      && !["on", "off", "status", "switch"]
+      && !["on", "off", "status", "switch",
+          // llm-power-toggle-v1: PC and LLM separate.
+          "pc-on", "pc-off", "llm-on", "llm-off"]
         .includes(action)) {
     return json({ error: "bad action" }, { status: 400 });
   }
@@ -276,8 +278,12 @@ export async function receiveLocalLlm(
     : body.model === "glimmer" ? "glimmer"
     : body.model === "qwen35" ? "qwen35" : "qwen";
   const label = kind === "power"
-    ? action === "on" ? "PC電源オン"
-      : action === "off" ? "PC電源オフ"
+    ? action === "on" || action === "pc-on"
+        ? "PC電源オン"
+      : action === "off" || action === "pc-off"
+        ? "PC電源オフ"
+      : action === "llm-on" ? "LLMオン"
+      : action === "llm-off" ? "LLMオフ"
       : action === "switch"
         ? (model === "llm-jp" ? "LLM-jp"
             : model === "glimmer" ? "Muse-Glimmer-30B (8GB)"
@@ -289,12 +295,13 @@ export async function receiveLocalLlm(
   const message = await mutate(env, state => {
     const existing = state.messages.find(m => m.id === id);
     if (existing) return existing;
-    // llm-clear-on-start-v1: every LLM start (power on
-    // or model switch) begins a fresh chat log; the
-    // previous session's messages are deleted here so
-    // neither the app nor the model context sees them.
+    // llm-clear-on-start-v1: every LLM start (llm-on,
+    // model switch, legacy power on) begins a fresh
+    // chat log; pc-on alone does not start the LLM, so
+    // it does not clear.
     if (kind === "power"
-        && (action === "on" || action === "switch")) {
+        && (action === "on" || action === "llm-on"
+            || action === "switch")) {
       // llm-image-gen-v1: a fresh session also drops
       // the previous session's generated images.
       for (const m of state.messages) {

@@ -83,6 +83,8 @@ final class LlmViewer {
     private String model = "qwen";
     private Boolean lastBusy;
     private String lastMessagesSignature;
+    private TextView pcToggle;
+    private TextView llmToggle;
     private TextView qwenChip;
     private TextView llmjpChip;
     private TextView qwen35Chip;
@@ -174,11 +176,14 @@ final class LlmViewer {
         LinearLayout powerRow = new LinearLayout(activity);
         powerRow.setOrientation(LinearLayout.HORIZONTAL);
         powerRow.setPadding(dp(16), 0, dp(16), dp(8));
-        powerRow.addView(powerButton("電源オン", "on"),
-                weight());
+        // llm-power-toggle-v1: PC power and LLM on/off
+        // are separate single toggle buttons; when on,
+        // the button becomes the off button.
+        pcToggle = toggleButton(true);
+        llmToggle = toggleButton(false);
+        powerRow.addView(pcToggle, weight());
         powerRow.addView(spacer());
-        powerRow.addView(powerButton("電源オフ", "off"),
-                weight());
+        powerRow.addView(llmToggle, weight());
         root.addView(powerRow);
 
         LinearLayout modelRow = new LinearLayout(activity);
@@ -297,24 +302,70 @@ final class LlmViewer {
         return v;
     }
 
-    private TextView powerButton(String label, String action) {
-        TextView button = tv(label, 13, INK, true);
+    private TextView toggleButton(boolean pc) {
+        TextView button = tv(pc ? "PC電源オン" : "LLMオン",
+                13, INK, true);
         button.setGravity(Gravity.CENTER);
         button.setBackground(rounded(BG2, 14));
         button.setPadding(dp(8), dp(9), dp(8), dp(9));
         button.setOnClickListener(v -> {
-            boolean off = "off".equals(action);
+            boolean on = "on".equals(power.optString(
+                    pc ? "pc" : "llm", ""));
+            String action = pc
+                    ? (on ? "pc-off" : "pc-on")
+                    : (on ? "llm-off" : "llm-on");
             new AlertDialog.Builder(activity)
-                    .setMessage(off ? "PCの電源をオフにする？"
-                            : "PCの電源をオンにする？")
-                    .setPositiveButton(off ? "オフにする"
+                    .setMessage(pc
+                            ? (on ? "PCの電源をオフにする？"
+                                    : "PCの電源をオンにする？")
+                            : (on ? "LLMをオフにする？"
+                                    + "（PCはそのまま）"
+                                    : "LLMをオンにする？"))
+                    .setPositiveButton(on ? "オフにする"
                                     : "オンにする",
-                            (d, w) -> post("power", "",
-                                    action))
+                            (d, w) -> {
+                                // Optimistic status until
+                                // bridge phases arrive.
+                                localPending = true;
+                                try {
+                                    power.put("phase", on
+                                            ? "stopping"
+                                            : "starting");
+                                    power.put("detail", pc
+                                            ? (on
+                                                ? "シャットダウン中"
+                                                : "PCを起こしてる")
+                                            : (on
+                                                ? "LLMを終了中"
+                                                : "LLMサーバー起動中"));
+                                    if (!pc) {
+                                        power.put("model",
+                                                model);
+                                    }
+                                    power.put("ts", System
+                                            .currentTimeMillis());
+                                } catch (Exception ignored) {
+                                }
+                                render();
+                                post("power", "", action);
+                            })
                     .setNegativeButton("やめる", null)
                     .show();
         });
         return button;
+    }
+
+    private void renderToggles() {
+        if (pcToggle != null) {
+            pcToggle.setText("on".equals(
+                    power.optString("pc", ""))
+                    ? "PC電源オフ" : "PC電源オン");
+        }
+        if (llmToggle != null) {
+            llmToggle.setText("on".equals(
+                    power.optString("llm", ""))
+                    ? "LLMオフ" : "LLMオン");
+        }
     }
 
     private TextView modelChip(String label, String value) {
@@ -957,6 +1008,7 @@ final class LlmViewer {
         String detail = power.optString("detail", "");
         powerLine.setText("PC " + powerLabel("pc")
                 + " / LLM " + powerLabel("llm"));
+        renderToggles();
         if (statusLine != null) {
             String phase = power.optString("phase", "");
             String label;

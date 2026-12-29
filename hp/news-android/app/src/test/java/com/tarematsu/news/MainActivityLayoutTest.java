@@ -582,7 +582,33 @@ public class MainActivityLayoutTest {
         assertEquals("status directly above input bar",
                 rootView.indexOfChild(barView),
                 statusIdx + 1);
+        // llm-power-toggle-v1: PC and LLM are separate
+        // single toggle buttons; when on, each becomes
+        // its off button.
+        assertTrue("PC toggle missing",
+                findText(activity, "PC電源オン") != null
+                || findText(activity, "PC電源オフ")
+                        != null);
+        assertTrue("LLM toggle missing",
+                findText(activity, "LLMオン") != null
+                || findText(activity, "LLMオフ") != null);
         Object viewer = getField(activity, "llmViewer");
+        setField(viewer, "power",
+                new org.json.JSONObject()
+                        .put("pc", "on").put("llm", "on")
+                        .put("phase", "idle")
+                        .put("model", "qwen")
+                        .put("ts",
+                                System.currentTimeMillis()));
+        java.lang.reflect.Method renderToggles =
+                viewer.getClass()
+                        .getDeclaredMethod("renderToggles");
+        renderToggles.setAccessible(true);
+        renderToggles.invoke(viewer);
+        assertNotNull("PC on -> off button",
+                findText(activity, "PC電源オフ"));
+        assertNotNull("LLM on -> off button",
+                findText(activity, "LLMオフ"));
         assertNotNull(viewer);
         org.json.JSONArray msgs =
                 new org.json.JSONArray();
