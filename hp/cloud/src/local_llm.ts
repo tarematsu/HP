@@ -258,15 +258,24 @@ export async function readLocalLlmJob(
     state = { seq: 0, messages: [],
       power: { ...EMPTY_POWER }, watchUntil: 0 };
   }
-  const pending = state.messages.filter(
-    m => m.status === "pending");
-  // Chat context for the local model: last 20 finished
-  // chat turns, oldest first. Power rows never enter it.
-  const context = state.messages
-    .filter(m => m.kind === "chat"
-      && (m.role === "assistant" || m.status !== "pending"))
+  // llm-tab-context-v1: context MUST end at the
+  // pending prompt itself. Excluding pending user rows
+  // (the old filter) meant the model never saw the
+  // current question and replied with boilerplate.
+  // Each pending item carries its own context (history
+  // up to that item, last 20 chat turns); power rows
+  // and error rows never enter it.
+  const chatUpTo = (seq: number) => state.messages
+    .filter(m => m.kind === "chat" && m.seq <= seq
+      && (m.role === "user" || m.role === "assistant"))
     .slice(-20)
     .map(m => ({ role: m.role, text: m.text }));
+  const pending = state.messages
+    .filter(m => m.status === "pending")
+    .map(m => ({ ...m, context: chatUpTo(m.seq) }));
+  const context = pending.length
+    ? pending[0]!.context
+    : chatUpTo(state.seq);
   return json({ seq: state.seq, pending, context,
     power: state.power, watchUntil: state.watchUntil });
 }

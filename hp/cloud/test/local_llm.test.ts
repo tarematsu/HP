@@ -100,4 +100,39 @@ describe("local llm mailbox", () => {
         env)).json() as { messages: unknown[] };
       expect(all.messages).toEqual([]);
     });
+
+  it("job context ends at the pending prompt",
+    async () => {
+      const env = makeEnv();
+      await receiveLocalLlm(post({
+        id: "c1", kind: "chat", text: "最初の質問",
+      }), env);
+      await receiveLocalLlmJob(post({
+        id: "c1", answer: "最初の答え",
+      }), env);
+      await receiveLocalLlm(post({
+        id: "c2", kind: "chat",
+        text: "今の質問はこれ",
+      }), env);
+      await receiveLocalLlm(post({
+        id: "c3", kind: "chat", text: "次の質問",
+      }), env);
+      const job = await (await readLocalLlmJob(env))
+        .json() as {
+          pending: Array<{ id: string; context: Array<{
+            role: string; text: string }> }>;
+          context: Array<{ role: string;
+            text: string }>;
+        };
+      // The model must see the current prompt last,
+      // and not the future pending one.
+      expect(job.context.map(m => m.text)).toEqual([
+        "最初の質問", "最初の答え", "今の質問はこれ",
+      ]);
+      expect(job.pending[1]?.context.map(m => m.text))
+        .toEqual([
+          "最初の質問", "最初の答え",
+          "今の質問はこれ", "次の質問",
+        ]);
+    });
 });
