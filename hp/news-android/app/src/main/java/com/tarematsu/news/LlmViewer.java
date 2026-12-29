@@ -106,7 +106,6 @@ final class LlmViewer {
     private String lastMessagesSignature;
     private TextView pcToggle;
     private TextView llmToggle;
-    private TextView restartButton;
     // llm-nolog-v1: model selection is ONE selection
     // button opening a list, so adding models stays a
     // one-line MODELS entry (no chip rows to grow).
@@ -383,39 +382,6 @@ final class LlmViewer {
         powerRow.addView(pcToggle, weight());
         powerRow.addView(spacer());
         powerRow.addView(llmToggle, weight());
-        // pc-power-strict-v1: verified PC restart.
-        restartButton = tv("PC再起動", 13,
-                INK, true);
-        restartButton.setGravity(Gravity.CENTER);
-        restartButton.setBackground(rounded(BG2, 14));
-        restartButton.setPadding(dp(8), dp(9),
-                dp(8), dp(9));
-        restartButton.setOnClickListener(v ->
-            new AlertDialog.Builder(activity)
-                .setMessage("PCを再起動する？"
-                        + "（LLMも止まるよ）")
-                .setPositiveButton("再起動する",
-                        (d, w) -> {
-                            JSONObject before =
-                                    snapshotPower();
-                            localPending = true;
-                            try {
-                                power.put("phase",
-                                        "stopping");
-                                power.put("detail",
-                                        "再起動中");
-                                power.put("ts", System
-                                    .currentTimeMillis());
-                            } catch (Exception ignored) {
-                            }
-                            render();
-                            post("power", "",
-                                    "pc-restart", "", null,
-                                    optimisticRollback(
-                                            before, null));
-                        })
-                .setNegativeButton("やめる", null)
-                .show());
         root.addView(powerRow);
 
         model = activity.getSharedPreferences(
@@ -446,10 +412,10 @@ final class LlmViewer {
         LinearLayout modelRow = new LinearLayout(activity);
         modelRow.setOrientation(LinearLayout.HORIZONTAL);
         modelRow.setPadding(dp(16), 0, dp(16), dp(8));
+        // llm-norestart-v1: no PC restart button;
+        // the model selector takes the full row.
         modelSelector = modelSelectorButton();
         modelRow.addView(modelSelector, weight());
-        modelRow.addView(spacer());
-        modelRow.addView(restartButton, weight());
         root.addView(modelRow);
         renderModelSelector();
         buildImageControls(root);
@@ -683,10 +649,6 @@ final class LlmViewer {
         if (llmToggle != null) {
             llmToggle.setText(dotLabel("LLM", llmOn));
             llmToggle.setBackground(rounded(BG2, 20));
-        }
-        if (restartButton != null) {
-            restartButton.setBackground(rounded(
-                    pcOn ? BG2 : BG, 20));
         }
     }
 
@@ -2506,13 +2468,13 @@ final class LlmViewer {
         boolean busy = busy();
         // llm-maintenance-v1: every LLM control is
         // inoperable while tuning etc. (power,
-        // restart, model, mode, attach, chips);
+        // model, mode, attach, chips);
         // input/send/generate follow busy below.
         // llm-lockout-v2: not just tuning - every
         // transitional scene disables all controls.
         boolean maint = lockout();
         for (TextView v : new TextView[]{pcToggle,
-                llmToggle, restartButton, modelSelector}) {
+                llmToggle, modelSelector}) {
             if (v != null) {
                 v.setEnabled(!maint);
                 v.setAlpha(maint ? 0.45f : 1f);

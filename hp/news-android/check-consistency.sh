@@ -335,6 +335,8 @@ check "tab anim main" "tab-anim-v1" MainActivity.java present
 check "tab anim llm" "tab-anim-v1" LlmViewer.java present
 check "llm senderr rollback" "llm-senderr-rollback-v1" LlmViewer.java present
 check "llm status simple" "llm-status-simple-v1" LlmViewer.java present
+check "llm no restart button" "llm-norestart-v1" LlmViewer.java present
+check "llm restart label gone" "PC再起動" LlmViewer.java absent
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"
