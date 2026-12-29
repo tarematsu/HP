@@ -64,6 +64,8 @@ const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 const IMAGE_SIZES = new Set([
   "1024x1024", "832x1216", "1216x832",
   "768x1024", "1024x768",
+  // llm-image-preset-v1: SD1.5 native sizes.
+  "512x768", "768x512", "512x512",
 ]);
 const imageObjectKey = (id: string) =>
   "local-llm/images/"
@@ -156,9 +158,16 @@ function sanitizePower(raw: unknown): LocalLlmPower {
       && PHASES.has(p.phase)
       ? p.phase : "unknown") as LocalLlmPhase,
     // llm-del3-v1: deleted ids sanitize to "".
+    // llm-image-preset-v1: image model ids pass
+    // through so the status can name the model.
     model: p.model === "gemma4" ? "gemma4"
       : p.model === "qwen35" ? "qwen35"
-      : p.model === "comfy" ? "comfy" : "",
+      : p.model === "comfy" ? "comfy"
+      : p.model === "realistic-vision"
+        ? "realistic-vision"
+      : p.model === "cyberrealistic"
+        ? "cyberrealistic"
+      : p.model === "chroma" ? "chroma" : "",
   };
 }
 

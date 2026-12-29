@@ -299,6 +299,8 @@ check "xxx black load error" "onReceivedError" XxxPlayer.java present
 check "xxx black recovery" "reloadPlayerManually" XxxPlayer.java present
 check "qwen official name" "Qwen4-35B-A3B" LlmViewer.java present
 check "llm thinking label plain" "思考中…" LlmViewer.java absent
+check "llm image preset" "llm-image-preset-v1" LlmViewer.java present
+check "llm image status name" "imageModelLabelFor" LlmViewer.java present
 check "qwen old name gone" "Qwen4-35B (Strata)" LlmViewer.java absent
 check "manga clean inject" "MANGA_CLEAN_JS" XxxPlayer.java present
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present

@@ -140,8 +140,16 @@ final class LlmViewer {
     private TextView imageCaption;
     private TextView imageError;
     private String imageModel = "comfy";
-    private String selectedSize = "1024x1024";
+    private String selectedSize = "832x1216";
     private int selectedSteps = 28;
+    // llm-image-preset-v1: size/steps options and
+    // defaults follow the selected image model
+    // (SDXL family vs SD1.5 native vs Chroma).
+    private LinearLayout sizeRow;
+    private LinearLayout stepsRow;
+    private String[] imageSizeValues =
+            {"1024x1024", "832x1216", "1216x832"};
+    private int[] imageStepValues = {20, 28, 36};
     // llm-local-direct-v1: home Wi-Fi talks to the
     // tablet bridge directly over the LAN; outside (or
     // local unreachable) falls back to the cloud
@@ -524,6 +532,8 @@ final class LlmViewer {
                                                 imageModel)
                                         .apply();
                                 renderModelSelector();
+                                applyImagePreset();
+                                render();
                             })
                     .setNegativeButton("やめる", null)
                     .show();
@@ -567,6 +577,107 @@ final class LlmViewer {
             if (m[0].equals(imageModel)) return m[1];
         }
         return IMAGE_MODELS[0][1];
+    }
+
+    private String imageModelLabelFor(String value) {
+        for (String[] m : IMAGE_MODELS) {
+            if (m[0].equals(value)) return m[1];
+        }
+        return "";
+    }
+
+    // llm-image-preset-v1: optimal defaults per
+    // model. NoobAI-XL (Illustrious SDXL): portrait
+    // 832x1216, 28 steps. SD1.5 pair: native
+    // 512x768, 30 (Realistic Vision) / 25
+    // (CyberRealistic) steps. Chroma1-HD: square
+    // 1024x1024, 20 steps (slow on 8GB).
+    private void applyImagePreset() {
+        switch (imageModel) {
+            case "realistic-vision":
+                imageSizeValues = new String[]{
+                        "512x768", "768x512",
+                        "512x512"};
+                imageStepValues =
+                        new int[]{20, 25, 30};
+                selectedSize = "512x768";
+                selectedSteps = 30;
+                break;
+            case "cyberrealistic":
+                imageSizeValues = new String[]{
+                        "512x768", "768x512",
+                        "512x512"};
+                imageStepValues =
+                        new int[]{20, 25, 30};
+                selectedSize = "512x768";
+                selectedSteps = 25;
+                break;
+            case "chroma":
+                imageSizeValues = new String[]{
+                        "1024x1024", "832x1216",
+                        "1216x832"};
+                imageStepValues =
+                        new int[]{16, 20, 26};
+                selectedSize = "1024x1024";
+                selectedSteps = 20;
+                break;
+            default:
+                imageSizeValues = new String[]{
+                        "1024x1024", "832x1216",
+                        "1216x832"};
+                imageStepValues =
+                        new int[]{20, 28, 36};
+                selectedSize = "832x1216";
+                selectedSteps = 28;
+                break;
+        }
+        rebuildImageChips();
+    }
+
+    private void rebuildImageChips() {
+        if (sizeRow == null || stepsRow == null) {
+            return;
+        }
+        String[] names = {"正方形", "縦長", "横長"};
+        // Chip order is square/portrait/landscape for
+        // SDXL sizes; SD1.5 preset lists portrait
+        // first, so label by aspect instead.
+        sizeRow.removeAllViews();
+        sizeChips = new TextView[
+                imageSizeValues.length];
+        for (int i = 0; i < imageSizeValues.length;
+                i++) {
+            String value = imageSizeValues[i];
+            String[] wh = value.split("x");
+            int w = Integer.parseInt(wh[0]);
+            int h = Integer.parseInt(wh[1]);
+            String name = w == h ? names[0]
+                    : h > w ? names[1] : names[2];
+            sizeChips[i] = optionChip(
+                    name + "\n" + value, () -> {
+                        selectedSize = value;
+                        renderImageChips();
+                    });
+            sizeChips[i].setContentDescription(
+                    "サイズ " + value);
+            if (i > 0) sizeRow.addView(spacer());
+            sizeRow.addView(sizeChips[i], weight());
+        }
+        stepsRow.removeAllViews();
+        stepsChips = new TextView[
+                imageStepValues.length];
+        for (int i = 0; i < imageStepValues.length;
+                i++) {
+            int value = imageStepValues[i];
+            stepsChips[i] = optionChip(
+                    value + "ステップ", () -> {
+                        selectedSteps = value;
+                        renderImageChips();
+                    });
+            if (i > 0) stepsRow.addView(spacer());
+            stepsRow.addView(stepsChips[i], weight());
+        }
+        renderImageChips();
     }
 
     private void renderModelSelector() {
@@ -701,45 +812,18 @@ final class LlmViewer {
         negLp.topMargin = dp(8);
         panel.addView(negativeInput, negLp);
 
-        LinearLayout sizeRow = new LinearLayout(activity);
+        sizeRow = new LinearLayout(activity);
         sizeRow.setOrientation(LinearLayout.HORIZONTAL);
         sizeRow.setPadding(0, dp(10), 0, 0);
-        String[][] sizes = {
-                {"正方形", "1024x1024"},
-                {"縦長", "832x1216"},
-                {"横長", "1216x832"}};
-        sizeChips = new TextView[sizes.length];
-        for (int i = 0; i < sizes.length; i++) {
-            String value = sizes[i][1];
-            sizeChips[i] = optionChip(
-                    sizes[i][0] + "\n" + value, () -> {
-                        selectedSize = value;
-                        renderImageChips();
-                    });
-            sizeChips[i].setContentDescription(
-                    "サイズ " + value);
-            if (i > 0) sizeRow.addView(spacer());
-            sizeRow.addView(sizeChips[i], weight());
-        }
         panel.addView(sizeRow);
 
-        LinearLayout stepsRow = new LinearLayout(activity);
+        stepsRow = new LinearLayout(activity);
         stepsRow.setOrientation(LinearLayout.HORIZONTAL);
         stepsRow.setPadding(0, dp(8), 0, 0);
-        int[] steps = {20, 28, 36};
-        stepsChips = new TextView[steps.length];
-        for (int i = 0; i < steps.length; i++) {
-            int value = steps[i];
-            stepsChips[i] = optionChip(
-                    value + "ステップ", () -> {
-                        selectedSteps = value;
-                        renderImageChips();
-                    });
-            if (i > 0) stepsRow.addView(spacer());
-            stepsRow.addView(stepsChips[i], weight());
-        }
         panel.addView(stepsRow);
-        renderImageChips();
+        // llm-image-preset-v1: chips + defaults for
+        // the saved image model.
+        applyImagePreset();
 
         imageError = tv("", 13, RED, false);
         imageError.setPadding(0, dp(10), 0, 0);
@@ -805,8 +889,7 @@ final class LlmViewer {
     }
 
     private void renderImageChips() {
-        String[] values = {"1024x1024", "832x1216",
-                "1216x832"};
+        String[] values = imageSizeValues;
         if (sizeChips != null) {
             for (int i = 0; i < sizeChips.length; i++) {
                 sizeChips[i].setBackground(rounded(
@@ -814,7 +897,7 @@ final class LlmViewer {
                                 ? BLUE_DARK : BG2, 14));
             }
         }
-        int[] steps = {20, 28, 36};
+        int[] steps = imageStepValues;
         if (stepsChips != null) {
             for (int i = 0; i < stepsChips.length; i++) {
                 stepsChips[i].setBackground(rounded(
@@ -863,7 +946,9 @@ final class LlmViewer {
         localPending = true;
         try {
             power.put("phase", "starting");
-            power.put("model", "comfy");
+            // llm-image-preset-v1: status shows the
+            // image model name, same as chat.
+            power.put("model", imageModel);
             power.put("detail", "画像生成を起動中");
             power.put("ts", System.currentTimeMillis());
         } catch (Exception ignored) {
@@ -1514,14 +1599,28 @@ final class LlmViewer {
             boolean hideModel = "stopping".equals(phase)
                     || "off".equals(phase);
             String shownDetail = "starting".equals(phase)
-                    && detail.contains("試行中")
+                    && (detail.contains("試行中")
+                        || "画像生成を起動中"
+                            .equals(detail))
                     ? "" : detail;
             String m = hideModel ? ""
                     : power.optString("model", "");
+            // llm-image-preset-v1: image models show
+            // their name in the status, same as chat;
+            // an older bridge posting plain "comfy"
+            // falls back to the selected model while
+            // generating/starting.
             String modelLabel = "gemma4".equals(m)
-                    ? "Gemma-4-26B-A4B Plato" : "qwen35".equals(m)
-                    ? "Qwen4-35B-A3B" : "comfy".equals(m)
-                    ? "画像生成" : "";
+                    ? "Gemma-4-26B-A4B Plato"
+                    : "qwen35".equals(m)
+                    ? "Qwen4-35B-A3B"
+                    : imageModelLabelFor(m);
+            if (modelLabel.isEmpty()
+                    && ("generating".equals(phase)
+                        || "starting".equals(phase))
+                    && imageMode) {
+                modelLabel = imageModelLabel();
+            }
             long ts = power.optLong("ts", 0);
             long age = ts > 0 ? Math.max(0,
                     (System.currentTimeMillis() - ts)

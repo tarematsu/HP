@@ -919,6 +919,13 @@ public class MainActivityLayoutTest {
                         + selector.getText(),
                 selector.getText().toString()
                         .contains("Chroma1-HD Q4"));
+        // llm-image-preset-v1: Chroma preset chips
+        // (16/20/26 steps, SDXL sizes).
+        assertNotNull("chroma steps preset",
+                findText(activity, "16ステップ"));
+        assertNotNull("chroma size preset",
+                findText(activity,
+                        "正方形\n1024x1024"));
         assertEquals("choice saved on device",
                 "chroma",
                 activity.getSharedPreferences("llm-tab",

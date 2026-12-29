@@ -438,7 +438,8 @@ describe("local llm image generation mailbox", () => {
           image: { dataBase64: png,
             contentType: "image/png" },
           power: { pc: "on", llm: "on", detail: "",
-            ts: 1, phase: "idle", model: "comfy" },
+            ts: 1, phase: "idle",
+            model: "cyberrealistic" },
         }), env);
         expect(res.status).toBe(200);
       }
@@ -452,7 +453,9 @@ describe("local llm image generation mailbox", () => {
       // llm-session-log-v2: newest 4 images are kept
       // for the session.
       expect(kept).toEqual(["g2", "g3", "g4", "g5"]);
-      expect(all.power.model).toBe("comfy");
+      // llm-image-preset-v1: image model name id
+      // reaches the app status line.
+      expect(all.power.model).toBe("cyberrealistic");
       expect(store.has("local-llm/images/g1"))
         .toBe(false);
       expect(store.has("local-llm/images/g5"))
