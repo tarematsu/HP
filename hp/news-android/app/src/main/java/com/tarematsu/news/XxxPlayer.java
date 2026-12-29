@@ -974,6 +974,49 @@ final class XxxPlayer {
         } catch (RuntimeException ignored) {
         }
         NovelViewer.resetStoredState(context);
+        clearDomStorage(context, origins);
+    }
+
+    /**
+     * xxx-reset-token-v1: WebStorage.deleteOrigin() does
+     * not clear localStorage (AppCache / WebSQL /
+     * IndexedDB only), so the player's localStorage
+     * admin token survived the reset and no re-entry
+     * was asked. Clear each XXX origin's DOM storage
+     * from JS in a throwaway WebView whose blank page
+     * carries that origin as its base URL; other tabs'
+     * storage is untouched. The views are never shown
+     * and destroy themselves once cleared.
+     */
+    private static void clearDomStorage(Context context,
+            java.util.Collection<String> origins) {
+        for (String origin : origins) {
+            if (origin == null) continue;
+            try {
+                WebView view = new WebView(context);
+                WebSettings settings = view.getSettings();
+                settings.setJavaScriptEnabled(true);
+                settings.setDomStorageEnabled(true);
+                view.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public void onPageFinished(
+                            WebView finished, String url) {
+                        finished.evaluateJavascript(
+                                "try{localStorage.clear();"
+                                        + "sessionStorage.clear()"
+                                        + "}catch(e){}",
+                                value -> {
+                                    finished.stopLoading();
+                                    finished.destroy();
+                                });
+                    }
+                });
+                view.loadDataWithBaseURL(origin + "/",
+                        "<html></html>", "text/html",
+                        "utf-8", null);
+            } catch (RuntimeException ignored) {
+            }
+        }
     }
 
     private static String originOf(String url) {

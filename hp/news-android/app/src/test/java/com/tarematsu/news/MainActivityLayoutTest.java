@@ -7526,6 +7526,21 @@ public class MainActivityLayoutTest {
         shadowOf(Looper.getMainLooper()).idle();
         assertTrue("novel prefs not cleared",
                 prefs.getAll().isEmpty());
+
+        // xxx-reset-token-v1: deleteOrigin alone does
+        // not clear localStorage, so the admin token
+        // survived. The reset must also clear DOM
+        // storage from JS per XXX origin.
+        java.lang.reflect.Method clearDom =
+                XxxPlayer.class.getDeclaredMethod(
+                        "clearDomStorage",
+                        android.content.Context.class,
+                        java.util.Collection.class);
+        clearDom.setAccessible(true);
+        clearDom.invoke(null, activity,
+                java.util.Collections.singletonList(
+                        "https://example.invalid"));
+        shadowOf(Looper.getMainLooper()).idle();
     }
 
     @Test
