@@ -316,6 +316,10 @@ check "manga clean inject" "MANGA_CLEAN_JS" XxxPlayer.java present
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
+check "sync strict post no cloud resend" "sync-strict-v1" LlmViewer.java present
+check "sync strict unified breaker" "breakerOpen" LocalDirect.java present
+check "sync strict home gate lan" "homeLanAllowed" LanDirect.java present
+check "sync strict cloud drain" "cloudCheckCounter" FelisInbox.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"

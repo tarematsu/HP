@@ -116,6 +116,9 @@ final class LlmViewer {
     // power off clears both) drops the carried log.
     private long sessionLocal = -1;
     private long sessionCloud = -1;
+    private String epochLocal = "";
+    private String epochCloud = "";
+    private long clearGenKnown = -1;
     // Process-RAM carry across tab close/reopen and
     // route switches. Never written to disk; dropped
     // with the app process.
@@ -1078,8 +1081,9 @@ final class LlmViewer {
         JSONObject latest = latestImageMessage();
         if (latest == null) return;
         String imageId = latest.optString("imageId", "");
-        String imageKey = imageId + "@"
-                + (localMode ? "local" : "cloud");
+        String imageRoute = latest.optString(
+                "_route", localMode ? "local" : "cloud");
+        String imageKey = imageId + "@" + imageRoute;
         if (imageId.isEmpty()
                 || imageId.equals(cachedImageId)
                 || imageId.equals(fetchingImageId)
@@ -1091,9 +1095,21 @@ final class LlmViewer {
         fetchingImageId = imageId;
         executor.execute(() -> {
             try {
-                byte[] bytes = requestBytesRouted(
-                        "/image?id=" + URLEncoder.encode(
-                                imageId, "UTF-8"));
+                // sync-strict-v1: fetch from the mailbox
+                // the image actually lives in; fall back
+                // to the other route only on failure.
+                byte[] bytes;
+                try {
+                    bytes = requestBytesForRoute(imageRoute,
+                            "/image?id=" + URLEncoder.encode(
+                                    imageId, "UTF-8"));
+                } catch (Exception first) {
+                    bytes = requestBytesForRoute(
+                            "local".equals(imageRoute)
+                                ? "cloud" : "local",
+                            "/image?id=" + URLEncoder.encode(
+                                    imageId, "UTF-8"));
+                }
                 Bitmap bitmap = BitmapFactory
                         .decodeByteArray(
                                 bytes, 0, bytes.length);
@@ -1161,12 +1177,23 @@ final class LlmViewer {
         }
         for (int i = 0; i < fresh.length(); i++) {
             JSONObject m = fresh.optJSONObject(i);
-            if (m != null) {
-                // llm-log-transition-v1: remember which
-                // mailbox this row came from (RAM only).
+            if (m != null
+                    && !m.optString("id", "").isEmpty()) {
                 try {
                     m.put("_route", route);
                 } catch (Exception ignored) {
+                }
+                JSONObject old = byId.get(
+                        m.optString("id", ""));
+                // sync-strict-v1: status is monotonic;
+                // a stale pending copy from the other
+                // route never rewinds a done/error row.
+                if (old != null
+                        && "pending".equals(
+                            m.optString("status", ""))
+                        && !"pending".equals(
+                            old.optString("status", ""))) {
+                    continue;
                 }
                 byId.put(m.optString("id", ""), m);
             }
@@ -1180,6 +1207,10 @@ final class LlmViewer {
                     (JSONObject m) -> m.optLong("ts", 0))
                 .thenComparingLong(
                     m -> m.optLong("seq", 0)));
+        if (merged.size() > 200) {
+            merged = merged.subList(
+                    merged.size() - 200, merged.size());
+        }
         JSONArray next = new JSONArray();
         for (JSONObject m : merged) next.put(m);
         messages = next;
@@ -1203,9 +1234,16 @@ final class LlmViewer {
                       String action) {
         String bearer = Pairing.bearer(activity);
         if (bearer.isEmpty()) {
+            localPending = false;
+            if ("chat".equals(kind) && input != null
+                    && input.getText().toString()
+                        .trim().isEmpty()) {
+                input.setText(text);
+            }
             Toast.makeText(activity,
                     "ペアリングが必要です",
                     Toast.LENGTH_SHORT).show();
+            render();
             return;
         }
         executor.execute(() -> {
@@ -1225,9 +1263,21 @@ final class LlmViewer {
                 requestRouted("POST", "", body.toString());
                 handler.post(this::fetch);
             } catch (Exception e) {
-                handler.post(() -> Toast.makeText(activity,
-                        "送信できなかったよ",
-                        Toast.LENGTH_SHORT).show());
+                handler.post(() -> {
+                    // sync-strict-v1: never wedge busy;
+                    // restore the chat text for retry.
+                    localPending = false;
+                    if ("chat".equals(kind)
+                            && input != null
+                            && input.getText().toString()
+                                .trim().isEmpty()) {
+                        input.setText(text);
+                    }
+                    Toast.makeText(activity,
+                            "送信できなかったよ",
+                            Toast.LENGTH_SHORT).show();
+                    render();
+                });
             }
         });
     }
@@ -1238,6 +1288,11 @@ final class LlmViewer {
             if (powerLine != null) {
                 powerLine.setText("ペアリングが必要です");
             }
+            return;
+        }
+        // sync-strict-v1: coalesce polls; a slow route
+        // never queues stale fetches ahead of sends.
+        if (!fetchInFlight.compareAndSet(false, true)) {
             return;
         }
         executor.execute(() -> {
@@ -1256,13 +1311,33 @@ final class LlmViewer {
                 // route clears both mailboxes, so a bump
                 // on the route just read (restart / power
                 // off) drops the carried copy.
-                boolean viaLocal = localMode;
+                boolean viaLocal = lastRouteLocal;
                 long known = viaLocal
                         ? sessionLocal : sessionCloud;
                 long freshSession =
                         result.optLong("session", known);
-                if (known >= 0
-                        && freshSession != known) {
+                // sync-strict-v1: epoch/clearGen change
+                // (bridge restart, clear on the other
+                // route) drops the carried log even on
+                // first read of this route.
+                String epochKey = viaLocal
+                        ? "epochLocal" : "epochCloud";
+                String freshEpoch =
+                        result.optString("epoch", "");
+                long freshClearGen =
+                        result.optLong("clearGen", -1);
+                boolean epochChanged = !freshEpoch.isEmpty()
+                        && !freshEpoch.equals(
+                            viaLocal ? epochLocal
+                                     : epochCloud)
+                        && !(viaLocal ? epochLocal
+                                      : epochCloud).isEmpty();
+                boolean clearAdvanced = freshClearGen >= 0
+                        && clearGenKnown >= 0
+                        && freshClearGen != clearGenKnown;
+                if (epochChanged || clearAdvanced
+                        || (known >= 0
+                            && freshSession != known)) {
                     messages = new JSONArray();
                     lastMessagesSignature = null;
                     cachedImageId = null;
@@ -1272,11 +1347,42 @@ final class LlmViewer {
                     carryMessages = null;
                     carryBitmap = null;
                     carryImageId = null;
+                    handler.post(() -> {
+                        if (resultImage != null) {
+                            resultImage.setImageBitmap(null);
+                            resultImage.setVisibility(
+                                    View.GONE);
+                        }
+                    });
                 }
                 if (viaLocal) {
                     sessionLocal = freshSession;
+                    if (!freshEpoch.isEmpty()) {
+                        epochLocal = freshEpoch;
+                    }
                 } else {
                     sessionCloud = freshSession;
+                    if (!freshEpoch.isEmpty()) {
+                        epochCloud = freshEpoch;
+                    }
+                }
+                if (freshClearGen >= 0) {
+                    clearGenKnown = Math.max(
+                            clearGenKnown, freshClearGen);
+                }
+                // sync-strict-v1: mailbox selection is
+                // authoritative across routes.
+                String sel = result.optString(
+                        "selectedModel", "");
+                if (("qwen35".equals(sel)
+                        || "gemma4".equals(sel))
+                        && !busy()) {
+                    model = sel;
+                }
+                String selImg = result.optString(
+                        "selectedImageModel", "");
+                if (!selImg.isEmpty() && !busy()) {
+                    imageModel = selImg;
                 }
                 if (fresh != null) {
                     mergeMessages(fresh,
@@ -1318,6 +1424,8 @@ final class LlmViewer {
                 });
             } catch (Exception ignored) {
                 // Next poll retries; keep showing last state.
+            } finally {
+                fetchInFlight.set(false);
             }
         });
     }
@@ -1378,7 +1486,8 @@ final class LlmViewer {
     // internet line down: Wi-Fi association + LAN only.
     private boolean homeWifi() {
         try {
-            return TrustedWifi.speechAllowed(activity);
+            // sync-strict-v1: unified home gate.
+            return TrustedWifi.homeLanAllowed(activity);
         } catch (Exception e) {
             return false;
         }
@@ -1386,14 +1495,23 @@ final class LlmViewer {
 
     private boolean localEligible() {
         return homeWifi()
-                && (localMode || System.currentTimeMillis()
-                        >= localRetryAt)
+                && !LocalDirect.breakerOpen()
                 && !Pairing.localKeyHex(activity).isEmpty();
     }
+
+    // sync-strict-v1: route actually used by the last
+    // requestRouted call (never guessed from a flag).
+    private volatile boolean lastRouteLocal;
+    private final java.util.concurrent.atomic.AtomicBoolean fetchInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     private String requestRouted(String method,
             String suffix, String body) throws Exception {
         String bearer = Pairing.bearer(activity);
+        boolean nonIdempotent = "POST".equals(method)
+                && body != null
+                && !body.contains("\"kind\":\"watch\"")
+                && !body.contains("\"kind\": \"watch\"");
         if (localEligible()) {
             try {
                 String json = localRequest(method, suffix,
@@ -1402,17 +1520,41 @@ final class LlmViewer {
                                         StandardCharsets.UTF_8),
                         1024 * 1024);
                 localMode = true;
+                lastRouteLocal = true;
+                LocalDirect.markUp();
                 return json;
             } catch (Exception e) {
+                LocalDirect.markDown();
+                // sync-strict-v1: a home POST whose LAN
+                // outcome is unknown is NEVER re-sent to
+                // the cloud (home text leak + double
+                // execution). Caller surfaces the error;
+                // the job id dedupes a manual retry.
+                if (nonIdempotent) throw e;
                 localMode = false;
-                localRetryAt = System.currentTimeMillis()
-                        + 30_000;
             }
         } else if (!homeWifi()) {
             localMode = false;
         }
+        lastRouteLocal = false;
         return request(method,
                 Routes.localLlmUrl() + suffix, bearer, body);
+    }
+
+    private byte[] requestBytesForRoute(String route,
+            String suffix) throws Exception {
+        String bearer = Pairing.bearer(activity);
+        if ("local".equals(route)) {
+            if (!localEligible()) {
+                throw new IllegalStateException("not home");
+            }
+            byte[] bytes = localRequestBytes("GET",
+                    suffix, null, 16 * 1024 * 1024);
+            LocalDirect.markUp();
+            return bytes;
+        }
+        return requestBytes(
+                Routes.localLlmUrl() + suffix, bearer);
     }
 
     private byte[] requestBytesRouted(String suffix)
@@ -1423,15 +1565,17 @@ final class LlmViewer {
                 byte[] bytes = localRequestBytes("GET",
                         suffix, null, 16 * 1024 * 1024);
                 localMode = true;
+                lastRouteLocal = true;
+                LocalDirect.markUp();
                 return bytes;
             } catch (Exception e) {
+                LocalDirect.markDown();
                 localMode = false;
-                localRetryAt = System.currentTimeMillis()
-                        + 30_000;
             }
         } else if (!homeWifi()) {
             localMode = false;
         }
+        lastRouteLocal = false;
         return requestBytes(
                 Routes.localLlmUrl() + suffix, bearer);
     }
@@ -1507,11 +1651,13 @@ final class LlmViewer {
             int cap) throws Exception {
         android.net.Network wifi =
                 TrustedWifi.wifiNetwork(activity);
+        if (wifi == null
+                || !TrustedWifi.homeLanAllowed(activity)) {
+            throw new IllegalStateException("not home");
+        }
         URL target = new URL(url);
         HttpURLConnection conn = (HttpURLConnection)
-                (wifi != null
-                        ? wifi.openConnection(target)
-                        : target.openConnection());
+                wifi.openConnection(target);
         try {
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod(method);

@@ -581,4 +581,45 @@ describe("local llm image generation mailbox", () => {
       expect(body.devices).toEqual([
         { id: "dev1", secretHash: "abc123" }]);
     });
+
+  // sync-strict-v1: late LAN sentinel never deletes
+  // rows posted after the clear; duplicate sentinel
+  // is a no-op; selection is shared mailbox state.
+  it("sync-strict sentinel + selection", async () => {
+    const env = makeEnv();
+    await receiveLocalLlm(post({
+      id: "s1", kind: "chat", text: "古い質問",
+      model: "qwen35",
+    }), env);
+    await new Promise(r => setTimeout(r, 5));
+    const clearTs = Date.now();
+    await new Promise(r => setTimeout(r, 5));
+    await receiveLocalLlm(post({
+      id: "s2", kind: "chat", text: "新しい質問",
+    }), env);
+    await receiveLocalLlmJob(post({
+      clearExceptId: "__llm-clear__",
+      clearGen: 5, clearTs,
+      selectedModel: "qwen35",
+    }), env);
+    const read = async () => await (await readLocalLlm(
+      new Request(
+        "https://example.test/v1/local-llm?after=0"),
+      env)).json() as {
+        session: number; clearGen: number;
+        selectedModel: string;
+        messages: Array<{ text: string }> };
+    const after = await read();
+    expect(after.messages.map(m => m.text))
+      .toEqual(["新しい質問"]);
+    expect(after.clearGen).toBe(5);
+    expect(after.selectedModel).toBe("qwen35");
+    await receiveLocalLlmJob(post({
+      clearExceptId: "__llm-clear__",
+      clearGen: 5, clearTs,
+    }), env);
+    const dup = await read();
+    expect(dup.session).toBe(after.session);
+    expect(dup.messages).toHaveLength(1);
+  });
 });

@@ -82,9 +82,10 @@ final class LocalDirect {
                 throw new IllegalStateException(
                         "HTTP " + resp.status);
             }
+            markUp();
             return resp.bytes;
         } catch (Exception e) {
-            retryAt = System.currentTimeMillis() + 30_000;
+            markDown();
             throw e;
         }
     }
@@ -99,9 +100,27 @@ final class LocalDirect {
         retryAt = System.currentTimeMillis() + 30_000;
     }
 
+    // sync-strict-v1: one shared circuit breaker for
+    // every LAN client; any success proves the bridge
+    // is back and clears it for all routes at once.
+    static void markUp() {
+        retryAt = 0;
+    }
+
+    static boolean breakerOpen() {
+        return System.currentTimeMillis() < retryAt;
+    }
+
     static byte[] request(Context context, String method,
             String path, byte[] body, int cap,
             int readTimeoutMs) throws Exception {
+        // sync-strict-v1: gate inside the client, not
+        // only at call sites (Wi-Fi can drop between).
+        if (!TrustedWifi.homeLanAllowed(context)
+                || Pairing.localKeyHex(context).isEmpty()) {
+            throw new IllegalStateException("not home");
+        }
+        try {
         String base = Routes.localDirectBase();
         JSONObject challenge = new JSONObject(new String(
                 raw(context, base + "/v1/local-llm/challenge",
@@ -130,7 +149,12 @@ final class LocalDirect {
             throw new IllegalStateException(
                     "HTTP " + resp.status);
         }
+        markUp();
         return resp.bytes;
+        } catch (Exception e) {
+            markDown();
+            throw e;
+        }
     }
 
     private static Response rawFull(Context context,
@@ -140,10 +164,14 @@ final class LocalDirect {
         android.net.Network wifi =
                 TrustedWifi.wifiNetwork(context);
         URL target = new URL(url);
+        // sync-strict-v1: never fall back to the
+        // default (cellular/other Wi-Fi) network for
+        // the home bridge address.
+        if (wifi == null) {
+            throw new IllegalStateException("no wifi");
+        }
         HttpURLConnection conn = (HttpURLConnection)
-                (wifi != null
-                        ? wifi.openConnection(target)
-                        : target.openConnection());
+                wifi.openConnection(target);
         try {
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod(method);
@@ -212,10 +240,14 @@ final class LocalDirect {
         android.net.Network wifi =
                 TrustedWifi.wifiNetwork(context);
         URL target = new URL(url);
+        // sync-strict-v1: never fall back to the
+        // default (cellular/other Wi-Fi) network for
+        // the home bridge address.
+        if (wifi == null) {
+            throw new IllegalStateException("no wifi");
+        }
         HttpURLConnection conn = (HttpURLConnection)
-                (wifi != null
-                        ? wifi.openConnection(target)
-                        : target.openConnection());
+                wifi.openConnection(target);
         try {
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("GET");

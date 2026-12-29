@@ -31,8 +31,12 @@ final class LanDirect {
 
     static boolean homeWifi(Context context) {
         try {
-            return TrustedWifi.speechAllowed(context)
-                    && !Pairing.localKeyHex(context).isEmpty();
+            // sync-strict-v1: same home gate as every
+            // other LAN route (trusted Wi-Fi connected,
+            // even if cellular is the default network).
+            return TrustedWifi.homeLanAllowed(context)
+                    && !Pairing.localKeyHex(context).isEmpty()
+                    && !LocalDirect.breakerOpen();
         } catch (Exception e) {
             return false;
         }
@@ -78,6 +82,7 @@ final class LanDirect {
                 throw new IllegalStateException(
                         "HTTP " + signed.status);
             }
+            LocalDirect.markUp();
             return bytes;
         } finally {
             signed.conn.disconnect();
@@ -161,6 +166,10 @@ final class LanDirect {
     private static Signed open(Context context,
             String method, String path, byte[] body)
             throws Exception {
+        if (!TrustedWifi.homeLanAllowed(context)
+                || Pairing.localKeyHex(context).isEmpty()) {
+            throw new IllegalStateException("not home");
+        }
         String base = origin();
         JSONObject challenge = new JSONObject(new String(
                 raw(context, "GET",
@@ -231,10 +240,11 @@ final class LanDirect {
         android.net.Network wifi =
                 TrustedWifi.wifiNetwork(context);
         URL target = new URL(url);
+        if (wifi == null) {
+            throw new IllegalStateException("no wifi");
+        }
         HttpURLConnection conn = (HttpURLConnection)
-                (wifi != null
-                        ? wifi.openConnection(target)
-                        : target.openConnection());
+                wifi.openConnection(target);
         conn.setInstanceFollowRedirects(false);
         conn.setRequestMethod(method);
         conn.setRequestProperty("User-Agent", NewsStore.UA);

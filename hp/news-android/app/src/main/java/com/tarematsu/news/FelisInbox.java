@@ -253,6 +253,8 @@ final class FelisInbox {
         return age <= VOICE_FRESH_MS && age >= -30_000;
     }
 
+    private static int cloudCheckCounter;
+
     private static void pollOnce(Context context)
             throws Exception {
         pollOnce(context, pollWaitSeconds(
@@ -268,7 +270,22 @@ final class FelisInbox {
         // home Wi-Fi: cloud only, as before.
         if (LocalDirect.eligible(context)) {
             try {
-                pollOnceRouted(context, waitSeconds, true);
+                boolean epochReset = pollOnceRouted(
+                        context, waitSeconds, true);
+                // sync-strict-v1: LAN success must not
+                // strand cloud-only rows forever. On
+                // epoch reset, and every ~10th cycle,
+                // also drain the cloud mailbox (short
+                // wait); delivered-id dedupe makes the
+                // overlap harmless.
+                cloudCheckCounter++;
+                if (epochReset
+                        || cloudCheckCounter % 10 == 0) {
+                    try {
+                        pollOnceRouted(context, 0, false);
+                    } catch (Exception ignored) {
+                    }
+                }
                 return;
             } catch (Exception e) {
                 LocalDirect.markDown();
@@ -277,7 +294,7 @@ final class FelisInbox {
         pollOnceRouted(context, waitSeconds, false);
     }
 
-    private static void pollOnceRouted(Context context,
+    private static boolean pollOnceRouted(Context context,
             int waitSeconds, boolean local)
             throws Exception {
         String seqKey = local ? KEY_LAST_SEQ_LOCAL
@@ -348,7 +365,7 @@ final class FelisInbox {
                         .putLong(seqKey, seq)
                         .putLong(voiceSeqKey, voiceSeq)
                         .apply();
-                return;
+                return true;
             }
         }
         if (lastSeq < 0) {
@@ -357,7 +374,7 @@ final class FelisInbox {
                     .putLong(seqKey, seq)
                     .putLong(voiceSeqKey, voiceSeq)
                     .apply();
-            return;
+            return false;
         }
         if (lastVoiceSeq < 0 && result.has("voiceSeq")) {
             prefs(context).edit().putLong(
@@ -515,6 +532,7 @@ final class FelisInbox {
             prefs(context).edit()
                     .putLong(seqKey, maxSeq).apply();
         }
+        return false;
     }
 
 
@@ -553,7 +571,9 @@ final class FelisInbox {
         String[] parts = ids.isEmpty()
                 ? new String[0] : ids.split("\n");
         StringBuilder out = new StringBuilder(id);
-        for (int i = 0; i < parts.length && i < 7; i++) {
+        // sync-strict-v1: keep 64 ids so a route-switch
+        // backlog never re-notifies/re-reads old rows.
+        for (int i = 0; i < parts.length && i < 63; i++) {
             out.append("\n").append(parts[i]);
         }
         prefs(context).edit()

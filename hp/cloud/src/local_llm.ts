@@ -120,7 +120,23 @@ interface LocalLlmState {
   // llm-nolog-v1: bumped whenever the session log is
   // cleared so the phone drops its in-memory copy.
   session: number;
+  // sync-strict-v1: epoch identifies this mailbox
+  // incarnation; clearGen/clearTs make LAN clear
+  // sentinels idempotent and unable to delete jobs
+  // posted after the clear. selected* are the
+  // content-free next-run model choices, shared by
+  // both routes so switching route never reverts.
+  epoch: string;
+  clearGen: number;
+  clearTs: number;
+  selectedModel: string;
+  selectedImageModel: string;
 }
+
+const EMPTY_SYNC = {
+  epoch: "legacy", clearGen: 0, clearTs: 0,
+  selectedModel: "gemma4", selectedImageModel: "comfy",
+};
 
 const EMPTY_POWER: LocalLlmPower = {
   pc: "unknown", llm: "unknown", detail: "", ts: 0,
@@ -181,7 +197,7 @@ async function load(env: Env): Promise<{
 }> {
   const empty: LocalLlmState = {
     seq: 0, messages: [], power: { ...EMPTY_POWER },
-    watchUntil: 0, session: 0,
+    watchUntil: 0, session: 0, ...EMPTY_SYNC,
   };
   if (!env.DATA_BUCKET) {
     return { state: empty, etag: null, exists: false };
@@ -206,6 +222,18 @@ async function load(env: Env): Promise<{
         ? parsed.watchUntil : 0,
       session: typeof parsed.session === "number"
         ? parsed.session : 0,
+      epoch: typeof parsed.epoch === "string"
+        && parsed.epoch ? parsed.epoch : "legacy",
+      clearGen: typeof parsed.clearGen === "number"
+        ? parsed.clearGen : 0,
+      clearTs: typeof parsed.clearTs === "number"
+        ? parsed.clearTs : 0,
+      selectedModel: parsed.selectedModel === "qwen35"
+        ? "qwen35" : "gemma4",
+      selectedImageModel:
+        typeof parsed.selectedImageModel === "string"
+        && parsed.selectedImageModel
+          ? parsed.selectedImageModel : "comfy",
     },
     etag: typeof object.etag === "string"
       ? object.etag : null,
@@ -223,7 +251,7 @@ async function mutate<T>(
   if (!env.DATA_BUCKET) {
     const state: LocalLlmState = {
       seq: 0, messages: [], power: { ...EMPTY_POWER },
-      watchUntil: 0, session: 0,
+      watchUntil: 0, session: 0, ...EMPTY_SYNC,
     };
     return apply(state);
   }
@@ -367,6 +395,13 @@ export async function receiveLocalLlm(
     : text;
   const droppedImages = new Set<string>();
   const message = await mutate(env, state => {
+    droppedImages.clear();
+    // sync-strict-v1: selection is mailbox state, not
+    // per-route phone prefs.
+    state.selectedModel = model;
+    if (kind === "image") {
+      state.selectedImageModel = imageModel;
+    }
     const existing = state.messages.find(m => m.id === id);
     if (existing) return existing;
     // llm-session-log-v2: restart (llm-on, model
@@ -385,6 +420,8 @@ export async function receiveLocalLlm(
       }
       state.messages = [];
       state.session++;
+      state.clearGen++;
+      state.clearTs = Date.now();
     }
     return append(state, {
       id, role: "user", kind, text: label,
@@ -416,11 +453,15 @@ export async function readLocalLlm(
   } catch {
     state = { seq: 0, messages: [],
       power: { ...EMPTY_POWER }, watchUntil: 0,
-      session: 0 };
+      session: 0, ...EMPTY_SYNC };
   }
   return json({
     seq: state.seq,
     session: state.session,
+    epoch: state.epoch, clearGen: state.clearGen,
+    clearTs: state.clearTs,
+    selectedModel: state.selectedModel,
+    selectedImageModel: state.selectedImageModel,
     messages: state.messages.filter(m => m.seq > after),
     power: state.power,
   });
@@ -449,14 +490,21 @@ export async function readLocalLlmJob(
       && (m.role === "user" || m.role === "assistant"))
     .slice(-20)
     .map(m => ({ role: m.role, text: m.text }));
+  // sync-strict-v1: expired pending jobs are never
+  // handed out again after a bridge/line outage.
   const pending = state.messages
-    .filter(m => m.status === "pending")
+    .filter(m => m.status === "pending"
+      && Date.now() - m.ts <= PENDING_TTL_MS)
     .map(m => ({ ...m, context: chatUpTo(m.seq) }));
   const context = pending.length
     ? pending[0]!.context
     : chatUpTo(state.seq);
   return json({ seq: state.seq, pending, context,
-    power: state.power, watchUntil: state.watchUntil });
+    power: state.power, watchUntil: state.watchUntil,
+    session: state.session, epoch: state.epoch,
+    clearGen: state.clearGen, clearTs: state.clearTs,
+    selectedModel: state.selectedModel,
+    selectedImageModel: state.selectedImageModel });
 }
 
 export async function receiveLocalLlmJob(
@@ -506,6 +554,12 @@ export async function receiveLocalLlmJob(
   const clearExceptId =
     typeof body.clearExceptId === "string"
       ? body.clearExceptId : "";
+  // sync-strict-v1: LAN clear sentinel carries its
+  // generation + timestamp + selection (content-free).
+  const clearGenIn = typeof body.clearGen === "number"
+    ? body.clearGen : 0;
+  const clearTsIn = typeof body.clearTs === "number"
+    ? body.clearTs : 0;
   if (!id && !power && !clearExceptId) {
     return json({ error: "id or power required" },
       { status: 400 });
@@ -535,8 +589,21 @@ export async function receiveLocalLlmJob(
   }
   const droppedImages = new Set<string>();
   const result = await mutate(env, state => {
+    droppedImages.clear();
     if (power) state.power = power;
-    if (clearExceptId) {
+    if (typeof body.selectedModel === "string"
+        && (body.selectedModel === "qwen35"
+          || body.selectedModel === "gemma4")) {
+      state.selectedModel = body.selectedModel;
+    }
+    if (typeof body.selectedImageModel === "string"
+        && body.selectedImageModel) {
+      state.selectedImageModel =
+        body.selectedImageModel.slice(0, 64);
+    }
+    if (clearExceptId
+        && !(clearGenIn > 0
+          && clearGenIn <= state.clearGen)) {
       // Keep the current prompt and anything queued
       // after it; delete only the previous session.
       const target = state.messages.find(
@@ -553,8 +620,18 @@ export async function receiveLocalLlmJob(
         m.id === clearExceptId
         || (target !== undefined
           && m.status === "pending"
-          && m.seq > target.seq));
+          && m.seq > target.seq)
+        // sync-strict-v1: rows posted after the LAN
+        // clear moment are a newer session; a late
+        // sentinel must never delete them.
+        || (clearTsIn > 0 && m.ts > clearTsIn));
       state.session++;
+      if (clearGenIn > state.clearGen) {
+        state.clearGen = clearGenIn;
+      } else {
+        state.clearGen++;
+      }
+      if (clearTsIn > 0) state.clearTs = clearTsIn;
     }
     if (!id) return { ok: true };
     const target = state.messages.find(m => m.id === id);
@@ -578,7 +655,9 @@ export async function receiveLocalLlmJob(
     }
     // llm-session-log-v2: power off completed: the
     // whole session log (rows + images) is deleted.
-    if (target.kind === "power"
+    // sync-strict-v1: clear only on success; a failed
+    // off/restart keeps its error row visible.
+    if (!error && target.kind === "power"
         && (target.action === "off"
             || target.action === "pc-off"
             || target.action === "pc-restart"
@@ -588,6 +667,8 @@ export async function receiveLocalLlmJob(
       }
       state.messages = [];
       state.session++;
+      state.clearGen++;
+      state.clearTs = Date.now();
       return { ok: true };
     }
     // llm-image-gen-v1: retention is minimal — only

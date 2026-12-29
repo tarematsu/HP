@@ -175,7 +175,13 @@ final class AppUpdater {
                             activity, "GET",
                             "/v1/home/update/manifest", null);
                     if (lan.optLong("versionCode", 0)
-                            > current) {
+                            > current
+                            && isAllowedApkUrl(
+                                lan.optString("apkUrl", ""),
+                                MANIFEST_URL,
+                                lan.optLong("versionCode", 0))
+                            && isSha256Hex(
+                                lan.optString("sha256", ""))) {
                         manifest = lan;
                         fromLan = true;
                     }
@@ -183,11 +189,24 @@ final class AppUpdater {
                     // Bridge unreachable: cloud route.
                 }
             }
-            if (manifest == null) {
-                manifest = new JSONObject(new String(
-                        fetch(MANIFEST_URL, bearer,
+            // sync-strict-v1: always compare with the
+            // cloud manifest when reachable; a stale LAN
+            // copy never hides a newer cloud release.
+            // Line down: LAN manifest alone still works.
+            try {
+                JSONObject cloud = new JSONObject(
+                        new String(fetch(MANIFEST_URL, bearer,
                                 64 * 1024, 20_000),
-                        "UTF-8"));
+                                "UTF-8"));
+                if (manifest == null
+                        || cloud.optLong("versionCode", 0)
+                            > manifest.optLong(
+                                "versionCode", 0)) {
+                    manifest = cloud;
+                    fromLan = false;
+                }
+            } catch (Exception e) {
+                if (manifest == null) throw e;
             }
             long latest = manifest.getLong("versionCode");
             String versionName = manifest.optString("versionName", "");
@@ -293,10 +312,13 @@ final class AppUpdater {
             // prompt (or resumePendingInstall after the
             // permission setting) owns the outcome, so launch
             // checks need not re-fetch/re-download.
-            checked = true;
+            // sync-strict-v1: only mark checked once
+            // the prompt actually shows; otherwise the
+            // next launch retries instead of wedging.
             activity.runOnUiThread(() -> {
                 if (!activity.isFinishing()
                         && !activity.isDestroyed()) {
+                    checked = true;
                     promptInstall(activity, file);
                 }
             });
