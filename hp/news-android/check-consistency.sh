@@ -302,7 +302,9 @@ check "manga clean inject" "MANGA_CLEAN_JS" XxxPlayer.java present
 check "xxx black watchdog" "probePlayerReady" XxxPlayer.java present
 check "xxx black load error" "onReceivedError" XxxPlayer.java present
 check "xxx black recovery" "reloadPlayerManually" XxxPlayer.java present
-check "qwen official name" "Qwen4-35B-A3B" LlmViewer.java present
+check "gemma only models" "llm-gemma-only-v1" LlmViewer.java present
+check "qwen deleted" "qwen35" LlmViewer.java absent
+check "neutrino deleted" "neutrino2" LlmViewer.java absent
 check "llm thinking label plain" "思考中…" LlmViewer.java absent
 check "llm send state split" "llm-send-state-v1" LlmViewer.java present
 check "llm send state labels" "送信中..." LlmViewer.java present

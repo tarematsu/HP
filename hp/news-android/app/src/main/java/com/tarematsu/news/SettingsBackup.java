@@ -212,9 +212,9 @@ final class SettingsBackup {
                             "llm-tab", Context.MODE_PRIVATE)
                             .edit();
             String model = prefs.optString("llmModel");
-            if ("qwen35".equals(model)
-                    || "gemma4".equals(model)
-                    || "neutrino2".equals(model)) {
+            // llm-gemma-only-v1: deleted ids in an
+            // old backup restore as gemma4.
+            if ("gemma4".equals(model)) {
                 le.putString("model", model);
             }
             String imageModel =

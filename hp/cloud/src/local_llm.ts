@@ -200,9 +200,9 @@ function sanitizePower(raw: unknown): LocalLlmPower {
     // llm-del3-v1: deleted ids sanitize to "".
     // llm-image-preset-v1: image model ids pass
     // through so the status can name the model.
+    // llm-gemma-only-v1: deleted chat ids
+    // sanitize to "".
     model: p.model === "gemma4" ? "gemma4"
-      : p.model === "qwen35" ? "qwen35"
-      : p.model === "neutrino2" ? "neutrino2"
       : p.model === "comfy" ? "comfy"
       : p.model === "realistic-vision"
         ? "realistic-vision"
@@ -249,8 +249,7 @@ async function load(env: Env): Promise<{
         ? parsed.clearGen : 0,
       clearTs: typeof parsed.clearTs === "number"
         ? parsed.clearTs : 0,
-      selectedModel: parsed.selectedModel === "qwen35"
-        ? "qwen35" : "gemma4",
+      selectedModel: "gemma4",
       selectedImageModel:
         typeof parsed.selectedImageModel === "string"
         && parsed.selectedImageModel
@@ -438,9 +437,9 @@ export async function receiveLocalLlm(
   }
   // llm-del3-v1: deleted/unknown ids (old app) go
   // to the default Gemma-4, never a dead model.
-  const model = body.model === "qwen35" ? "qwen35"
-    : body.model === "neutrino2" ? "neutrino2"
-    : "gemma4";
+  // llm-gemma-only-v1: chat is Gemma-4 only;
+  // deleted/unknown ids (old app) go to gemma4.
+  const model = "gemma4";
   const label = kind === "power"
     ? action === "on" || action === "pc-on"
         ? "PC電源オン"
@@ -450,9 +449,7 @@ export async function receiveLocalLlm(
       : action === "llm-on" ? "LLMオン"
       : action === "llm-off" ? "LLMオフ"
       : action === "switch"
-        ? (model === "qwen35" ? "Qwen4-35B-A3B"
-            : model === "neutrino2" ? "Neutrino-2"
-            : "Gemma-4-26B-A4B Plato")
+        ? "Gemma-4-26B-A4B Plato"
           + "に切り替え"
         : "電源状態を確認"
     : text || (kind === "image"
@@ -695,10 +692,8 @@ export async function receiveLocalLlmJob(
   const result = await mutate(env, state => {
     droppedImages.clear();
     if (power) state.power = power;
-    if (typeof body.selectedModel === "string"
-        && (body.selectedModel === "qwen35"
-          || body.selectedModel === "gemma4")) {
-      state.selectedModel = body.selectedModel;
+    if (typeof body.selectedModel === "string") {
+      state.selectedModel = "gemma4";
     }
     if (typeof body.selectedImageModel === "string"
         && body.selectedImageModel) {

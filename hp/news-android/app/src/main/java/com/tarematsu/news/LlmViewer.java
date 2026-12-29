@@ -101,12 +101,12 @@ final class LlmViewer {
     // llm-nolog-v1: model selection is ONE selection
     // button opening a list, so adding models stays a
     // one-line MODELS entry (no chip rows to grow).
-    // llm-del3-v1: LLM-jp / Qwen3-8B / Muse-Glimmer
-    // deleted 2026-12-29; only these two remain.
+    // llm-gemma-only-v1: the other chat models
+    // were deleted 2026-12-30; chat is
+    // Gemma-4 only. Deleted ids in prefs/mailbox
+    // fall back to gemma4.
     private static final String[][] MODELS = {
-            {"qwen35", "Qwen4-35B-A3B"},
             {"gemma4", "Gemma-4-26B-A4B Plato"},
-            {"neutrino2", "Neutrino-2"},
     };
     private static final String[][] IMAGE_MODELS = {
             {"comfy", "NoobAI-XL v1.0"},
@@ -1700,9 +1700,7 @@ final class LlmViewer {
                 // authoritative across routes.
                 String sel = result.optString(
                         "selectedModel", "");
-                if (("qwen35".equals(sel)
-                        || "gemma4".equals(sel))
-                        && !busy()) {
+                if ("gemma4".equals(sel) && !busy()) {
                     model = sel;
                 }
                 String selImg = result.optString(
@@ -2344,10 +2342,6 @@ final class LlmViewer {
             // generating/starting.
             String modelLabel = "gemma4".equals(m)
                     ? "Gemma-4-26B-A4B Plato"
-                    : "qwen35".equals(m)
-                    ? "Qwen4-35B-A3B"
-                    : "neutrino2".equals(m)
-                    ? "Neutrino-2"
                     : imageModelLabelFor(m);
             if (modelLabel.isEmpty()
                     && ("generating".equals(phase)

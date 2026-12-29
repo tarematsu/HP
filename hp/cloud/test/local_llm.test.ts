@@ -666,7 +666,9 @@ describe("local llm image generation mailbox", () => {
     expect(after.messages.map(m => m.text))
       .toEqual(["新しい質問"]);
     expect(after.clearGen).toBe(5);
-    expect(after.selectedModel).toBe("qwen35");
+    // llm-gemma-only-v1: deleted selection
+    // falls back to gemma4.
+    expect(after.selectedModel).toBe("gemma4");
     await receiveLocalLlmJob(post({
       clearExceptId: "__llm-clear__",
       clearGen: 5, clearTs,
