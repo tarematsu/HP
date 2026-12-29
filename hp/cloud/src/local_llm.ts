@@ -10,7 +10,11 @@ import type { Env } from "./sources";
 // tailnet, and posts answers + PC power status back.
 // Nothing here calls an external AI; the text only ever
 // travels phone -> cloud R2 -> tablet bridge -> local PC.
-// Stored in R2 only (last 200 messages), D1 untouched.
+// llm-nolog-v1: R2 is transit only, never a log.
+// The phone acks received rows and they are deleted;
+// images are served once then deleted; stale rows
+// expire. Chat context lives in bridge RAM only.
+// D1 untouched.
 //
 //  POST /v1/local-llm        paired; { id, kind:"chat",
 //                              text } or { id,
@@ -39,12 +43,16 @@ import type { Env } from "./sources";
 // external service, no notification / read-aloud.
 
 const KEY = "local-llm/state.json";
-const MAX_MESSAGES = 200;
+const MAX_MESSAGES = 60;
+// llm-nolog-v1: retention bounds if the phone never
+// acks (tab closed mid-flight etc.).
+const DONE_TTL_MS = 15 * 60 * 1000;
+const PENDING_TTL_MS = 30 * 60 * 1000;
 const MAX_TEXT_CHARS = 8000;
 // llm-image-gen-v1: keep only the newest generated
 // images in R2; older objects are deleted and their
 // rows lose the image reference.
-const MAX_IMAGES_KEPT = 4;
+const MAX_IMAGES_KEPT = 1;
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 const IMAGE_SIZES = new Set([
   "1024x1024", "832x1216", "1216x832",
@@ -95,6 +103,9 @@ interface LocalLlmState {
   // The bridge only probes/posts status while watched;
   // in the background it does no status work at all.
   watchUntil: number;
+  // llm-nolog-v1: bumped whenever the session log is
+  // cleared so the phone drops its in-memory copy.
+  session: number;
 }
 
 const EMPTY_POWER: LocalLlmPower = {
@@ -116,8 +127,7 @@ const RAW_ERROR_RE =
 function sanitizeLlmError(raw: string): string {
   if (!raw) return "";
   if (RAW_ERROR_RE.test(raw)) {
-    return "うまくいかなかったよ。もう一度試して" +
-      "（詳細はブリッジのログに残したよ）";
+    return "うまくいかなかったよ。もう一度試して";
   }
   return raw.slice(0, 500);
 }
@@ -151,7 +161,7 @@ async function load(env: Env): Promise<{
 }> {
   const empty: LocalLlmState = {
     seq: 0, messages: [], power: { ...EMPTY_POWER },
-    watchUntil: 0,
+    watchUntil: 0, session: 0,
   };
   if (!env.DATA_BUCKET) {
     return { state: empty, etag: null, exists: false };
@@ -174,6 +184,8 @@ async function load(env: Env): Promise<{
       power: sanitizePower(parsed.power),
       watchUntil: typeof parsed.watchUntil === "number"
         ? parsed.watchUntil : 0,
+      session: typeof parsed.session === "number"
+        ? parsed.session : 0,
     },
     etag: typeof object.etag === "string"
       ? object.etag : null,
@@ -191,14 +203,26 @@ async function mutate<T>(
   if (!env.DATA_BUCKET) {
     const state: LocalLlmState = {
       seq: 0, messages: [], power: { ...EMPTY_POWER },
-    watchUntil: 0,
+      watchUntil: 0, session: 0,
     };
     return apply(state);
   }
   for (let attempt = 0; attempt < 5; attempt++) {
     const loaded = await load(env);
     const result = apply(loaded.state);
+    // llm-nolog-v1: expire stale rows on every write
+    // (watch heartbeat included) so nothing lingers
+    // even if the phone never acks.
+    const now = Date.now();
+    const expiredImages: string[] = [];
     loaded.state.messages = loaded.state.messages
+      .filter(m => {
+        const ttl = m.status === "pending"
+          ? PENDING_TTL_MS : DONE_TTL_MS;
+        if (now - m.ts <= ttl) return true;
+        if (m.imageId) expiredImages.push(m.imageId);
+        return false;
+      })
       .slice(-MAX_MESSAGES);
     const stored = await env.DATA_BUCKET.put(
       KEY, JSON.stringify(loaded.state), {
@@ -208,7 +232,13 @@ async function mutate<T>(
           : loaded.exists ? {}
           : { onlyIf: { etagDoesNotMatch: "*" } }),
       });
-    if (stored !== null) return result;
+    if (stored !== null) {
+      for (const dropped of expiredImages) {
+        await env.DATA_BUCKET.delete(
+          imageObjectKey(dropped)).catch(() => {});
+      }
+      return result;
+    }
   }
   throw new Error("local-llm state conflict");
 }
@@ -237,6 +267,22 @@ export async function receiveLocalLlm(
     ? body.id.slice(0, 128) : "";
   if (!id) return json({ error: "id required" },
     { status: 400 });
+  if (body.kind === "ack") {
+    // llm-nolog-v1: phone received everything up to
+    // ackSeq; delete it from R2. Pending rows stay
+    // (the bridge still needs them) and image rows
+    // stay until the one-time image fetch deletes
+    // them. The phone keeps its in-memory copy only
+    // while the tab is open.
+    const ackSeq = typeof body.ackSeq === "number"
+      ? body.ackSeq : 0;
+    await mutate(env, state => {
+      state.messages = state.messages.filter(m =>
+        m.seq > ackSeq || m.status === "pending"
+        || Boolean(m.imageId));
+    });
+    return json({ ok: true });
+  }
   if (body.kind === "watch") {
     // LLM tab open heartbeat (every ~15s from the app,
     // only while the tab is showing). No message row.
@@ -308,6 +354,7 @@ export async function receiveLocalLlm(
         if (m.imageId) droppedImages.add(m.imageId);
       }
       state.messages = [];
+      state.session++;
     }
     return append(state, {
       id, role: "user", kind, text: label,
@@ -338,10 +385,12 @@ export async function readLocalLlm(
     state = (await load(env)).state;
   } catch {
     state = { seq: 0, messages: [],
-      power: { ...EMPTY_POWER }, watchUntil: 0 };
+      power: { ...EMPTY_POWER }, watchUntil: 0,
+      session: 0 };
   }
   return json({
     seq: state.seq,
+    session: state.session,
     messages: state.messages.filter(m => m.seq > after),
     power: state.power,
   });
@@ -355,7 +404,8 @@ export async function readLocalLlmJob(
     state = (await load(env)).state;
   } catch {
     state = { seq: 0, messages: [],
-      power: { ...EMPTY_POWER }, watchUntil: 0 };
+      power: { ...EMPTY_POWER }, watchUntil: 0,
+      session: 0 };
   }
   // llm-tab-context-v1: context MUST end at the
   // pending prompt itself. Excluding pending user rows
@@ -461,6 +511,7 @@ export async function receiveLocalLlmJob(
         || (target !== undefined
           && m.status === "pending"
           && m.seq > target.seq));
+      state.session++;
     }
     if (!id) return { ok: true };
     const target = state.messages.find(m => m.id === id);
@@ -532,10 +583,22 @@ export async function readLocalLlmImage(
   if (!object) {
     return json({ error: "not found" }, { status: 404 });
   }
-  return new Response(object.body, {
+  // llm-nolog-v1: serve exactly once. Read the bytes,
+  // delete the object and its mailbox row, then
+  // return; the phone holds the bitmap in memory only
+  // while the tab is open.
+  const bytes = await object.arrayBuffer();
+  const contentType =
+    object.httpMetadata?.contentType || "image/png";
+  await mutate(env, state => {
+    state.messages = state.messages.filter(
+      m => m.imageId !== id);
+  }).catch(() => {});
+  await env.DATA_BUCKET.delete(
+    imageObjectKey(id)).catch(() => {});
+  return new Response(bytes, {
     headers: {
-      "Content-Type":
-        object.httpMetadata?.contentType || "image/png",
+      "Content-Type": contentType,
       "Cache-Control": "private, no-store",
     },
   });

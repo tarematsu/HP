@@ -653,6 +653,24 @@ public class MainActivityLayoutTest {
         layout(activity);
         TextView imageChip = findText(activity, "画像生成");
         assertNotNull("image mode chip missing", imageChip);
+        // llm-nolog-v1: chat/image buttons sit above the
+        // single model selection button (no chip rows).
+        android.view.View selector = findByDescription(
+                activity, "モデル選択");
+        assertNotNull("model selector missing", selector);
+        android.view.ViewGroup llmRoot =
+                (android.view.ViewGroup)
+                        imageChip.getParent().getParent();
+        assertTrue("mode row above model selector",
+                llmRoot.indexOfChild(
+                        (android.view.View)
+                                imageChip.getParent())
+                        < llmRoot.indexOfChild(
+                                (android.view.View)
+                                        selector.getParent()));
+        assertTrue("selector shows current model",
+                ((TextView) selector).getText().toString()
+                        .startsWith("モデル: "));
         imageChip.performClick();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);

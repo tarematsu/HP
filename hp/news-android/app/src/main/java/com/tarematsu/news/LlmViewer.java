@@ -85,10 +85,21 @@ final class LlmViewer {
     private String lastMessagesSignature;
     private TextView pcToggle;
     private TextView llmToggle;
-    private TextView qwenChip;
-    private TextView llmjpChip;
-    private TextView qwen35Chip;
-    private TextView glimmerChip;
+    // llm-nolog-v1: model selection is ONE selection
+    // button opening a list, so adding models stays a
+    // one-line MODELS entry (no chip rows to grow).
+    private static final String[][] MODELS = {
+            {"qwen", "Qwen3-8B"},
+            {"llm-jp", "LLM-jp"},
+            {"qwen35", "Qwen4-35B (Strata)"},
+            {"glimmer", "Muse-Glimmer-30B (8GB)"},
+    };
+    private static final String[][] IMAGE_MODELS = {
+            {"comfy", "NoobAI-XL v1.0"},
+    };
+    private TextView modelSelector;
+    private long session = -1;
+    private long lastAckSeq;
     // llm-image-gen-v1: image generation mode state
     // (in-memory only; dropped with the tab).
     private boolean imageMode;
@@ -186,29 +197,19 @@ final class LlmViewer {
         powerRow.addView(llmToggle, weight());
         root.addView(powerRow);
 
-        LinearLayout modelRow = new LinearLayout(activity);
-        modelRow.setOrientation(LinearLayout.HORIZONTAL);
-        modelRow.setPadding(dp(16), 0, dp(16), dp(8));
+        // Chat / image-generation buttons one row up,
+        // above the model selection button.
+        buildModeRow(root);
         model = activity.getSharedPreferences(
                 "llm-tab", android.content.Context.MODE_PRIVATE)
                 .getString("model", "qwen");
-        qwenChip = modelChip("Qwen3-8B", "qwen");
-        llmjpChip = modelChip("LLM-jp", "llm-jp");
-        qwen35Chip = modelChip("Qwen4-35B (Strata)", "qwen35");
-        glimmerChip = modelChip("Muse-Glimmer-30B (8GB)", "glimmer");
-        modelRow.addView(qwenChip, weight());
-        modelRow.addView(spacer());
-        modelRow.addView(llmjpChip, weight());
-        modelRow.addView(spacer());
-        modelRow.addView(qwen35Chip, weight());
-        LinearLayout modelRow2 = new LinearLayout(activity);
-        modelRow2.setOrientation(LinearLayout.HORIZONTAL);
-        modelRow2.setPadding(dp(16), 0, dp(16), dp(8));
-        modelRow2.addView(glimmerChip, weight());
+        LinearLayout modelRow = new LinearLayout(activity);
+        modelRow.setOrientation(LinearLayout.HORIZONTAL);
+        modelRow.setPadding(dp(16), 0, dp(16), dp(8));
+        modelSelector = modelSelectorButton();
+        modelRow.addView(modelSelector, weight());
         root.addView(modelRow);
-        root.addView(modelRow2);
-        renderModelChips();
-        buildModeRow(root);
+        renderModelSelector();
 
         scroll = new ScrollView(activity);
         list = new LinearLayout(activity);
@@ -285,6 +286,8 @@ final class LlmViewer {
         // No on-device history: drop the in-memory copy.
         messages = new JSONArray();
         seq = 0;
+        session = -1;
+        lastAckSeq = 0;
         cachedImageId = null;
         fetchingImageId = null;
         cachedBitmap = null;
@@ -368,12 +371,51 @@ final class LlmViewer {
         }
     }
 
-    private TextView modelChip(String label, String value) {
-        TextView chip = tv(label, 13, INK, true);
-        chip.setGravity(Gravity.CENTER);
-        chip.setPadding(dp(8), dp(9), dp(8), dp(9));
-        chip.setOnClickListener(v -> {
-            if (value.equals(model)) return;
+    private String modelLabel(String value) {
+        for (String[] m : MODELS) {
+            if (m[0].equals(value)) return m[1];
+        }
+        return value;
+    }
+
+    private TextView modelSelectorButton() {
+        TextView button = tv("", 13, INK, true);
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(rounded(BG2, 14));
+        button.setPadding(dp(8), dp(9), dp(8), dp(9));
+        button.setFocusable(false);
+        button.setContentDescription("モデル選択");
+        button.setOnClickListener(v -> showModelPicker());
+        return button;
+    }
+
+    private void showModelPicker() {
+        String[][] options = imageMode
+                ? IMAGE_MODELS : MODELS;
+        String[] labels = new String[options.length];
+        int checked = 0;
+        for (int i = 0; i < options.length; i++) {
+            labels[i] = options[i][1];
+            if (options[i][0].equals(
+                    imageMode ? "comfy" : model)) {
+                checked = i;
+            }
+        }
+        new AlertDialog.Builder(activity)
+                .setTitle("モデルを選ぶ")
+                .setSingleChoiceItems(labels, checked,
+                        (dialog, which) -> {
+                            dialog.dismiss();
+                            pickModel(options[which][0],
+                                    options[which][1]);
+                        })
+                .setNegativeButton("やめる", null)
+                .show();
+    }
+
+    private void pickModel(String value, String label) {
+        if (imageMode || value.equals(model)) return;
+        {
             new AlertDialog.Builder(activity)
                     .setMessage(label + "に切り替える？")
                     .setPositiveButton("切り替える", (d, w) -> {
@@ -382,7 +424,7 @@ final class LlmViewer {
                                 android.content.Context.MODE_PRIVATE)
                                 .edit().putString("model", model)
                                 .apply();
-                        renderModelChips();
+                        renderModelSelector();
                         // Immediately stop the old model and
                         // start the new one (bridge job);
                         // optimistic top-left status until
@@ -402,22 +444,15 @@ final class LlmViewer {
                     })
                     .setNegativeButton("やめる", null)
                     .show();
-        });
-        return chip;
+        }
     }
 
-    private void renderModelChips() {
-        if (qwenChip == null) return;
-        qwenChip.setBackground(rounded(
-                "qwen".equals(model) ? BLUE_DARK : BG2, 14));
-        llmjpChip.setBackground(rounded(
-                "llm-jp".equals(model) ? BLUE_DARK : BG2, 14));
-        if (qwen35Chip != null) qwen35Chip.setBackground(
-                rounded("qwen35".equals(model)
-                        ? BLUE_DARK : BG2, 14));
-        if (glimmerChip != null) glimmerChip.setBackground(
-                rounded("glimmer".equals(model)
-                        ? BLUE_DARK : BG2, 14));
+    private void renderModelSelector() {
+        if (modelSelector == null) return;
+        modelSelector.setText("モデル: "
+                + (imageMode ? IMAGE_MODELS[0][1]
+                        : modelLabel(model))
+                + " ▾");
     }
 
     private boolean busy() {
@@ -683,6 +718,7 @@ final class LlmViewer {
             imageBar.setVisibility(
                     imageMode ? View.VISIBLE : View.GONE);
         }
+        renderModelSelector();
         updateImagePanel();
     }
 
@@ -859,6 +895,64 @@ final class LlmViewer {
         }
     }
 
+    private void mergeMessages(JSONArray fresh) {
+        java.util.Map<String, JSONObject> byId =
+                new java.util.LinkedHashMap<>();
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject m = messages.optJSONObject(i);
+            if (m != null) {
+                byId.put(m.optString("id", ""), m);
+            }
+        }
+        for (int i = 0; i < fresh.length(); i++) {
+            JSONObject m = fresh.optJSONObject(i);
+            if (m != null) {
+                byId.put(m.optString("id", ""), m);
+            }
+        }
+        java.util.List<JSONObject> merged =
+                new java.util.ArrayList<>(byId.values());
+        merged.sort(java.util.Comparator.comparingLong(
+                m -> m.optLong("seq", 0)));
+        JSONArray next = new JSONArray();
+        for (JSONObject m : merged) next.put(m);
+        messages = next;
+    }
+
+    private void ackReceived(JSONArray fresh,
+                             String bearer) {
+        long ackSeq = 0;
+        for (int i = 0; i < fresh.length(); i++) {
+            JSONObject m = fresh.optJSONObject(i);
+            if (m == null) continue;
+            boolean deletable = !"pending".equals(
+                    m.optString("status", ""))
+                    || "assistant".equals(
+                            m.optString("role", ""))
+                    || "system".equals(
+                            m.optString("role", ""));
+            if (deletable) {
+                ackSeq = Math.max(ackSeq,
+                        m.optLong("seq", 0));
+            }
+        }
+        if (ackSeq <= lastAckSeq) return;
+        lastAckSeq = ackSeq;
+        final long target = ackSeq;
+        executor.execute(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("id", "ack");
+                body.put("kind", "ack");
+                body.put("ackSeq", target);
+                request("POST", Routes.localLlmUrl(),
+                        bearer, body.toString());
+            } catch (Exception ignored) {
+                // TTL expiry is the backstop.
+            }
+        });
+    }
+
     private void postWatch() {
         String bearer = Pairing.bearer(activity);
         if (bearer.isEmpty()) return;
@@ -923,7 +1017,26 @@ final class LlmViewer {
                 JSONObject result = new JSONObject(json);
                 JSONArray fresh =
                         result.optJSONArray("messages");
-                if (fresh != null) messages = fresh;
+                // llm-nolog-v1: the cloud mailbox deletes
+                // acked rows, so merge into the in-memory
+                // copy (tab-open only) instead of
+                // replacing it. A session bump means the
+                // log was cleared: drop the local copy.
+                long freshSession =
+                        result.optLong("session", session);
+                if (session >= 0
+                        && freshSession != session) {
+                    messages = new JSONArray();
+                    lastMessagesSignature = null;
+                    cachedImageId = null;
+                    fetchingImageId = null;
+                    cachedBitmap = null;
+                }
+                session = freshSession;
+                if (fresh != null) {
+                    mergeMessages(fresh);
+                    ackReceived(fresh, bearer);
+                }
                 seq = Math.max(seq, result.optLong("seq", seq));
                 JSONObject p = result.optJSONObject("power");
                 if (p != null) power = p;

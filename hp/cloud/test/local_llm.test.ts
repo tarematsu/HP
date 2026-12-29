@@ -292,6 +292,9 @@ describe("local llm image generation mailbox", () => {
         return value === undefined ? null : {
           text: async () => value as string,
           body: value,
+          arrayBuffer: async () =>
+            new TextEncoder().encode(
+              String(value)).buffer,
           etag: "e1",
           httpMetadata: {
             contentType: meta.get(key) || "image/png",
@@ -373,7 +376,8 @@ describe("local llm image generation mailbox", () => {
           power: { model: string } };
       const kept = all.messages
         .map(m => m.imageId).filter(Boolean);
-      expect(kept).toEqual(["g2", "g3", "g4", "g5"]);
+      // llm-nolog-v1: only the newest image is kept.
+      expect(kept).toEqual(["g5"]);
       expect(all.power.model).toBe("comfy");
       expect(store.has("local-llm/images/g1"))
         .toBe(false);
@@ -385,6 +389,13 @@ describe("local llm image generation mailbox", () => {
       expect(ok.status).toBe(200);
       expect(ok.headers.get("Content-Type"))
         .toBe("image/png");
+      // Served once: object and row are gone.
+      expect(store.has("local-llm/images/g5"))
+        .toBe(false);
+      const again = await readLocalLlmImage(new Request(
+        "https://example.test/v1/local-llm/image"
+        + "?id=g5"), env);
+      expect(again.status).toBe(404);
       // Dropped / unknown ids are not served.
       const gone = await readLocalLlmImage(new Request(
         "https://example.test/v1/local-llm/image"
@@ -396,5 +407,38 @@ describe("local llm image generation mailbox", () => {
       }), env);
       expect(store.has("local-llm/images/g5"))
         .toBe(false);
+    });
+
+  it("ack deletes received rows, pending stays",
+    async () => {
+      // llm-nolog-v1
+      const { env } = makeImageEnv();
+      await receiveLocalLlm(post({
+        id: "c1", kind: "chat", text: "質問",
+      }), env);
+      await receiveLocalLlmJob(post({
+        id: "c1", answer: "答え",
+      }), env);
+      await receiveLocalLlm(post({
+        id: "c2", kind: "chat", text: "次の質問",
+      }), env);
+      const all = await (await readLocalLlm(new Request(
+        "https://example.test/v1/local-llm?after=0"),
+        env)).json() as {
+          seq: number;
+          messages: Array<{ text: string }> };
+      expect(all.messages.map(m => m.text)).toEqual([
+        "質問", "答え", "次の質問"]);
+      await receiveLocalLlm(post({
+        id: "ack", kind: "ack", ackSeq: all.seq,
+      }), env);
+      const after = await (await readLocalLlm(
+        new Request(
+          "https://example.test/v1/local-llm?after=0"),
+        env)).json() as {
+          messages: Array<{ text: string }> };
+      // Only the still-pending prompt remains in R2.
+      expect(after.messages.map(m => m.text))
+        .toEqual(["次の質問"]);
     });
 });
