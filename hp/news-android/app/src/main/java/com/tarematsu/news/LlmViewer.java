@@ -264,24 +264,24 @@ final class LlmViewer {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
 
-        LinearLayout header = new LinearLayout(activity);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(10), dp(8), dp(16), dp(8));
-        // Same top-left settings gear as the other tabs
-        // (llm-settings-gear-v1); back returns here.
-        // llm-muse-layout-v1: Muse-like header.
-        TextView settings = tv("⚙", 20, INK, false);
-        settings.setBackground(rounded(BG2, 24));
+        // llm-header2-v1: FrameLayout header; avatar
+        // and status are centered on the screen, not
+        // offset by the side buttons.
+        android.widget.FrameLayout header =
+                new android.widget.FrameLayout(activity);
+        header.setPadding(dp(10), dp(8), dp(10), dp(8));
+        // Settings gear: previous plain style, same
+        // as the other tabs (llm-settings-gear-v1).
+        TextView settings = tv("⚙", 22, GRAY, false);
         settings.setGravity(Gravity.CENTER);
         settings.setContentDescription("設定");
         settings.setOnClickListener(v ->
                 ((MainActivity) activity)
                         .showSettingsFromLlm());
         header.addView(settings,
-                new LinearLayout.LayoutParams(
-                        dp(48),
-                        ViewGroup.LayoutParams.MATCH_PARENT));
+                new android.widget.FrameLayout.LayoutParams(
+                        dp(48), dp(48),
+                        Gravity.TOP | Gravity.START));
         // llm-avatar-header-v1: Muse avatar centered
         // at the top (breathing animation, gif-like);
         // the "LLM" title text is gone.
@@ -337,11 +337,10 @@ final class LlmViewer {
         statusLp.topMargin = dp(2);
         center.addView(statusLine, statusLp);
         header.addView(center,
-                new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT,
-                        1f));
-        modeToggle = modeToggleButton();
-        header.addView(modeToggle);
+                new android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_HORIZONTAL));
         root.addView(header);
         LinearLayout powerRow = new LinearLayout(activity);
         powerRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -349,11 +348,17 @@ final class LlmViewer {
         // llm-power-toggle-v1: PC power and LLM on/off
         // are separate single toggle buttons; when on,
         // the button becomes the off button.
+        // llm-header2-v1: three status buttons with
+        // a leading dot, green/red like the status
+        // pill; each tap opens a confirm dialog.
         pcToggle = toggleButton(true);
         llmToggle = toggleButton(false);
+        modeToggle = modeToggleButton();
         powerRow.addView(pcToggle, weight());
         powerRow.addView(spacer());
         powerRow.addView(llmToggle, weight());
+        powerRow.addView(spacer());
+        powerRow.addView(modeToggle, weight());
         powerRow.addView(spacer());
         // pc-power-strict-v1: verified PC restart.
         restartButton = tv("PC再起動", 13,
@@ -384,7 +389,6 @@ final class LlmViewer {
                         })
                 .setNegativeButton("やめる", null)
                 .show());
-        powerRow.addView(restartButton, weight());
         root.addView(powerRow);
 
         model = activity.getSharedPreferences(
@@ -417,6 +421,8 @@ final class LlmViewer {
         modelRow.setPadding(dp(16), 0, dp(16), dp(8));
         modelSelector = modelSelectorButton();
         modelRow.addView(modelSelector, weight());
+        modelRow.addView(spacer());
+        modelRow.addView(restartButton, weight());
         root.addView(modelRow);
         renderModelSelector();
 
@@ -524,7 +530,7 @@ final class LlmViewer {
     }
 
     private TextView toggleButton(boolean pc) {
-        TextView button = tv(pc ? "PC電源オン" : "LLMオン",
+        TextView button = tv(pc ? "●PC電源" : "●LLM",
                 13, INK, true);
         button.setGravity(Gravity.CENTER);
         button.setBackground(rounded(BG2, 14));
@@ -576,29 +582,36 @@ final class LlmViewer {
         return button;
     }
 
+    // llm-header2-v1: leading dot colored green
+    // (on) / red (off), same colors as status pill.
+    private CharSequence dotLabel(String label,
+            boolean on) {
+        android.text.SpannableString text =
+                new android.text.SpannableString(
+                        "●" + label);
+        text.setSpan(new android.text.style
+                .ForegroundColorSpan(on ? GREEN : RED),
+                0, 1,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return text;
+    }
+
     private void renderToggles() {
-        // llm-muse-layout-v1: state lives on the
-        // operation buttons themselves (lit when on;
-        // route on the PC button), no separate line.
         boolean pcOn = "on".equals(
                 power.optString("pc", ""));
         boolean llmOn = "on".equals(
                 power.optString("llm", ""));
         if (pcToggle != null) {
-            pcToggle.setText(pcOn
-                    ? "PC電源オフ" : "PC電源オン");
-            pcToggle.setBackground(rounded(
-                    pcOn ? BLUE_DARK : BG2, 20));
-            pcToggle.setContentDescription("PC "
+            pcToggle.setText(dotLabel("PC電源", pcOn));
+            pcToggle.setBackground(rounded(BG2, 20));
+            pcToggle.setContentDescription("PC電源 "
                     + powerLabel("pc") + " · "
                     + (localMode ? "ローカル"
                             : "クラウド"));
         }
         if (llmToggle != null) {
-            llmToggle.setText(llmOn
-                    ? "LLMオフ" : "LLMオン");
-            llmToggle.setBackground(rounded(
-                    llmOn ? BLUE_DARK : BG2, 20));
+            llmToggle.setText(dotLabel("LLM", llmOn));
+            llmToggle.setBackground(rounded(BG2, 20));
         }
         if (restartButton != null) {
             restartButton.setBackground(rounded(
@@ -965,22 +978,30 @@ final class LlmViewer {
     // comes back through R2. In-memory only, no
     // notification / read-aloud, nothing in settings.
 
-    // llm-muse-layout-v1: ONE button swaps
-    // chat <-> image generation (label = current).
+    // llm-header2-v1: mode status button; tap opens
+    // a confirm dialog before swapping chat/image.
     private TextView modeToggleButton() {
-        TextView button = tv("チャット", 13, INK, true);
+        TextView button = tv("●チャット", 13, INK, true);
         button.setGravity(Gravity.CENTER);
         button.setBackground(rounded(BG2, 20));
-        button.setPadding(dp(14), dp(10),
-                dp(14), dp(10));
+        button.setPadding(dp(8), dp(9),
+                dp(8), dp(9));
         button.setFocusable(false);
         button.setContentDescription(
                 "チャットと画像生成を切り替え");
-        button.setOnClickListener(v -> {
-            imageMode = !imageMode;
-            renderMode();
-            render();
-        });
+        button.setOnClickListener(v ->
+            new AlertDialog.Builder(activity)
+                .setMessage(imageMode
+                        ? "チャットに切り替える？"
+                        : "画像生成に切り替える？")
+                .setPositiveButton("切り替える",
+                        (d, w) -> {
+                            imageMode = !imageMode;
+                            renderMode();
+                            render();
+                        })
+                .setNegativeButton("やめる", null)
+                .show());
         return button;
     }
 
@@ -1130,13 +1151,9 @@ final class LlmViewer {
                         Toast.LENGTH_SHORT).show();
                 return;
             }
-            // Generation stops the LLM models (VRAM).
-            new AlertDialog.Builder(activity)
-                    .setMessage("LLMを止めて画像を生成する？")
-                    .setPositiveButton("生成する",
-                            (d, w) -> sendImage())
-                    .setNegativeButton("やめる", null)
-                    .show();
+            // llm-header2-v1: no confirm dialog on
+            // the image generate send button.
+            sendImage();
         });
         imageBar.addView(attachButton());
         imageBar.addView(generateButton, weight());
@@ -1165,10 +1182,10 @@ final class LlmViewer {
 
     private void renderMode() {
         if (modeToggle == null) return;
-        modeToggle.setText(imageMode
-                ? "画像生成" : "チャット");
-        modeToggle.setBackground(rounded(
-                imageMode ? BLUE_DARK : BG2, 20));
+        modeToggle.setText(dotLabel(
+                imageMode ? "画像生成" : "チャット",
+                true));
+        modeToggle.setBackground(rounded(BG2, 20));
         if (scroll != null) {
             scroll.setVisibility(
                     imageMode ? View.GONE : View.VISIBLE);

@@ -667,17 +667,15 @@ public class MainActivityLayoutTest {
         assertNotNull("avatar name missing",
                 findText(activity, "フェリス"));
         assertNotNull("single mode button missing",
-                findText(activity, "チャット"));
+                findText(activity, "●チャット"));
         // llm-power-toggle-v1: PC and LLM are separate
         // single toggle buttons; when on, each becomes
         // its off button.
-        assertTrue("PC toggle missing",
-                findText(activity, "PC電源オン") != null
-                || findText(activity, "PC電源オフ")
-                        != null);
-        assertTrue("LLM toggle missing",
-                findText(activity, "LLMオン") != null
-                || findText(activity, "LLMオフ") != null);
+        // llm-header2-v1: dot status buttons.
+        assertNotNull("PC toggle missing",
+                findText(activity, "●PC電源"));
+        assertNotNull("LLM toggle missing",
+                findText(activity, "●LLM"));
         Object viewer = getField(activity, "llmViewer");
         setField(viewer, "power",
                 new org.json.JSONObject()
@@ -691,10 +689,10 @@ public class MainActivityLayoutTest {
                         .getDeclaredMethod("renderToggles");
         renderToggles.setAccessible(true);
         renderToggles.invoke(viewer);
-        assertNotNull("PC on -> off button",
-                findText(activity, "PC電源オフ"));
-        assertNotNull("LLM on -> off button",
-                findText(activity, "LLMオフ"));
+        assertNotNull("PC dot button stays",
+                findText(activity, "●PC電源"));
+        assertNotNull("LLM dot button stays",
+                findText(activity, "●LLM"));
         assertNotNull(viewer);
         org.json.JSONArray msgs =
                 new org.json.JSONArray();
@@ -887,7 +885,7 @@ public class MainActivityLayoutTest {
         ((View) icon.getParent()).performClick();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        TextView imageChip = findText(activity, "チャット");
+        TextView imageChip = findText(activity, "●チャット");
         assertNotNull("image mode chip missing", imageChip);
         // llm-muse-layout-v1: ONE header button swaps
         // chat/image; model selector stays below.
@@ -895,11 +893,17 @@ public class MainActivityLayoutTest {
                 activity, "モデル選択");
         assertNotNull("model selector missing", selector);
         assertNotNull("single mode button reads chat",
-                findText(activity, "チャット"));
+                findText(activity, "●チャット"));
         assertTrue("selector shows current model",
                 ((TextView) selector).getText().toString()
                         .startsWith("モデル: "));
         imageChip.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        org.robolectric.shadows.ShadowAlertDialog
+                .getLatestAlertDialog().getButton(
+                        android.app.AlertDialog
+                                .BUTTON_POSITIVE)
+                .performClick();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         android.widget.EditText prompt =
@@ -932,11 +936,18 @@ public class MainActivityLayoutTest {
                 statuses);
         assertEquals("status line must be single", 1,
                 statuses.size());
-        TextView chatChip = findText(activity, "画像生成");
+        TextView chatChip = findText(activity, "●画像生成");
         assertNotNull(chatChip);
         chatChip.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        org.robolectric.shadows.ShadowAlertDialog
+                .getLatestAlertDialog().getButton(
+                        android.app.AlertDialog
+                                .BUTTON_POSITIVE)
+                .performClick();
+        shadowOf(Looper.getMainLooper()).idle();
         assertNotNull("mode button back to chat",
-                findText(activity, "チャット"));
+                findText(activity, "●チャット"));
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertNotNull("chat input missing after return",
@@ -961,9 +972,15 @@ public class MainActivityLayoutTest {
         ((View) icon.getParent()).performClick();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        TextView imageChip = findText(activity, "チャット");
+        TextView imageChip = findText(activity, "●チャット");
         assertNotNull(imageChip);
         imageChip.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        org.robolectric.shadows.ShadowAlertDialog
+                .getLatestAlertDialog().getButton(
+                        android.app.AlertDialog
+                                .BUTTON_POSITIVE)
+                .performClick();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         TextView selector = (TextView) findByDescription(

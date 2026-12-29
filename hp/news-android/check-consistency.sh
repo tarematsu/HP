@@ -326,6 +326,7 @@ check "sync strict home gate lan" "homeLanAllowed" LanDirect.java present
 check "sync strict cloud drain" "cloudCheckCounter" FelisInbox.java present
 check "llm avatar header" "llm-avatar-header-v1" LlmViewer.java present
 check "llm muse layout" "llm-muse-layout-v1" LlmViewer.java present
+check "llm header2" "llm-header2-v1" LlmViewer.java present
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"
