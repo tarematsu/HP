@@ -79,7 +79,6 @@ final class LlmViewer {
     private String model = "qwen";
     private Boolean lastBusy;
     private String lastMessagesSignature;
-    private boolean restoreFocusAfterBusy;
     private TextView qwenChip;
     private TextView llmjpChip;
 
@@ -132,7 +131,6 @@ final class LlmViewer {
         open = true;
         lastBusy = null;
         lastMessagesSignature = null;
-        restoreFocusAfterBusy = false;
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
@@ -544,9 +542,6 @@ final class LlmViewer {
         // enabled/hint on every 1.5s poll churns the IME
         // connection and flips Japanese to alphabetic.
         if (lastBusy == null || lastBusy != busy) {
-            if (busy && input != null && input.hasFocus()) {
-                restoreFocusAfterBusy = true;
-            }
             if (input != null) {
                 input.setEnabled(!busy);
                 input.setAlpha(busy ? 0.45f : 1f);
@@ -559,20 +554,8 @@ final class LlmViewer {
                 sendButton.setAlpha(busy ? 0.45f : 1f);
             }
             lastBusy = busy;
-            if (!busy && restoreFocusAfterBusy
-                    && input != null) {
-                restoreFocusAfterBusy = false;
-                input.requestFocus();
-                InputMethodManager imm =
-                        (InputMethodManager) activity
-                                .getSystemService(
-                                        android.content.Context
-                                                .INPUT_METHOD_SERVICE);
-                if (imm != null) {
-                    imm.showSoftInput(input,
-                            InputMethodManager.SHOW_IMPLICIT);
-                }
-            }
+            // llm-no-auto-keyboard-v1: after a reply the
+            // keyboard stays down; tapping input opens it.
         }
         // Rebuild bubbles only when messages actually
         // change; rebuilding every poll also recreated
