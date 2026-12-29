@@ -1479,14 +1479,10 @@ final class LlmViewer {
             String label;
             int color;
             switch (phase) {
-                case "responding": {
-                    long started = power.optLong("ts", 0);
-                    long secs = started > 0 ? Math.max(0,
-                            (System.currentTimeMillis()
-                                    - started) / 1000) : 0;
-                    label = "思考中…（" + secs + "秒）";
+                case "responding":
+                    // llm-thinking-label-v1: plain 思考中.
+                    label = "思考中";
                     color = BLUE; break;
-                }
                 case "generating": {
                     long started = power.optLong("ts", 0);
                     long secs = started > 0 ? Math.max(0,
@@ -1551,7 +1547,7 @@ final class LlmViewer {
                 input.setEnabled(!busy);
                 input.setAlpha(busy ? 0.45f : 1f);
                 input.setHint(busy
-                        ? "思考中…応答を待ってね"
+                        ? "思考中"
                         : "ローカルAIに話しかける");
             }
             if (sendButton != null) {
