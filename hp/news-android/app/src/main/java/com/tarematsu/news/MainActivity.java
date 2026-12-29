@@ -2223,6 +2223,36 @@ public class MainActivity extends Activity {
         showSettings();
     }
 
+    /** xxx-reset-v1: confirm, then erase XXX device
+     *  state only (see XxxPlayer.resetDeviceState). */
+    private void confirmXxxReset() {
+        new AlertDialog.Builder(this)
+                .setMessage("XXX設定をリセットする？\n\n"
+                        + "消えるもの：認証トークン、"
+                        + "NG登録の未送信分とNG記録、"
+                        + "再生順と最近見た記録、"
+                        + "分類の選択、漫画サイトの"
+                        + "保存データとCookie、"
+                        + "小説の年齢確認・履歴・"
+                        + "ランキングキャッシュ・文字設定。\n"
+                        + "他のタブの設定は消えないよ。\n"
+                        + "次にXXXを開くとき、"
+                        + "認証トークンの再入力がいるよ。")
+                .setPositiveButton("リセットする",
+                        (dialog, which) -> {
+                            if (xxxPlayer != null) {
+                                xxxPlayer.resetSession();
+                            }
+                            XxxPlayer.resetDeviceState(this);
+                            Toast.makeText(this,
+                                    "XXX設定をリセットしたよ",
+                                    Toast.LENGTH_SHORT)
+                                    .show();
+                        })
+                .setNegativeButton("やめる", null)
+                .show();
+    }
+
     private void leaveSettings() {
         pendingTransition = TRANSITION_BACK;
         if (settingsReturnToLlm && llmViewer != null) {
@@ -2406,6 +2436,29 @@ public class MainActivity extends Activity {
         kakuyomuTitle.setPadding(0, dp(14), 0, 0);
         body.addView(kakuyomuTitle);
         body.addView(kakuyomuAccountPanel());
+
+        // xxx-reset-v1: XXX device-state reset. No
+        // destination or URL is shown; the dialog lists
+        // only what is erased, in plain words.
+        TextView xxxTitle = tv("XXX", 15, INK, true);
+        xxxTitle.setPadding(0, dp(14), 0, 0);
+        body.addView(xxxTitle);
+        TextView xxxNote = tv(
+                "開かなくなったとき用。端末に保存された"
+                        + "XXXの設定だけを消すよ。",
+                13, GRAY, false);
+        xxxNote.setPadding(0, dp(6), 0, 0);
+        body.addView(xxxNote);
+        TextView xxxReset = tv("XXX設定をリセット", 14,
+                BLUE, true);
+        xxxReset.setGravity(Gravity.CENTER);
+        xxxReset.setPadding(dp(16), dp(8), dp(16), dp(8));
+        xxxReset.setBackground(outline(BLUE, 24));
+        xxxReset.setOnClickListener(
+                v -> confirmXxxReset());
+        LinearLayout.LayoutParams xxxParams = wrap();
+        xxxParams.topMargin = dp(8);
+        body.addView(xxxReset, xxxParams);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
@@ -3374,7 +3427,13 @@ public class MainActivity extends Activity {
             label.setGravity(Gravity.CENTER);
             label.setSingleLine(true);
             item.addView(label);
-            if (!selected) {
+            // xxx-reset-v1: the XXX tab stays tappable
+            // even when it reads as selected -- a state
+            // desync (selectedSource=XXX on another
+            // screen) otherwise made it untappable and
+            // XXX could never be opened again.
+            if (!selected
+                    || XXX_SOURCE.equals(SOURCES[i])) {
                 String source = SOURCES[i];
                 item.setOnClickListener(v -> selectSource(source));
                 pressable(item);
@@ -3497,8 +3556,14 @@ public class MainActivity extends Activity {
 
     /** XXX entry: FLAG_SECURE on, black overlay, then auth gate. */
     private void enterXxx() {
-        if (screen == Screen.XXX) return;
-        sourceBeforeXxx = selectedSource;
+        // xxx-reset-v1: never early-return on a desynced
+        // screen==XXX (content replaced elsewhere): fall
+        // through and re-attach + re-authenticate.
+        if (screen != Screen.XXX) {
+            sourceBeforeXxx = isKnownSource(selectedSource)
+                    && !XXX_SOURCE.equals(selectedSource)
+                    ? selectedSource : DEFAULT_SOURCE;
+        }
         selectedSource = XXX_SOURCE;
         screen = Screen.XXX;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -3544,8 +3609,23 @@ public class MainActivity extends Activity {
         setContentView(root);
         setStatusBarHidden(true);
         NewsStore.notePrivateTrafficStart(this);
-        xxxPlayer.attach(container);
-        xxxPlayer.authenticate();
+        try {
+            xxxPlayer.attach(container);
+            xxxPlayer.authenticate();
+        } catch (RuntimeException e) {
+            // xxx-reset-v1: a broken WebView/provider must
+            // not crash or strand the user on black;
+            // return to the previous tab and point at
+            // the settings reset.
+            CrashLog.recordNonFatal(this, "xxx-enter", e);
+            exitXxx();
+            Toast.makeText(this,
+                    "XXXを開けなかったよ。設定の"
+                            + "「XXX設定をリセット」を"
+                            + "試してね",
+                    Toast.LENGTH_LONG).show();
+            selectSource(sourceBeforeXxx);
+        }
     }
 
     /** Hide/show the status bar (immersive inside XXX only). */

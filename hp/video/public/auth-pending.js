@@ -3,8 +3,8 @@
   let stored = false;
   try {
     stored = Boolean(
-      localStorage.getItem('video-scraper-admin-token')
-      || document.cookie.split(';').some((part) => part.trim().startsWith('video_scraper_admin_token='))
+      String(localStorage.getItem('video-scraper-admin-token') || '').trim()
+      || document.cookie.split(';').some((part) => part.trim().startsWith('video_scraper_admin_token=') && part.trim().length > 'video_scraper_admin_token='.length)
     );
   } catch {}
 

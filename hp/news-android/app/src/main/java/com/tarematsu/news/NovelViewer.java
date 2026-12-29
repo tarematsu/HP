@@ -311,7 +311,7 @@ final class NovelViewer {
 
     void show() {
         root();
-        if (!prefs.getBoolean("over18", false)) {
+        if (!over18()) {
             renderAgeGate();
             return;
         }
@@ -527,7 +527,7 @@ final class NovelViewer {
 
         private boolean tabSwipe() {
             return screen == 0
-                    && prefs.getBoolean("over18", false);
+                    && over18();
         }
 
         private boolean prevCandidate(float dx, float dy) {
@@ -901,7 +901,7 @@ final class NovelViewer {
     // ---- entrances ----
 
     private void loadEntrance(boolean force) {
-        if (!prefs.getBoolean("over18", false)) {
+        if (!over18()) {
             renderAgeGate();
             return;
         }
@@ -929,7 +929,7 @@ final class NovelViewer {
             boolean preserveScroll) {
         String order = PERIOD_ORDERS[period];
         String cacheKey = "ranking_" + order;
-        long cachedAt = prefs.getLong(cacheKey + "_at", 0);
+        long cachedAt = longPref(cacheKey + "_at");
         List<Work> cached = rankingMemory.get(order);
         if (cached == null) {
             cached = parseWorksJson(
@@ -1844,12 +1844,71 @@ final class NovelViewer {
                 : null;
     }
 
+    // xxx-reset-v1: typed prefs getters throw
+    // ClassCastException when a key holds another type
+    // (old format / corruption), which made the novel
+    // viewer fail to open with no recovery short of
+    // wiping the app. Reads validate, clamp, and remove
+    // the bad key so the next read is clean.
+    private boolean over18() {
+        try {
+            return prefs.getBoolean("over18", false);
+        } catch (ClassCastException e) {
+            prefs.edit().remove("over18").apply();
+            return false;
+        }
+    }
+
+    private float floatPref(String key, float fallback,
+            float min, float max) {
+        float value;
+        try {
+            value = prefs.getFloat(key, fallback);
+        } catch (ClassCastException e) {
+            prefs.edit().remove(key).apply();
+            return fallback;
+        }
+        if (!Float.isFinite(value)
+                || value < min || value > max) {
+            prefs.edit().remove(key).apply();
+            return fallback;
+        }
+        return value;
+    }
+
+    private long longPref(String key) {
+        try {
+            long value = prefs.getLong(key, 0);
+            if (value < 0
+                    || value > System.currentTimeMillis()
+                            + 86_400_000L) {
+                prefs.edit().remove(key).apply();
+                return 0;
+            }
+            return value;
+        } catch (ClassCastException e) {
+            prefs.edit().remove(key).apply();
+            return 0;
+        }
+    }
+
+    /** xxx-reset-v1: erase every novel-viewer device
+     *  setting (age gate, text settings, encrypted
+     *  history / ranking cache and their timestamps).
+     *  The Keystore alias stays; with the ciphertext
+     *  gone it decrypts nothing. */
+    static void resetStoredState(Context context) {
+        context.getSharedPreferences(
+                PREFS, Context.MODE_PRIVATE)
+                .edit().clear().commit();
+    }
+
     private float fontSize() {
-        return prefs.getFloat("fontSize", 17f);
+        return floatPref("fontSize", 17f, 10f, 40f);
     }
 
     private float lineSpacing() {
-        return prefs.getFloat("lineSpacing", 1.7f);
+        return floatPref("lineSpacing", 1.7f, 1.0f, 3.0f);
     }
 
     private void showTextSettings() {

@@ -20,6 +20,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebStorage;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -143,6 +144,7 @@ final class XxxPlayer {
     private CancellationSignal cancellationSignal;
     private boolean authenticated;
     private boolean authPromptActive;
+    private long authPromptStartedAt;
     // Generation of the current authentication attempt. lock() /
     // onPause() bump it, so a success/error callback delivered
     // after the user already left (or after a newer prompt
@@ -294,6 +296,21 @@ final class XxxPlayer {
 
     /** Entry gate: biometric / device credential, title only. */
     void authenticate() {
+        // xxx-reset-v1: a prompt whose callback never
+        // arrived (system cancel without delivery) left
+        // authPromptActive set forever and the tab could
+        // never prompt again. Reset a stale prompt and
+        // issue a fresh one.
+        if (authPromptActive
+                && System.currentTimeMillis()
+                        - authPromptStartedAt > 90_000) {
+            authGeneration++;
+            authPromptActive = false;
+            if (cancellationSignal != null) {
+                cancellationSignal.cancel();
+                cancellationSignal = null;
+            }
+        }
         if (!foreground || authenticated || authPromptActive
                 || activity.isFinishing() || activity.isDestroyed()) {
             return;
@@ -306,6 +323,7 @@ final class XxxPlayer {
         ensurePlayerView();
         setPrivacyOverlayVisible(true);
         authPromptActive = true;
+        authPromptStartedAt = System.currentTimeMillis();
         final int generation = ++authGeneration;
         cancellationSignal = new CancellationSignal();
         Executor executor = activity.getMainExecutor();
@@ -350,9 +368,19 @@ final class XxxPlayer {
             // authenticated here and bailing out afterwards left
             // the black overlay up with authenticate() refusing
             // to run again (already authenticated).
+            // xxx-reset-v1: rebuild a freed player view
+            // instead of giving up, and if unlocking is
+            // still impossible leave the tab cleanly --
+            // silently returning left a black screen with
+            // no prompt and no way back in.
+            ensurePlayerView();
             if (!foreground || activity.isFinishing()
                     || activity.isDestroyed()
                     || root == null || webView == null) {
+                if (!activity.isFinishing()
+                        && !activity.isDestroyed()) {
+                    host.onXxxAuthCancelled();
+                }
                 return;
             }
             authenticated = true;
@@ -569,6 +597,107 @@ final class XxxPlayer {
                 webView.evaluateJavascript(
                         "window.dispatchEvent(new Event('resize'))", null);
             });
+        }
+    }
+
+    /** xxx-reset-v1: forget the in-memory XXX session
+     *  (auth, manga/novel position, orientation) and free
+     *  every XXX view, so the next entry starts fresh. */
+    void resetSession() {
+        lock();
+        playerOrientation =
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        mangaRendererGoneAt = 0;
+    }
+
+    /**
+     * xxx-reset-v1: erase XXX device state only --
+     * player-origin DOM storage (admin token, category
+     * choice, playback bags, recent list, pending NG,
+     * blocked keys) and its token cookie, manga / novel
+     * site DOM storage and cookies, and the novel
+     * viewer's SharedPreferences. Other tabs' storage,
+     * pairing, mail and news state are untouched. No
+     * destination is shown anywhere; this only deletes.
+     */
+    static void resetDeviceState(Context context) {
+        java.util.LinkedHashSet<String> origins =
+                new java.util.LinkedHashSet<>();
+        origins.add(originOf(DEFAULT_URL));
+        for (String url : MANGA_URLS) {
+            origins.add(originOf(url));
+        }
+        for (String url : Routes.novelFallbackOrigins()) {
+            origins.add(originOf(url));
+        }
+        try {
+            WebStorage storage = WebStorage.getInstance();
+            for (String origin : origins) {
+                if (origin != null) {
+                    storage.deleteOrigin(origin);
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            CookieManager cookies =
+                    CookieManager.getInstance();
+            // Player origin is shared with the cloud API:
+            // expire only the player's token cookie there.
+            expireCookie(cookies, DEFAULT_URL,
+                    "video_scraper_admin_token");
+            for (String url : MANGA_URLS) {
+                expireAllCookies(cookies, url);
+            }
+            for (String url
+                    : Routes.novelFallbackOrigins()) {
+                expireAllCookies(cookies, url);
+            }
+            cookies.flush();
+        } catch (RuntimeException ignored) {
+        }
+        NovelViewer.resetStoredState(context);
+    }
+
+    private static String originOf(String url) {
+        try {
+            Uri uri = Uri.parse(url);
+            if (uri.getScheme() == null
+                    || uri.getHost() == null) {
+                return null;
+            }
+            return uri.getScheme() + "://" + uri.getHost()
+                    + (uri.getPort() >= 0
+                            ? ":" + uri.getPort() : "");
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static void expireCookie(CookieManager cookies,
+            String url, String name) {
+        String host = Uri.parse(url).getHost();
+        if (host == null || name == null
+                || name.trim().isEmpty()) {
+            return;
+        }
+        String expired = name.trim()
+                + "=; Path=/; Max-Age=0; Secure";
+        cookies.setCookie(url, expired);
+        cookies.setCookie(url,
+                expired + "; Domain=" + host);
+    }
+
+    private static void expireAllCookies(
+            CookieManager cookies, String url) {
+        String header = cookies.getCookie(url);
+        if (header == null) return;
+        for (String part : header.split(";")) {
+            int eq = part.indexOf('=');
+            if (eq > 0) {
+                expireCookie(cookies, url,
+                        part.substring(0, eq));
+            }
         }
     }
 
@@ -1221,13 +1350,21 @@ final class XxxPlayer {
                 byte[] body = LocalDirect.get(activity,
                         "/v1/xxx/feed?orientation="
                                 + orientation,
-                        4 * 1024 * 1024);
+                        4 * 1024 * 1024, 4000);
                 JSONObject parsed = new JSONObject(
                         new String(body,
                                 java.nio.charset
                                         .StandardCharsets
                                         .UTF_8));
-                if (!parsed.has("items")) return null;
+                // xxx-reset-v1: an empty/invalid LAN body
+                // must fall back to cloud, not be served
+                // as a valid empty feed that stops the
+                // player with "not found".
+                org.json.JSONArray items =
+                        parsed.optJSONArray("items");
+                if (items == null || items.length() == 0) {
+                    return null;
+                }
                 java.util.Map<String, String> headers =
                         new java.util.HashMap<>();
                 headers.put("Cache-Control",

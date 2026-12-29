@@ -41,6 +41,14 @@ final class LocalDirect {
     /** Signed GET of a bridge path (query included). */
     static byte[] get(Context context, String path, int cap)
             throws Exception {
+        return get(context, path, cap, 8000);
+    }
+
+    // xxx-reset-v1: the XXX feed intercept blocks the
+    // player's fetch while it runs; a hung bridge must
+    // fall back to cloud in seconds, not ~19s.
+    static byte[] get(Context context, String path, int cap,
+            int readTimeoutMs) throws Exception {
         if (!homeLan(context)) {
             throw new IllegalStateException("not home");
         }
@@ -48,7 +56,7 @@ final class LocalDirect {
             String base = Routes.localDirectBase();
             JSONObject challenge = new JSONObject(new String(
                     raw(context, base + "/v1/local-llm/challenge",
-                            null, 64 * 1024),
+                            null, 64 * 1024, readTimeoutMs),
                     StandardCharsets.UTF_8));
             String nonce = challenge.optString("nonce", "");
             if (nonce.isEmpty()) {
@@ -62,7 +70,8 @@ final class LocalDirect {
             headers.put("X-Felis-Sig",
                     sign(keyHex, nonce, "GET", path, null));
             Response resp = rawFull(context, base + path,
-                    headers, cap);
+                    headers, cap, "GET", null,
+                    readTimeoutMs);
             String expect = sign(keyHex, nonce,
                     String.valueOf(resp.status), path,
                     resp.bytes);
@@ -182,7 +191,14 @@ final class LocalDirect {
     private static byte[] raw(Context context, String url,
             Map<String, String> headers, int cap)
             throws Exception {
-        Response resp = rawFull(context, url, headers, cap);
+        return raw(context, url, headers, cap, 8000);
+    }
+
+    private static byte[] raw(Context context, String url,
+            Map<String, String> headers, int cap,
+            int readTimeoutMs) throws Exception {
+        Response resp = rawFull(context, url, headers, cap,
+                "GET", null, readTimeoutMs);
         if (resp.status < 200 || resp.status >= 300) {
             throw new IllegalStateException(
                     "HTTP " + resp.status);

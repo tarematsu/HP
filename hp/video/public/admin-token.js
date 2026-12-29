@@ -132,8 +132,29 @@ function emitTokenChange() {
   }));
 }
 
+// xxx-reset-v1: a malformed stored token (paste accident,
+// old format, corruption) was trusted forever: the gate
+// unlocked, every fetch failed, and nothing cleared it.
+// Validate shape on read and self-heal by clearing.
+export function validAdminTokenShape(value) {
+  const token = String(value || '').trim();
+  return token.length > 0 && token.length <= 1024
+    && !/[\s\u0000-\u001f\u007f]/.test(token);
+}
+
 export function readAdminToken() {
-  return storageGet(ADMIN_TOKEN_KEY) || cookieGet(ADMIN_TOKEN_COOKIE);
+  const stored = storageGet(ADMIN_TOKEN_KEY);
+  if (stored && !validAdminTokenShape(stored)) {
+    storageRemove(ADMIN_TOKEN_KEY);
+  } else if (stored) {
+    return stored;
+  }
+  const cookie = cookieGet(ADMIN_TOKEN_COOKIE);
+  if (cookie && !validAdminTokenShape(cookie)) {
+    cookieRemove(ADMIN_TOKEN_COOKIE);
+    return '';
+  }
+  return cookie;
 }
 
 export function clearAdminToken() {

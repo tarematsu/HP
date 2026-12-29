@@ -7406,6 +7406,69 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void xxxResetClearsDeviceStateAndSelfHealsPrefs()
+            throws Exception {
+        // xxx-reset-v1 regression: corrupt / old-format
+        // novel prefs must not break opening, and the
+        // settings reset must erase XXX device state.
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class).create().get();
+        android.content.SharedPreferences prefs = activity
+                .getSharedPreferences("novel_viewer",
+                        android.content.Context.MODE_PRIVATE);
+        prefs.edit()
+                .putString("over18", "yes")
+                .putString("fontSize", "big")
+                .putFloat("lineSpacing", Float.NaN)
+                .putString("historyEnc", "cipher")
+                .putString("ranking_weeklypoint_at", "soon")
+                .commit();
+        NovelViewer novel = new NovelViewer(activity);
+        java.lang.reflect.Method over18 =
+                NovelViewer.class.getDeclaredMethod("over18");
+        over18.setAccessible(true);
+        assertFalse((Boolean) over18.invoke(novel));
+        java.lang.reflect.Method fontSize =
+                NovelViewer.class.getDeclaredMethod("fontSize");
+        fontSize.setAccessible(true);
+        assertEquals(17f, (Float) fontSize.invoke(novel), 0.01f);
+        java.lang.reflect.Method lineSpacing =
+                NovelViewer.class
+                        .getDeclaredMethod("lineSpacing");
+        lineSpacing.setAccessible(true);
+        assertEquals(1.7f,
+                (Float) lineSpacing.invoke(novel), 0.01f);
+        assertFalse(prefs.contains("over18"));
+        assertFalse(prefs.contains("fontSize"));
+        assertFalse(prefs.contains("lineSpacing"));
+
+        // Settings button -> confirm dialog -> cleared.
+        prefs.edit().putBoolean("over18", true)
+                .putString("historyEnc", "cipher").commit();
+        java.lang.reflect.Method showSettings =
+                MainActivity.class
+                        .getDeclaredMethod("showSettings");
+        showSettings.setAccessible(true);
+        showSettings.invoke(activity);
+        shadowOf(Looper.getMainLooper()).idle();
+        TextView reset = findText(activity,
+                "XXX設定をリセット");
+        assertNotNull("xxx reset button missing", reset);
+        reset.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        android.app.AlertDialog dialog =
+                org.robolectric.shadows.ShadowAlertDialog
+                        .getLatestAlertDialog();
+        assertNotNull("xxx reset dialog missing", dialog);
+        dialog.getButton(
+                android.app.AlertDialog.BUTTON_POSITIVE)
+                .performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue("novel prefs not cleared",
+                prefs.getAll().isEmpty());
+    }
+
+    @Test
     public void xxxJsBridgeRoutesMangaNovelAndOrientation()
             throws Exception {
         // The web menu reaches manga / novel / orientation

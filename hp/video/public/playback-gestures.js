@@ -18,9 +18,18 @@ const MAX_BLOCKED_KEYS = 500;
 function readStoredList(key, max) {
   try {
     const parsed = JSON.parse(localStorage.getItem(key) || '[]');
-    return Array.isArray(parsed)
-      ? parsed.filter((value) => typeof value === 'string' && value).slice(-max)
-      : [];
+    if (!Array.isArray(parsed)) return [];
+    // xxx-reset-v1: drop oversized/duplicate entries so
+    // corrupt stored NG state self-heals on read.
+    const seen = new Set();
+    const values = [];
+    for (const value of parsed) {
+      if (typeof value !== 'string' || !value
+        || value.length > 2048 || seen.has(value)) continue;
+      seen.add(value);
+      values.push(value);
+    }
+    return values.slice(-max);
   } catch {
     return [];
   }

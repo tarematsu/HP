@@ -26,8 +26,11 @@ export function parsePlaybackBag(raw) {
   const remainingIds = [];
   const seen = new Set();
   for (const rawId of value.remainingIds) {
+    // xxx-reset-v1: cap count/length so a bloated or
+    // corrupt stored bag cannot wedge every open.
+    if (remainingIds.length >= 20000) break;
     const id = itemId(rawId);
-    if (!id || seen.has(id)) continue;
+    if (!id || id.length > 64 || seen.has(id)) continue;
     seen.add(id);
     remainingIds.push(id);
   }
