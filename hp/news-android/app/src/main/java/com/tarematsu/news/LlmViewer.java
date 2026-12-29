@@ -97,7 +97,7 @@ final class LlmViewer {
     // llm-del3-v1: LLM-jp / Qwen3-8B / Muse-Glimmer
     // deleted 2026-12-29; only these two remain.
     private static final String[][] MODELS = {
-            {"qwen35", "Qwen4-35B (Strata)"},
+            {"qwen35", "Qwen4-35B-A3B"},
             {"gemma4", "Gemma-4-26B-A4B Plato"},
     };
     private static final String[][] IMAGE_MODELS = {
@@ -1524,7 +1524,7 @@ final class LlmViewer {
                     : power.optString("model", "");
             String modelLabel = "gemma4".equals(m)
                     ? "Gemma-4-26B-A4B Plato" : "qwen35".equals(m)
-                    ? "Qwen4-35B (Strata)" : "comfy".equals(m)
+                    ? "Qwen4-35B-A3B" : "comfy".equals(m)
                     ? "画像生成" : "";
             long ts = power.optLong("ts", 0);
             long age = ts > 0 ? Math.max(0,

@@ -344,7 +344,7 @@ export async function receiveLocalLlm(
       : action === "llm-on" ? "LLMオン"
       : action === "llm-off" ? "LLMオフ"
       : action === "switch"
-        ? (model === "qwen35" ? "Qwen4-35B (Strata)"
+        ? (model === "qwen35" ? "Qwen4-35B-A3B"
             : "Gemma-4-26B-A4B Plato")
           + "に切り替え"
         : "電源状態を確認"
