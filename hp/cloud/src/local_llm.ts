@@ -103,6 +103,7 @@ export interface LocalLlmMessage {
   // completion tokens for the bubble-side label.
   genMs?: number;
   genTokens?: number;
+  genSteps?: number;
   text: string;
   ts: number;
   status?: "pending" | "done" | "error";
@@ -630,6 +631,11 @@ export async function receiveLocalLlmJob(
       && Number.isFinite(Number(rawStats.tokens))
     ? Math.min(100000, Math.max(0,
         Math.round(Number(rawStats.tokens)))) : 0;
+  // llm-image-nobubble-v1: image steps for step/s.
+  const genSteps = rawStats
+      && Number.isFinite(Number(rawStats.steps))
+    ? Math.min(1000, Math.max(0,
+        Math.round(Number(rawStats.steps)))) : 0;
   const error = typeof body.error === "string"
     ? sanitizeLlmError(body.error.trim()) : "";
   const power = body.power !== undefined
@@ -716,11 +722,13 @@ export async function receiveLocalLlmJob(
         id: id + ":answer",
         role: error ? "system" : "assistant",
         kind: target.kind,
-        text: text || "画像ができたよ",
+        // llm-image-nobubble-v1: no boilerplate
+        // text on image results; image alone.
+        text,
         ...(storedImageId && !error
           ? { imageId: storedImageId } : {}),
         ...(genMs > 0 && !error
-          ? { genMs, genTokens } : {}),
+          ? { genMs, genTokens, genSteps } : {}),
       });
     }
     // llm-keep-log-v1: off/restart keeps log.

@@ -467,7 +467,9 @@ describe("local llm image generation mailbox", () => {
           id: "g" + n, kind: "image", text: "p" + n,
         }), env);
         const res = await receiveLocalLlmJob(post({
-          id: "g" + n, answer: "画像ができたよ",
+          id: "g" + n, answer: "",
+          genStats: { ms: 20000, tokens: 0,
+            steps: 28 },
           image: { dataBase64: png,
             contentType: "image/png" },
           power: { pc: "on", llm: "on", detail: "",
@@ -479,13 +481,24 @@ describe("local llm image generation mailbox", () => {
       const all = await (await readLocalLlm(new Request(
         "https://example.test/v1/local-llm?after=0"),
         env)).json() as {
-          messages: Array<{ imageId?: string }>;
+          messages: Array<{ imageId?: string;
+          text?: string; genMs?: number;
+          genSteps?: number }>;
           power: { model: string } };
       const kept = all.messages
         .map(m => m.imageId).filter(Boolean);
       // llm-session-log-v2: newest 4 images are kept
       // for the session.
       expect(kept).toEqual(["g2", "g3", "g4", "g5"]);
+      // llm-image-nobubble-v1: image rows carry no
+      // boilerplate text, but do carry gen stats.
+      const imgRows = all.messages.filter(
+        m => m.imageId);
+      expect(imgRows.every(
+        m => m.text === "")).toBe(true);
+      expect(imgRows.every(
+        m => m.genMs === 20000
+          && m.genSteps === 28)).toBe(true);
       // llm-image-preset-v1: image model name id
       // reaches the app status line.
       expect(all.power.model).toBe("cyberrealistic");

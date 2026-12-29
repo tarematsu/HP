@@ -2607,6 +2607,12 @@ final class LlmViewer {
             }
             boolean pending = mine && "pending".equals(
                     m.optString("status", ""));
+            // llm-image-nobubble-v1: image result rows
+            // show the image alone, no bubble and no
+            // 「画像ができたよ」 text (old rows too).
+            boolean imageResult = !mine && !system
+                    && "image".equals(
+                        m.optString("kind", ""));
             TextView bubble = tv(text, system ? 12 : 15,
                     system ? GRAY : INK, false);
             bubble.setBackground(rounded(
@@ -2695,7 +2701,7 @@ final class LlmViewer {
                     && m.optBoolean("hasAttach")) {
                 bubble.setText("画像添付\n" + text);
             }
-            row.addView(bubble, lp);
+            if (!imageResult) row.addView(bubble, lp);
             // llm-speed-bubble-v1: generation time /
             // speed right of the assistant bubble,
             // bottom aligned like the sending label.
@@ -2703,11 +2709,20 @@ final class LlmViewer {
             if (speedLabel) {
                 long genTokens = m.optLong(
                         "genTokens", 0);
-                String label = "思考"
+                long genSteps = m.optLong(
+                        "genSteps", 0);
+                String label = (imageResult
+                        ? "生成" : "思考")
                         + String.format(
                             java.util.Locale.US, "%.1f",
                             genMs / 1000.0) + "秒";
-                if (genTokens > 0) {
+                if (imageResult && genSteps > 0) {
+                    label += "\n" + String.format(
+                            java.util.Locale.US, "%.2f",
+                            genSteps * 1000.0 / genMs)
+                            + " step/s";
+                } else if (!imageResult
+                        && genTokens > 0) {
                     label += "\n" + Math.round(
                             genTokens * 1000.0 / genMs)
                             + " tok/s";
