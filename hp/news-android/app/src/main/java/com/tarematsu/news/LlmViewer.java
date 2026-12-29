@@ -82,6 +82,7 @@ final class LlmViewer {
     private TextView qwenChip;
     private TextView llmjpChip;
     private TextView qwen35Chip;
+    private TextView glimmerChip;
 
     // Realtime status only while this tab is open:
     // poll 1.5s + watch heartbeat 15s, both stop in
@@ -165,12 +166,18 @@ final class LlmViewer {
         qwenChip = modelChip("Qwen3-8B", "qwen");
         llmjpChip = modelChip("LLM-jp", "llm-jp");
         qwen35Chip = modelChip("Qwen4-35B (Strata)", "qwen35");
+        glimmerChip = modelChip("Muse-Glimmer-30B (8GB)", "glimmer");
         modelRow.addView(qwenChip, weight());
         modelRow.addView(spacer());
         modelRow.addView(llmjpChip, weight());
         modelRow.addView(spacer());
         modelRow.addView(qwen35Chip, weight());
+        LinearLayout modelRow2 = new LinearLayout(activity);
+        modelRow2.setOrientation(LinearLayout.HORIZONTAL);
+        modelRow2.setPadding(dp(16), 0, dp(16), dp(8));
+        modelRow2.addView(glimmerChip, weight());
         root.addView(modelRow);
+        root.addView(modelRow2);
         renderModelChips();
 
         scroll = new ScrollView(activity);
@@ -325,6 +332,9 @@ final class LlmViewer {
                 "llm-jp".equals(model) ? BLUE_DARK : BG2, 14));
         if (qwen35Chip != null) qwen35Chip.setBackground(
                 rounded("qwen35".equals(model)
+                        ? BLUE_DARK : BG2, 14));
+        if (glimmerChip != null) glimmerChip.setBackground(
+                rounded("glimmer".equals(model)
                         ? BLUE_DARK : BG2, 14));
     }
 
@@ -527,7 +537,8 @@ final class LlmViewer {
             }
             String m = power.optString("model", "");
             String modelLabel = "llm-jp".equals(m)
-                    ? "LLM-jp" : "qwen35".equals(m)
+                    ? "LLM-jp" : "glimmer".equals(m)
+                    ? "Muse-Glimmer-30B (8GB)" : "qwen35".equals(m)
                     ? "Qwen4-35B (Strata)" : "qwen".equals(m)
                     ? "Qwen3-8B" : "";
             long ts = power.optLong("ts", 0);
