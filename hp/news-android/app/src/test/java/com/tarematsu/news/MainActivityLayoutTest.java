@@ -529,6 +529,42 @@ public class MainActivityLayoutTest {
 
 
     @Test
+    public void llmTabKeepsInputFocusAcrossPolls()
+            throws Exception {
+        // 2026-12-29 report: keyboard kept flipping to
+        // alphabetic in the LLM tab. Cause was the 1.5s
+        // poll render stealing input focus (fullScroll
+        // FOCUS_DOWN + focusable selectable bubbles),
+        // restarting the IME. Focus must survive polls.
+        seedCache();
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class).create().get();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        View icon = findByDescription(activity, "LLM");
+        assertNotNull("LLM tab missing", icon);
+        ((View) icon.getParent()).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        android.widget.EditText input =
+                (android.widget.EditText) findByDescription(
+                        activity, "ローカルAIにメッセージ");
+        assertNotNull("LLM input missing", input);
+        assertNotNull(input.getImeHintLocales());
+        assertEquals("ja", input.getImeHintLocales()
+                .get(0).getLanguage());
+        assertTrue(input.requestFocus());
+        assertTrue(input.hasFocus());
+        // Let several poll renders run (1.5s cadence).
+        org.robolectric.shadows.ShadowLooper
+                .idleMainLooper(5,
+                        java.util.concurrent.TimeUnit.SECONDS);
+        layout(activity);
+        assertTrue("poll render stole input focus",
+                input.hasFocus());
+    }
+
+    @Test
     public void googleAiSearchOpensInAppWebView()
             throws Exception {
         // URL contract: AI Mode (udm=50), Japanese UI; web

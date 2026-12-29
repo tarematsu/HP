@@ -1008,6 +1008,8 @@ final class NovelViewer {
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_NORMAL);
         input.setImeHintLocales(android.os.LocaleList.forLanguageTags("ja-JP"));
+        input.setImportantForAutofill(
+                android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setBackground(rounded(BG2, dp(8)));
         input.setPadding(dp(12), dp(10), dp(12), dp(10));
         row.addView(input, new LinearLayout.LayoutParams(

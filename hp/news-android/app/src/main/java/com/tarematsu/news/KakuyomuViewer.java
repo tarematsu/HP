@@ -2341,6 +2341,8 @@ final class KakuyomuViewer {
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_NORMAL);
         input.setImeHintLocales(android.os.LocaleList.forLanguageTags("ja-JP"));
+        input.setImportantForAutofill(
+                android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         input.setBackground(rounded(BG2, 20));
         input.setPadding(dp(16), dp(10), dp(16), dp(10));

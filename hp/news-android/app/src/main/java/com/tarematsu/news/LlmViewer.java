@@ -11,6 +11,8 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -75,6 +77,9 @@ final class LlmViewer {
     private EditText input;
     private boolean polling;
     private String model = "qwen";
+    private Boolean lastBusy;
+    private String lastMessagesSignature;
+    private boolean restoreFocusAfterBusy;
     private TextView qwenChip;
     private TextView llmjpChip;
 
@@ -125,6 +130,9 @@ final class LlmViewer {
 
     void show() {
         open = true;
+        lastBusy = null;
+        lastMessagesSignature = null;
+        restoreFocusAfterBusy = false;
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
@@ -193,6 +201,10 @@ final class LlmViewer {
         // Keep the IME in Japanese: without a hint locale
         // Gboard can flip this field to English on focus.
         input.setImeHintLocales(android.os.LocaleList.forLanguageTags("ja-JP"));
+        input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        input.setImportantForAutofill(
+                View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setContentDescription("ローカルAIにメッセージ");
         input.setMaxLines(4);
         bar.addView(input, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -507,17 +519,46 @@ final class LlmViewer {
                             ? " · " + age + "秒前" : ""));
         }
         boolean busy = busy();
-        if (input != null) {
-            input.setEnabled(!busy);
-            input.setAlpha(busy ? 0.45f : 1f);
-            input.setHint(busy
-                    ? "思考中…応答を待ってね"
-                    : "ローカルAIに話しかける");
+        // Touch the input only on a busy transition: poking
+        // enabled/hint on every 1.5s poll churns the IME
+        // connection and flips Japanese to alphabetic.
+        if (lastBusy == null || lastBusy != busy) {
+            if (busy && input != null && input.hasFocus()) {
+                restoreFocusAfterBusy = true;
+            }
+            if (input != null) {
+                input.setEnabled(!busy);
+                input.setAlpha(busy ? 0.45f : 1f);
+                input.setHint(busy
+                        ? "思考中…応答を待ってね"
+                        : "ローカルAIに話しかける");
+            }
+            if (sendButton != null) {
+                sendButton.setEnabled(!busy);
+                sendButton.setAlpha(busy ? 0.45f : 1f);
+            }
+            lastBusy = busy;
+            if (!busy && restoreFocusAfterBusy
+                    && input != null) {
+                restoreFocusAfterBusy = false;
+                input.requestFocus();
+                InputMethodManager imm =
+                        (InputMethodManager) activity
+                                .getSystemService(
+                                        android.content.Context
+                                                .INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.showSoftInput(input,
+                            InputMethodManager.SHOW_IMPLICIT);
+                }
+            }
         }
-        if (sendButton != null) {
-            sendButton.setEnabled(!busy);
-            sendButton.setAlpha(busy ? 0.45f : 1f);
-        }
+        // Rebuild bubbles only when messages actually
+        // change; rebuilding every poll also recreated
+        // focusable selectable views under the IME.
+        String signature = messages.toString();
+        if (signature.equals(lastMessagesSignature)) return;
+        lastMessagesSignature = signature;
         list.removeAllViews();
         if (messages.length() == 0) {
             TextView empty = tv(
@@ -549,6 +590,13 @@ final class LlmViewer {
                     system ? BG : mine ? BLUE_DARK : BG2, 16));
             bubble.setPadding(dp(12), dp(9), dp(12), dp(9));
             bubble.setTextIsSelectable(true);
+            // Selectable text is focusable in touch
+            // mode; a bubble taking focus restarts the
+            // IME and flips Japanese to alphabetic
+            // (same class as 1.8.225). Long-press
+            // selection still works without focus.
+            bubble.setFocusable(false);
+            bubble.setFocusableInTouchMode(false);
             LinearLayout.LayoutParams lp =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -559,7 +607,14 @@ final class LlmViewer {
             row.addView(bubble, lp);
             list.addView(row);
         }
-        scroll.post(() -> scroll.fullScroll(
-                View.FOCUS_DOWN));
+        // Never fullScroll(FOCUS_DOWN): it hands focus
+        // to the bottommost bubble, stealing it from the
+        // input and restarting the IME (alphabetic flip).
+        scroll.post(() -> {
+            if (scroll.getChildCount() > 0) {
+                scroll.scrollTo(0,
+                        scroll.getChildAt(0).getHeight());
+            }
+        });
     }
 }

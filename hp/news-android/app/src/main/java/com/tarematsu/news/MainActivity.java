@@ -1739,6 +1739,8 @@ public class MainActivity extends Activity {
                 | android.text.InputType
                         .TYPE_TEXT_VARIATION_NORMAL);
         input.setImeHintLocales(android.os.LocaleList.forLanguageTags("ja-JP"));
+        input.setImportantForAutofill(
+                android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setImeOptions(android.view.inputmethod
                 .EditorInfo.IME_ACTION_SEARCH);
         input.setContentDescription("AI検索の質問");
@@ -4288,6 +4290,8 @@ public class MainActivity extends Activity {
                 | android.text.InputType
                         .TYPE_TEXT_VARIATION_NORMAL);
         input.setImeHintLocales(android.os.LocaleList.forLanguageTags("ja-JP"));
+        input.setImportantForAutofill(
+                android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setImeOptions(android.view.inputmethod.EditorInfo
                 .IME_ACTION_SEARCH);
         input.setText(mailQuery);
