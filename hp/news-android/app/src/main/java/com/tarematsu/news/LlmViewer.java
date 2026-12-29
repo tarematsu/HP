@@ -182,12 +182,20 @@ final class LlmViewer {
     // kept by the mailbox) is cached so the chat
     // timeline can show it next to its bubble, not
     // only the latest one in the image panel.
+    // llm-imgfix-v1: insertion-ordered so the
+    // oldest bitmaps can be evicted (cap 6).
     private final java.util.Map<String, Bitmap>
-            receivedImages = new java.util.HashMap<>();
+            receivedImages =
+                new java.util.LinkedHashMap<>();
     private final java.util.Set<String>
             fetchingImages = new java.util.HashSet<>();
-    private final java.util.Set<String>
-            failedImages = new java.util.HashSet<>();
+    // llm-imgfix-v1: a failed fetch retries after a
+    // backoff, never blacklisted forever (one attempt
+    // during a bridge restart used to hide the image
+    // for the whole process lifetime).
+    private final java.util.Map<String, Long>
+            failedImageRetryAt =
+                new java.util.HashMap<>();
     // llm-log-transition-v1: a home-generated image
     // cannot be fetched outside (never mirrored);
     // do not retry it every poll on the same route.
@@ -1320,6 +1328,56 @@ final class LlmViewer {
         });
     }
 
+    // llm-imgfull-v1: tap a generated image for
+    // true fullscreen (immersive, tap to close).
+    private void showImageFullscreen(Bitmap bitmap) {
+        if (bitmap == null) return;
+        android.app.Dialog dialog =
+                new android.app.Dialog(activity,
+                        android.R.style
+                                .Theme_Black_NoTitleBar_Fullscreen);
+        ImageView full = new ImageView(activity);
+        full.setImageBitmap(bitmap);
+        full.setScaleType(
+                ImageView.ScaleType.FIT_CENTER);
+        full.setBackgroundColor(
+                android.graphics.Color.BLACK);
+        full.setContentDescription(
+                "全画面画像（タップで閉じる）");
+        full.setOnClickListener(v -> dialog.dismiss());
+        dialog.setContentView(full,
+                new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams
+                                .MATCH_PARENT));
+        dialog.show();
+        android.view.Window window = dialog.getWindow();
+        if (window != null) {
+            window.setLayout(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT);
+            window.setBackgroundDrawable(
+                    new android.graphics.drawable
+                            .ColorDrawable(
+                                    android.graphics
+                                            .Color.BLACK));
+            window.getDecorView()
+                    .setSystemUiVisibility(
+                            android.view.View
+                                    .SYSTEM_UI_FLAG_FULLSCREEN
+                            | android.view.View
+                                    .SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | android.view.View
+                                    .SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | android.view.View
+                                    .SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | android.view.View
+                                    .SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | android.view.View
+                                    .SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        }
+    }
+
     private JSONObject latestImageMessage() {
         for (int i = messages.length() - 1; i >= 0; i--) {
             JSONObject m = messages.optJSONObject(i);
@@ -1352,7 +1410,12 @@ final class LlmViewer {
                     "_route", localMode ? "local" : "cloud");
             final String imageKey =
                     imageId + "@" + imageRoute;
-            if (failedImages.contains(imageKey)) continue;
+            Long retryAt =
+                    failedImageRetryAt.get(imageKey);
+            if (retryAt != null && System
+                    .currentTimeMillis() < retryAt) {
+                continue;
+            }
             fetchingImages.add(imageId);
             fetchingImageId = imageId;
             executor.execute(() -> {
@@ -1385,7 +1448,18 @@ final class LlmViewer {
                     }
                     handler.post(() -> {
                         fetchingImages.remove(imageId);
+                        failedImageRetryAt.remove(imageKey);
                         receivedImages.put(imageId, bitmap);
+                        // llm-imgfix-v1: cap bitmap RAM.
+                        while (receivedImages.size() > 6) {
+                            String eldest = receivedImages
+                                    .keySet().iterator()
+                                    .next();
+                            if (eldest.equals(imageId)) {
+                                break;
+                            }
+                            receivedImages.remove(eldest);
+                        }
                         // Latest image still drives the
                         // image-mode panel.
                         JSONObject latest =
@@ -1399,13 +1473,16 @@ final class LlmViewer {
                                         render();
                     });
                 } catch (Exception e) {
-                    // Keep showing what we have; retry
-                    // only after a route switch / new
-                    // image (failed key includes route).
+                    // llm-imgfix-v1: retry in 15s (the
+                    // 1.5s poll re-runs maybeFetchImage);
+                    // force-refresh clears the backoff.
                     handler.post(() -> {
                         fetchingImages.remove(imageId);
-                        failedImages.add(imageKey);
+                        failedImageRetryAt.put(imageKey,
+                                System.currentTimeMillis()
+                                        + 15_000);
                         failedImageKey = imageKey;
+                        render();
                     });
                 }
             });
@@ -1796,6 +1873,8 @@ final class LlmViewer {
         if (!open) return;
         pullRefreshing = true;
         showPullIndicator(dp(48), true);
+        // llm-imgfix-v1
+        failedImageRetryAt.clear();
         LocalDirect.markUp();
         postWatch();
         handler.removeCallbacks(poll);
@@ -2557,7 +2636,11 @@ final class LlmViewer {
                 + "|" + chatSending + "|" + chatThinking
                 // llm-attach-ui-v2: rebuild when a
                 // received image lands in the cache.
-                + "|" + receivedImages.keySet();
+                // llm-imgfix-v1: and when its fetch
+                // state flips (loading / retry line).
+                + "|" + receivedImages.keySet()
+                + "|" + fetchingImages
+                + "|" + failedImageRetryAt.keySet();
         if (signature.equals(lastMessagesSignature)) return;
         lastMessagesSignature = signature;
         list.removeAllViews();
@@ -2613,19 +2696,29 @@ final class LlmViewer {
             boolean imageResult = !mine && !system
                     && "image".equals(
                         m.optString("kind", ""));
-            TextView bubble = tv(text, system ? 12 : 15,
-                    system ? GRAY : INK, false);
-            bubble.setBackground(rounded(
-                    system ? BG : mine ? BLUE_DARK : BG2, 16));
-            bubble.setPadding(dp(12), dp(9), dp(12), dp(9));
-            bubble.setTextIsSelectable(true);
+            // llm-imgfix-v1: no bubble view at all
+            // for image results.
+            TextView bubble = imageResult ? null
+                    : tv(text, system ? 12 : 15,
+                            system ? GRAY : INK, false);
+            if (bubble != null) {
+                bubble.setBackground(rounded(
+                        system ? BG
+                                : mine ? BLUE_DARK : BG2,
+                        16));
+                bubble.setPadding(dp(12), dp(9),
+                        dp(12), dp(9));
+                bubble.setTextIsSelectable(true);
+            }
             // Selectable text is focusable in touch
             // mode; a bubble taking focus restarts the
             // IME and flips Japanese to alphabetic
             // (same class as 1.8.225). Long-press
             // selection still works without focus.
-            bubble.setFocusable(false);
-            bubble.setFocusableInTouchMode(false);
+            if (bubble != null) {
+                bubble.setFocusable(false);
+                bubble.setFocusableInTouchMode(false);
+            }
             LinearLayout.LayoutParams lp =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -2648,7 +2741,7 @@ final class LlmViewer {
             else if (!system && !speedLabel) {
                 lp.rightMargin = dp(48);
             }
-            if (speedLabel) {
+            if (speedLabel && bubble != null) {
                 int screenW = activity.getResources()
                         .getDisplayMetrics().widthPixels;
                 bubble.setMaxWidth(Math.max(dp(160),
@@ -2687,21 +2780,63 @@ final class LlmViewer {
                         ImageView.ScaleType.FIT_CENTER);
                 iv.setAdjustViewBounds(true);
                 iv.setContentDescription(mine
-                        ? "添付した画像" : "受信した画像");
+                        ? "添付した画像"
+                        : "受信した画像（タップで全画面）");
+                // llm-imgfull-v1: tap = fullscreen.
+                iv.setOnClickListener(v ->
+                        showImageFullscreen(shown));
+                // llm-imgfull-v1: generated image
+                // fills most of the chat width (gen
+                // time label tight beside it).
+                int imgW = mine ? dp(120) : Math.max(
+                        dp(240), activity.getResources()
+                                .getDisplayMetrics()
+                                .widthPixels - dp(96));
                 LinearLayout.LayoutParams ilp =
                         new LinearLayout.LayoutParams(
-                                dp(mine ? 120 : 180),
+                                imgW,
                                 ViewGroup.LayoutParams
                                         .WRAP_CONTENT);
                 ilp.topMargin = dp(6);
-                ilp.rightMargin = dp(6);
+                // llm-imgfix-v1: gen time sits right
+                // against the image.
+                ilp.rightMargin = dp(mine ? 6 : 0);
                 ilp.gravity = Gravity.BOTTOM;
                 row.addView(iv, ilp);
             } else if (mine
                     && m.optBoolean("hasAttach")) {
                 bubble.setText("画像添付\n" + text);
             }
-            if (!imageResult) row.addView(bubble, lp);
+            // llm-imgfix-v1: image results have no
+            // bubble at all (no blank bubble beside
+            // the image); while the bitmap is still
+            // loading / retrying, a compact plain
+            // line stands in, tap retries at once.
+            if (imageResult && shown == null) {
+                boolean failed = failedImageRetryAt
+                        .keySet().stream().anyMatch(k -> k
+                            .startsWith(m.optString(
+                                    "imageId", "") + "@"));
+                TextView loading = tv(failed
+                        ? "画像を取得できなかったよ"
+                                + "（タップで再試行）"
+                        : "画像を読み込み中…",
+                        12, GRAY, false);
+                loading.setPadding(0, dp(6), 0, 0);
+                loading.setOnClickListener(v -> {
+                    failedImageRetryAt.keySet()
+                            .removeIf(k -> k.startsWith(
+                                    m.optString(
+                                            "imageId", "")
+                                            + "@"));
+                    lastMessagesSignature = null;
+                    render();
+                    maybeFetchImage();
+                });
+                row.addView(loading);
+            } else if (!imageResult) {
+                row.addView(bubble, lp);
+            }
             // llm-speed-bubble-v1: generation time /
             // speed right of the assistant bubble,
             // bottom aligned like the sending label.
@@ -2736,7 +2871,10 @@ final class LlmViewer {
                                 ViewGroup.LayoutParams
                                         .WRAP_CONTENT);
                 vlp.topMargin = dp(6);
-                vlp.leftMargin = dp(6);
+                // llm-imgfix-v1: tight against the
+                // image (was floating beside a blank
+                // bubble / wide gap).
+                vlp.leftMargin = dp(4);
                 vlp.gravity = Gravity.BOTTOM;
                 row.addView(speed, vlp);
             }
