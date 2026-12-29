@@ -70,6 +70,8 @@ final class LlmViewer {
     private ScrollView scroll;
     private TextView powerLine;
     private TextView statusLine;
+    private TextView sendButton;
+    private boolean localPending;
     private EditText input;
     private boolean polling;
     private String model = "qwen";
@@ -195,6 +197,7 @@ final class LlmViewer {
         bar.addView(input, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView send = tv("送信", 15, INK, true);
+        sendButton = send;
         send.setGravity(Gravity.CENTER);
         send.setBackground(rounded(BLUE_DARK, 18));
         send.setPadding(dp(18), dp(10), dp(18), dp(10));
@@ -282,10 +285,26 @@ final class LlmViewer {
                 "llm-jp".equals(model) ? BLUE_DARK : BG2, 14));
     }
 
+    private boolean busy() {
+        if (localPending) return true;
+        String phase = power.optString("phase", "");
+        if ("responding".equals(phase)
+                || "starting".equals(phase)) return true;
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject m = messages.optJSONObject(i);
+            if (m != null && "pending".equals(
+                    m.optString("status", ""))) return true;
+        }
+        return false;
+    }
+
     private void sendChat() {
+        if (busy()) return;
         String text = input.getText().toString().trim();
         if (text.isEmpty()) return;
         input.setText("");
+        localPending = true;
+        render();
         post("chat", text, "");
     }
 
@@ -357,6 +376,20 @@ final class LlmViewer {
                 seq = Math.max(seq, result.optLong("seq", seq));
                 JSONObject p = result.optJSONObject("power");
                 if (p != null) power = p;
+                boolean anyPending = false;
+                for (int i = 0; i < messages.length(); i++) {
+                    JSONObject m = messages.optJSONObject(i);
+                    if (m != null && "pending".equals(
+                            m.optString("status", ""))) {
+                        anyPending = true;
+                    }
+                }
+                if (!anyPending && !"responding".equals(
+                        power.optString("phase", ""))
+                        && !"starting".equals(
+                        power.optString("phase", ""))) {
+                    localPending = false;
+                }
                 handler.post(() -> {
                     if (open) render();
                 });
@@ -424,8 +457,14 @@ final class LlmViewer {
             String label;
             int color;
             switch (phase) {
-                case "responding":
-                    label = "応答中"; color = BLUE; break;
+                case "responding": {
+                    long started = power.optLong("ts", 0);
+                    long secs = started > 0 ? Math.max(0,
+                            (System.currentTimeMillis()
+                                    - started) / 1000) : 0;
+                    label = "思考中…（" + secs + "秒）";
+                    color = BLUE; break;
+                }
                 case "starting":
                     label = "起動中"; color = GREEN; break;
                 case "checking":
@@ -456,7 +495,20 @@ final class LlmViewer {
                             : " · " + modelLabel)
                     + (detail.isEmpty() ? ""
                             : "（" + detail + "）")
-                    + (age >= 0 ? " · " + age + "秒前" : ""));
+                    + (age >= 0 && !"responding".equals(phase)
+                            ? " · " + age + "秒前" : ""));
+        }
+        boolean busy = busy();
+        if (input != null) {
+            input.setEnabled(!busy);
+            input.setAlpha(busy ? 0.45f : 1f);
+            input.setHint(busy
+                    ? "思考中…応答を待ってね"
+                    : "ローカルAIに話しかける");
+        }
+        if (sendButton != null) {
+            sendButton.setEnabled(!busy);
+            sendButton.setAlpha(busy ? 0.45f : 1f);
         }
         list.removeAllViews();
         if (messages.length() == 0) {

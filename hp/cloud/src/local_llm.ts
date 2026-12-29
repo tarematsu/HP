@@ -105,9 +105,6 @@ async function load(env: Env): Promise<{
   const empty: LocalLlmState = {
     seq: 0, messages: [], power: { ...EMPTY_POWER },
     watchUntil: 0,
-    watchUntil: 0,
-    watchUntil: 0,
-    watchUntil: 0,
   };
   if (!env.DATA_BUCKET) {
     return { state: empty, etag: null, exists: false };
@@ -147,9 +144,6 @@ async function mutate<T>(
   if (!env.DATA_BUCKET) {
     const state: LocalLlmState = {
       seq: 0, messages: [], power: { ...EMPTY_POWER },
-    watchUntil: 0,
-    watchUntil: 0,
-    watchUntil: 0,
     watchUntil: 0,
     };
     return apply(state);
@@ -196,36 +190,6 @@ export async function receiveLocalLlm(
     ? body.id.slice(0, 128) : "";
   if (!id) return json({ error: "id required" },
     { status: 400 });
-  if (body.kind === "watch") {
-    // LLM tab open heartbeat (every ~15s from the app,
-    // only while the tab is showing). No message row.
-    const watchUntil = Date.now() + 35_000;
-    await mutate(env, state => {
-      state.watchUntil = Math.max(
-        state.watchUntil, watchUntil);
-    });
-    return json({ ok: true, watchUntil });
-  }
-  if (body.kind === "watch") {
-    // LLM tab open heartbeat (every ~15s from the app,
-    // only while the tab is showing). No message row.
-    const watchUntil = Date.now() + 35_000;
-    await mutate(env, state => {
-      state.watchUntil = Math.max(
-        state.watchUntil, watchUntil);
-    });
-    return json({ ok: true, watchUntil });
-  }
-  if (body.kind === "watch") {
-    // LLM tab open heartbeat (every ~15s from the app,
-    // only while the tab is showing). No message row.
-    const watchUntil = Date.now() + 35_000;
-    await mutate(env, state => {
-      state.watchUntil = Math.max(
-        state.watchUntil, watchUntil);
-    });
-    return json({ ok: true, watchUntil });
-  }
   if (body.kind === "watch") {
     // LLM tab open heartbeat (every ~15s from the app,
     // only while the tab is showing). No message row.
