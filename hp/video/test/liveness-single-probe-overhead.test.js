@@ -30,5 +30,8 @@ test('liveness probes in bounded waves and advances only after mutations succeed
   assert.match(run, /await enqueueVideoMetadataProbeTasks\(env\.DB\)/);
   assert.match(run, /applyProbeResults\(env\.DB, phase, rows, probes/);
   assert.ok(run.indexOf('await applyProbeResults') < run.indexOf('state = { ...state, baseCursorId'));
+  // Just-collected rows are probed before the cursor cycle resumes.
+  assert.ok(run.indexOf('await selectFreshRows(env.DB, remaining)')
+    < run.indexOf('while (remaining > 0'));
   assert.equal((run.match(/recordRunAndRelease\(/g) || []).length, 1);
 });

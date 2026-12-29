@@ -154,7 +154,8 @@ test('video catalog writes only new or materially changed rows', () => {
 test('modeled background D1 reads remain below ten thousand rows per day', () => {
   const deviceSpecificRows = runsPerDay(1800) * 3;
   const manifestBootstrapAndInvalidationRows = 10;
-  const livenessRows = runsPerDay(3600) * 27;
+  // 25 selected rows + state/bounds rows + empty fresh-index probe.
+  const livenessRows = runsPerDay(3600) * 28;
   const dailyFeedReconciliationRows = 4_000;
   const schedulerAndSourceRowsReserve = 1_000;
   const apiFallbackRowsReserve = 500;
@@ -165,7 +166,7 @@ test('modeled background D1 reads remain below ten thousand rows per day', () =>
     + schedulerAndSourceRowsReserve
     + apiFallbackRowsReserve;
 
-  assert.equal(modeledReads, 6_302);
+  assert.equal(modeledReads, 6_326);
   assert.ok(modeledReads < READ_TARGET);
 });
 

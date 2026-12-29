@@ -22,6 +22,18 @@ export const BASE_LIVENESS_SELECT_SQL = `SELECT video.id, video.media_url AS med
    AND video.status = 'active'
  ORDER BY video.id
  LIMIT ?`;
+// Just-collected rows have never been probed (last_checked_at IS NULL).
+// They are checked first each run, newest first, through a partial
+// index that only holds unchecked active rows.
+export const FRESH_LIVENESS_SELECT_SQL = `SELECT video.id, video.media_url AS mediaUrl,
+       video.canonical_key AS canonicalKey,
+       video.last_http_status AS lastHttpStatus,
+       video.fail_count AS failCount
+  FROM videos AS video INDEXED BY idx_videos_unchecked_id
+ WHERE video.status = 'active'
+   AND video.last_checked_at IS NULL
+ ORDER BY video.id DESC
+ LIMIT ?`;
 
 function number(value) {
   const parsed = Number(value);
@@ -97,6 +109,7 @@ export function buildLivenessStatus(state, count) {
     count: number(count),
     schedule: LIVENESS_CRON,
     batchSize: LIVENESS_BATCH_SIZE,
+    priority: 'fresh-first',
     probe: 'range-get-first-byte',
     concurrency: PROBE_CONCURRENCY,
     phase: state?.phase || BASE_PHASE,
@@ -165,6 +178,12 @@ async function transitionPhase(db, state) {
     deathUpperKey: '',
     cycle: number(state.cycle) + 1
   };
+}
+
+async function selectFreshRows(db, limit) {
+  const result = await db.prepare(FRESH_LIVENESS_SELECT_SQL)
+    .bind(limit).all();
+  return result.results || [];
 }
 
 async function selectRows(db, state, limit) {
@@ -409,6 +428,33 @@ export async function runLivenessMonitor(env) {
     let remaining = LIVENESS_BATCH_SIZE;
     let transitions = 0;
 
+    const probeAndApply = async (phase, rows) => {
+      // Probe in waves so a larger hourly batch does not raise peak
+      // parallelism (CPU / subrequest pressure stays at the old level).
+      const probes = [];
+      for (let offset = 0; offset < rows.length; offset += PROBE_CONCURRENCY) {
+        probes.push(...await Promise.all(
+          rows.slice(offset, offset + PROBE_CONCURRENCY)
+            .map(row => probeVideoUrl(row.mediaUrl))
+        ));
+      }
+      const checkedAt = new Date().toISOString();
+      const result = await applyProbeResults(env.DB, phase, rows, probes, checkedAt);
+      totals.checkedCount += rows.length;
+      totals.deadCount += result.deadCount;
+      totals.revivedCount += result.revivedCount;
+      totals.unknownCount += result.unknownCount;
+      remaining -= rows.length;
+      return result;
+    };
+
+    // Fresh-first: probe just-collected (never-checked) videos before
+    // resuming the cursor cycle, so dead-on-arrival rows leave the
+    // recent feed within an hour instead of after a full cycle.
+    const freshRows = await selectFreshRows(env.DB, remaining);
+    if (freshRows.length) await probeAndApply(BASE_PHASE, freshRows);
+    const probedFreshIds = new Set(freshRows.map(row => number(row.id)));
+
     while (remaining > 0 && transitions < 2) {
       const phaseHasSnapshot = state.phase === BASE_PHASE
         ? state.baseUpperId > 0
@@ -432,29 +478,19 @@ export async function runLivenessMonitor(env) {
       }
 
       const phase = state.phase;
-      // Probe in waves so a larger hourly batch does not raise peak
-      // parallelism (CPU / subrequest pressure stays at the old level).
-      const probes = [];
-      for (let offset = 0; offset < rows.length; offset += PROBE_CONCURRENCY) {
-        probes.push(...await Promise.all(
-          rows.slice(offset, offset + PROBE_CONCURRENCY)
-            .map(row => probeVideoUrl(row.mediaUrl))
-        ));
-      }
-      const checkedAt = new Date().toISOString();
-      const result = await applyProbeResults(env.DB, phase, rows, probes, checkedAt);
+      // Rows just probed by the fresh pass are not probed again when
+      // the cursor reaches them in the same run; the cursor still
+      // advances past them below.
+      const cycleRows = phase === BASE_PHASE
+        ? rows.filter(row => !probedFreshIds.has(number(row.id)))
+        : rows;
+      if (cycleRows.length) await probeAndApply(phase, cycleRows);
 
       // Advance only after the mutation batch succeeds. A transient D1 failure
       // must retry these rows instead of persisting a cursor past unapplied work.
       const last = rows[rows.length - 1];
       if (phase === BASE_PHASE) state = { ...state, baseCursorId: number(last.id) };
       else state = { ...state, deathCursorKey: last.canonicalKey };
-
-      totals.checkedCount += rows.length;
-      totals.deadCount += result.deadCount;
-      totals.revivedCount += result.revivedCount;
-      totals.unknownCount += result.unknownCount;
-      remaining -= rows.length;
     }
     try {
       await enqueueVideoMetadataProbeTasks(env.DB);

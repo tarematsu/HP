@@ -5,6 +5,7 @@ import {
   applyProbeResults,
   buildLivenessStatus,
   classifyProbeStatus,
+  FRESH_LIVENESS_SELECT_SQL,
   LIVENESS_BATCH_SIZE,
   probeVideoUrl,
   recordRunAndRelease,
@@ -89,7 +90,15 @@ test('liveness status is built from the shared state row and list count', () => 
   assert.equal(status.checkedTotal, 250);
   assert.equal(status.lastCheckedCount, 5);
   assert.equal(status.batchSize, 25);
+  assert.equal(status.priority, 'fresh-first');
   assert.equal(status.concurrency, 5);
+});
+
+test('fresh liveness select targets never-checked rows newest first via partial index', () => {
+  assert.match(FRESH_LIVENESS_SELECT_SQL, /INDEXED BY idx_videos_unchecked_id/);
+  assert.match(FRESH_LIVENESS_SELECT_SQL, /video\.status = 'active'/);
+  assert.match(FRESH_LIVENESS_SELECT_SQL, /video\.last_checked_at IS NULL/);
+  assert.match(FRESH_LIVENESS_SELECT_SQL, /ORDER BY video\.id DESC/);
 });
 
 test('only definitive missing responses are classified as dead', () => {
