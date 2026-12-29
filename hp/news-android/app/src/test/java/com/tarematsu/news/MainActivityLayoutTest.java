@@ -655,9 +655,8 @@ public class MainActivityLayoutTest {
         layout(activity);
         assertTrue("poll render stole input focus",
                 input.hasFocus());
-        // llm-status-single-v1: exactly one status line,
-        // directly above the input bar; pending label
-        // outside the bubble, no " …" inside it.
+        // llm-muse-layout-v1: exactly one status
+        // pill, under the avatar in the header.
         java.util.List<android.widget.TextView> statuses =
                 new java.util.ArrayList<>();
         collectStatusTexts(
@@ -665,16 +664,10 @@ public class MainActivityLayoutTest {
                 statuses);
         assertEquals("status line must be single", 1,
                 statuses.size());
-        android.view.ViewGroup rootView =
-                (android.view.ViewGroup) statuses.get(0)
-                        .getParent();
-        int statusIdx = rootView.indexOfChild(
-                statuses.get(0));
-        android.view.ViewGroup barView =
-                (android.view.ViewGroup) input.getParent();
-        assertEquals("status directly above input bar",
-                rootView.indexOfChild(barView),
-                statusIdx + 1);
+        assertNotNull("avatar name missing",
+                findText(activity, "フェリス"));
+        assertNotNull("single mode button missing",
+                findText(activity, "チャット"));
         // llm-power-toggle-v1: PC and LLM are separate
         // single toggle buttons; when on, each becomes
         // its off button.
@@ -894,23 +887,15 @@ public class MainActivityLayoutTest {
         ((View) icon.getParent()).performClick();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        TextView imageChip = findText(activity, "画像生成");
+        TextView imageChip = findText(activity, "チャット");
         assertNotNull("image mode chip missing", imageChip);
-        // llm-nolog-v1: chat/image buttons sit above the
-        // single model selection button (no chip rows).
+        // llm-muse-layout-v1: ONE header button swaps
+        // chat/image; model selector stays below.
         android.view.View selector = findByDescription(
                 activity, "モデル選択");
         assertNotNull("model selector missing", selector);
-        android.view.ViewGroup llmRoot =
-                (android.view.ViewGroup)
-                        imageChip.getParent().getParent();
-        assertTrue("mode row above model selector",
-                llmRoot.indexOfChild(
-                        (android.view.View)
-                                imageChip.getParent())
-                        < llmRoot.indexOfChild(
-                                (android.view.View)
-                                        selector.getParent()));
+        assertNotNull("single mode button reads chat",
+                findText(activity, "チャット"));
         assertTrue("selector shows current model",
                 ((TextView) selector).getText().toString()
                         .startsWith("モデル: "));
@@ -947,9 +932,11 @@ public class MainActivityLayoutTest {
                 statuses);
         assertEquals("status line must be single", 1,
                 statuses.size());
-        TextView chatChip = findText(activity, "チャット");
+        TextView chatChip = findText(activity, "画像生成");
         assertNotNull(chatChip);
         chatChip.performClick();
+        assertNotNull("mode button back to chat",
+                findText(activity, "チャット"));
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
         assertNotNull("chat input missing after return",
@@ -974,7 +961,7 @@ public class MainActivityLayoutTest {
         ((View) icon.getParent()).performClick();
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        TextView imageChip = findText(activity, "画像生成");
+        TextView imageChip = findText(activity, "チャット");
         assertNotNull(imageChip);
         imageChip.performClick();
         shadowOf(Looper.getMainLooper()).idle();

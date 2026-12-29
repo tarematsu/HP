@@ -80,7 +80,6 @@ final class LlmViewer {
     private JSONObject power = new JSONObject();
     private LinearLayout list;
     private ScrollView scroll;
-    private TextView powerLine;
     private TextView statusLine;
     private TextView sendButton;
     private boolean localPending;
@@ -139,8 +138,7 @@ final class LlmViewer {
     // llm-image-gen-v1: image generation mode state
     // (in-memory only; dropped with the tab).
     private boolean imageMode;
-    private TextView chatModeChip;
-    private TextView imageModeChip;
+    private TextView modeToggle; // llm-muse-layout-v1
     private ScrollView imageScroll;
     private LinearLayout imageBar;
     private EditText promptInput;
@@ -272,7 +270,9 @@ final class LlmViewer {
         header.setPadding(dp(10), dp(8), dp(16), dp(8));
         // Same top-left settings gear as the other tabs
         // (llm-settings-gear-v1); back returns here.
-        TextView settings = tv("⚙", 22, GRAY, false);
+        // llm-muse-layout-v1: Muse-like header.
+        TextView settings = tv("⚙", 20, INK, false);
+        settings.setBackground(rounded(BG2, 24));
         settings.setGravity(Gravity.CENTER);
         settings.setContentDescription("設定");
         settings.setOnClickListener(v ->
@@ -302,7 +302,7 @@ final class LlmViewer {
         avatar.setClipToOutline(true);
         android.widget.FrameLayout.LayoutParams alp =
                 new android.widget.FrameLayout.LayoutParams(
-                        dp(56), dp(56),
+                        dp(72), dp(72),
                         Gravity.CENTER);
         avatarBox.addView(avatar, alp);
         android.animation.ObjectAnimator breathe =
@@ -316,11 +316,32 @@ final class LlmViewer {
         breathe.setInterpolator(new android.view.animation
                 .AccelerateDecelerateInterpolator());
         breathe.start();
-        header.addView(avatarBox,
+        LinearLayout center = new LinearLayout(activity);
+        center.setOrientation(LinearLayout.VERTICAL);
+        center.setGravity(Gravity.CENTER_HORIZONTAL);
+        center.addView(avatarBox,
                 new LinearLayout.LayoutParams(
-                        0, dp(64), 1f));
-        powerLine = tv("PC … / LLM …", 12, GRAY, false);
-        header.addView(powerLine);
+                        dp(72), dp(72)));
+        TextView name = tv("フェリス", 16, INK, true);
+        name.setGravity(Gravity.CENTER);
+        center.addView(name);
+        statusLine = tv("● 確認中…", 12, GRAY, true);
+        statusLine.setGravity(Gravity.CENTER);
+        statusLine.setBackground(rounded(BG2, 14));
+        statusLine.setPadding(dp(12), dp(3),
+                dp(12), dp(3));
+        LinearLayout.LayoutParams statusLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusLp.topMargin = dp(2);
+        center.addView(statusLine, statusLp);
+        header.addView(center,
+                new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f));
+        modeToggle = modeToggleButton();
+        header.addView(modeToggle);
         root.addView(header);
         LinearLayout powerRow = new LinearLayout(activity);
         powerRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -366,9 +387,6 @@ final class LlmViewer {
         powerRow.addView(restartButton, weight());
         root.addView(powerRow);
 
-        // Chat / image-generation buttons one row up,
-        // above the model selection button.
-        buildModeRow(root);
         model = activity.getSharedPreferences(
                 "llm-tab", android.content.Context.MODE_PRIVATE)
                 .getString("model", "gemma4");
@@ -412,19 +430,14 @@ final class LlmViewer {
         buildImagePanel(root);
 
         buildAttachRow(root);
-        // llm-status-single-v1: exactly one status line,
-        // directly above the input bar.
-        statusLine = tv("● 確認中…", 13, GRAY, true);
-        statusLine.setPadding(dp(16), dp(6), dp(16), dp(2));
-        root.addView(statusLine);
 
         LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(12), dp(8), dp(12), dp(8));
-        bar.setBackgroundColor(BG2);
+        bar.setBackground(rounded(BG2, 28));
         input = new EditText(activity);
-        input.setHint("ローカルAIに話しかける");
+        input.setHint("メッセージ");
         input.setTextColor(INK);
         input.setHintTextColor(GRAY);
         input.setTextSize(15);
@@ -444,10 +457,11 @@ final class LlmViewer {
         bar.addView(attachButton());
         bar.addView(input, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView send = tv("送信", 15, INK, true);
+        TextView send = tv("↑", 18, INK, true);
+        send.setContentDescription("送信");
         sendButton = send;
         send.setGravity(Gravity.CENTER);
-        send.setBackground(rounded(BLUE_DARK, 18));
+        send.setBackground(rounded(BLUE_DARK, 22));
         send.setPadding(dp(18), dp(10), dp(18), dp(10));
         LinearLayout.LayoutParams sendLp =
                 new LinearLayout.LayoutParams(
@@ -563,15 +577,32 @@ final class LlmViewer {
     }
 
     private void renderToggles() {
+        // llm-muse-layout-v1: state lives on the
+        // operation buttons themselves (lit when on;
+        // route on the PC button), no separate line.
+        boolean pcOn = "on".equals(
+                power.optString("pc", ""));
+        boolean llmOn = "on".equals(
+                power.optString("llm", ""));
         if (pcToggle != null) {
-            pcToggle.setText("on".equals(
-                    power.optString("pc", ""))
+            pcToggle.setText(pcOn
                     ? "PC電源オフ" : "PC電源オン");
+            pcToggle.setBackground(rounded(
+                    pcOn ? BLUE_DARK : BG2, 20));
+            pcToggle.setContentDescription("PC "
+                    + powerLabel("pc") + " · "
+                    + (localMode ? "ローカル"
+                            : "クラウド"));
         }
         if (llmToggle != null) {
-            llmToggle.setText("on".equals(
-                    power.optString("llm", ""))
+            llmToggle.setText(llmOn
                     ? "LLMオフ" : "LLMオン");
+            llmToggle.setBackground(rounded(
+                    llmOn ? BLUE_DARK : BG2, 20));
+        }
+        if (restartButton != null) {
+            restartButton.setBackground(rounded(
+                    pcOn ? BG2 : BG, 20));
         }
     }
 
@@ -934,30 +965,23 @@ final class LlmViewer {
     // comes back through R2. In-memory only, no
     // notification / read-aloud, nothing in settings.
 
-    private TextView modeChip(String label, boolean image) {
-        TextView chip = tv(label, 14, INK, true);
-        chip.setGravity(Gravity.CENTER);
-        chip.setPadding(dp(8), dp(9), dp(8), dp(9));
-        chip.setFocusable(false);
-        chip.setOnClickListener(v -> {
-            if (imageMode == image) return;
-            imageMode = image;
+    // llm-muse-layout-v1: ONE button swaps
+    // chat <-> image generation (label = current).
+    private TextView modeToggleButton() {
+        TextView button = tv("チャット", 13, INK, true);
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(rounded(BG2, 20));
+        button.setPadding(dp(14), dp(10),
+                dp(14), dp(10));
+        button.setFocusable(false);
+        button.setContentDescription(
+                "チャットと画像生成を切り替え");
+        button.setOnClickListener(v -> {
+            imageMode = !imageMode;
             renderMode();
             render();
         });
-        return chip;
-    }
-
-    private void buildModeRow(LinearLayout root) {
-        LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(16), 0, dp(16), dp(8));
-        chatModeChip = modeChip("チャット", false);
-        imageModeChip = modeChip("画像生成", true);
-        row.addView(chatModeChip, weight());
-        row.addView(spacer());
-        row.addView(imageModeChip, weight());
-        root.addView(row);
+        return button;
     }
 
     private EditText imageField(String hint, String desc,
@@ -1140,11 +1164,11 @@ final class LlmViewer {
     }
 
     private void renderMode() {
-        if (chatModeChip == null) return;
-        chatModeChip.setBackground(rounded(
-                imageMode ? BG2 : BLUE_DARK, 14));
-        imageModeChip.setBackground(rounded(
-                imageMode ? BLUE_DARK : BG2, 14));
+        if (modeToggle == null) return;
+        modeToggle.setText(imageMode
+                ? "画像生成" : "チャット");
+        modeToggle.setBackground(rounded(
+                imageMode ? BLUE_DARK : BG2, 20));
         if (scroll != null) {
             scroll.setVisibility(
                     imageMode ? View.GONE : View.VISIBLE);
@@ -1153,8 +1177,7 @@ final class LlmViewer {
             imageScroll.setVisibility(
                     imageMode ? View.VISIBLE : View.GONE);
         }
-        // The chat input bar is the status line's next
-        // sibling (layout contract); hide it in place.
+        // Hide the chat input bar in image mode.
         if (input != null
                 && input.getParent() instanceof View) {
             ((View) input.getParent()).setVisibility(
@@ -1588,8 +1611,8 @@ final class LlmViewer {
     private void fetch() {
         String bearer = Pairing.bearer(activity);
         if (bearer.isEmpty()) {
-            if (powerLine != null) {
-                powerLine.setText("ペアリングが必要です");
+            if (statusLine != null) {
+                statusLine.setText("● ペアリングが必要です");
             }
             return;
         }
@@ -2237,10 +2260,6 @@ final class LlmViewer {
     private void render() {
         if (list == null) return;
         String detail = power.optString("detail", "");
-        powerLine.setText("PC " + powerLabel("pc")
-                + " / LLM " + powerLabel("llm")
-                + (localMode ? " · ローカル"
-                        : " · クラウド"));
         renderToggles();
         if (statusLine != null) {
             String phase = power.optString("phase", "");
@@ -2362,7 +2381,7 @@ final class LlmViewer {
         boolean maint = lockout();
         for (TextView v : new TextView[]{pcToggle,
                 llmToggle, restartButton, modelSelector,
-                chatModeChip, imageModeChip}) {
+                modeToggle}) {
             if (v != null) {
                 v.setEnabled(!maint);
                 v.setAlpha(maint ? 0.45f : 1f);
@@ -2401,7 +2420,7 @@ final class LlmViewer {
                         ? lockoutLabel()
                         : chatSending ? "送信中"
                         : busy ? "思考中"
-                        : "ローカルAIに話しかける");
+                        : "メッセージ");
             }
             if (sendButton != null) {
                 sendButton.setEnabled(!busy);
