@@ -221,7 +221,7 @@ export async function receiveLocalLlm(
       : action === "off" ? "PC電源オフ"
       : action === "switch"
         ? (model === "llm-jp" ? "LLM-jp"
-            : model === "qwen35" ? "Qwen35" : "Qwen")
+            : model === "qwen35" ? "Qwen4-35B (Strata)" : "Qwen")
           + "に切り替え"
         : "電源状態を確認"
     : text;

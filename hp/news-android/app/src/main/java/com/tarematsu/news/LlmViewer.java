@@ -162,9 +162,9 @@ final class LlmViewer {
         model = activity.getSharedPreferences(
                 "llm-tab", android.content.Context.MODE_PRIVATE)
                 .getString("model", "qwen");
-        qwenChip = modelChip("Qwen", "qwen");
+        qwenChip = modelChip("Qwen3-8B", "qwen");
         llmjpChip = modelChip("LLM-jp", "llm-jp");
-        qwen35Chip = modelChip("Qwen35", "qwen35");
+        qwen35Chip = modelChip("Qwen4-35B (Strata)", "qwen35");
         modelRow.addView(qwenChip, weight());
         modelRow.addView(spacer());
         modelRow.addView(llmjpChip, weight());
@@ -528,8 +528,8 @@ final class LlmViewer {
             String m = power.optString("model", "");
             String modelLabel = "llm-jp".equals(m)
                     ? "LLM-jp" : "qwen35".equals(m)
-                    ? "Qwen35" : "qwen".equals(m)
-                    ? "Qwen" : "";
+                    ? "Qwen4-35B (Strata)" : "qwen".equals(m)
+                    ? "Qwen3-8B" : "";
             long ts = power.optLong("ts", 0);
             long age = ts > 0 ? Math.max(0,
                     (System.currentTimeMillis() - ts)
