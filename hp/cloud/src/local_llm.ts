@@ -78,6 +78,20 @@ const PHASES = new Set([
   "responding", "stopping", "error", "unknown",
 ]);
 
+// llm-error-sanitize-v1: never store/show raw exception
+// text (ssh command lines, paths, addresses) in the app,
+// even if an older bridge posts it.
+const RAW_ERROR_RE =
+  /Command \[|timed out after|cannot access local variable|Traceback|\\.ps1|id_ed25519|@\d+\.\d+\.\d+\.\d+/;
+function sanitizeLlmError(raw: string): string {
+  if (!raw) return "";
+  if (RAW_ERROR_RE.test(raw)) {
+    return "うまくいかなかったよ。もう一度試して" +
+      "（詳細はブリッジのログに残したよ）";
+  }
+  return raw.slice(0, 500);
+}
+
 function sanitizePower(raw: unknown): LocalLlmPower {
   const p = (raw && typeof raw === "object")
     ? raw as Record<string, unknown> : {};
@@ -87,7 +101,7 @@ function sanitizePower(raw: unknown): LocalLlmPower {
     pc: pick(p.pc) as LocalLlmPower["pc"],
     llm: pick(p.llm) as LocalLlmPower["llm"],
     detail: typeof p.detail === "string"
-      ? p.detail.slice(0, 200) : "",
+      ? sanitizeLlmError(p.detail).slice(0, 200) : "",
     ts: typeof p.ts === "number" && p.ts > 0
       ? p.ts : Date.now(),
     phase: (typeof p.phase === "string"
@@ -312,7 +326,7 @@ export async function receiveLocalLlmJob(
   const answer = typeof body.answer === "string"
     ? body.answer.trim().slice(0, MAX_TEXT_CHARS * 2) : "";
   const error = typeof body.error === "string"
-    ? body.error.trim().slice(0, 500) : "";
+    ? sanitizeLlmError(body.error.trim()) : "";
   const power = body.power !== undefined
     ? sanitizePower(body.power) : null;
   // llm-clear-on-start-v1: a chat that auto-started

@@ -209,3 +209,32 @@ describe("local llm mailbox", () => {
         ]);
     });
 });
+
+// llm-error-sanitize-v1
+describe("local llm raw error sanitization", () => {
+  it("replaces raw ssh exception text with friendly text",
+    async () => {
+      const env = makeEnv();
+      await receiveLocalLlm(
+        post({ id: "e1", kind: "chat", text: "はろー" }),
+        env);
+      const raw = "Command ['ssh', '-i', " +
+        "'/home/felis-gadget/.ssh/id_ed25519', " +
+        "'yuuki@100.115.218.85', 'powershell -File " +
+        "E:\\\\strata\\\\felis-start.ps1'] " +
+        "timed out after 90 seconds";
+      const res = await receiveLocalLlmJob(
+        post({ id: "e1", error: raw }), env);
+      expect(res.status).toBe(200);
+      const all = await (await readLocalLlm(
+        new Request(
+          "https://example.test/v1/local-llm?after=0"),
+        env)).json() as {
+          messages: Array<{ text: string }> };
+      const shown = all.messages
+        .map(m => m.text).join("\n");
+      expect(shown).not.toContain("id_ed25519");
+      expect(shown).not.toContain("timed out");
+      expect(shown).toContain("うまくいかなかったよ");
+    });
+});
