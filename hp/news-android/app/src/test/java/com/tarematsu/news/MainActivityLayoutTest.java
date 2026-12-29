@@ -607,6 +607,69 @@ public class MainActivityLayoutTest {
                 findText(activity, "こんにちは …"));
     }
 
+
+    @Test
+    public void llmTabImageModeKeepsFocusAndStatus()
+            throws Exception {
+        // llm-image-gen-v1: image mode inside the LLM
+        // tab; prompt focus survives polls (no IME flip),
+        // status line stays single, chat returns intact.
+        seedCache();
+        MainActivity activity = Robolectric
+                .buildActivity(MainActivity.class)
+                .create().get();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        View icon = findByDescription(activity, "LLM");
+        assertNotNull("LLM tab missing", icon);
+        ((View) icon.getParent()).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        TextView imageChip = findText(activity, "画像生成");
+        assertNotNull("image mode chip missing", imageChip);
+        imageChip.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        android.widget.EditText prompt =
+                (android.widget.EditText) findByDescription(
+                        activity, "画像生成プロンプト");
+        assertNotNull("prompt field missing", prompt);
+        assertNotNull("negative field missing",
+                findByDescription(
+                        activity, "画像生成ネガティブ"));
+        assertNotNull("size chip missing",
+                findByDescription(
+                        activity, "サイズ 832x1216"));
+        assertNotNull("steps chip missing",
+                findText(activity, "28ステップ"));
+        assertNotNull("generate button missing",
+                findText(activity, "生成する"));
+        assertEquals("ja", prompt.getImeHintLocales()
+                .get(0).getLanguage());
+        assertTrue(prompt.requestFocus());
+        org.robolectric.shadows.ShadowLooper
+                .idleMainLooper(5,
+                        java.util.concurrent.TimeUnit.SECONDS);
+        layout(activity);
+        assertTrue("poll render stole prompt focus",
+                prompt.hasFocus());
+        java.util.List<android.widget.TextView> statuses =
+                new java.util.ArrayList<>();
+        collectStatusTexts(
+                activity.getWindow().getDecorView(),
+                statuses);
+        assertEquals("status line must be single", 1,
+                statuses.size());
+        TextView chatChip = findText(activity, "チャット");
+        assertNotNull(chatChip);
+        chatChip.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("chat input missing after return",
+                findByDescription(
+                        activity, "ローカルAIにメッセージ"));
+    }
+
     private void collectStatusTexts(
             android.view.View v,
             java.util.List<android.widget.TextView> out) {

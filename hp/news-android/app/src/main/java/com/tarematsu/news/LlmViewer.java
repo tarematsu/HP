@@ -2,6 +2,8 @@ package com.tarematsu.news;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -14,6 +16,7 @@ import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -26,6 +29,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -83,6 +87,26 @@ final class LlmViewer {
     private TextView llmjpChip;
     private TextView qwen35Chip;
     private TextView glimmerChip;
+    // llm-image-gen-v1: image generation mode state
+    // (in-memory only; dropped with the tab).
+    private boolean imageMode;
+    private TextView chatModeChip;
+    private TextView imageModeChip;
+    private ScrollView imageScroll;
+    private LinearLayout imageBar;
+    private EditText promptInput;
+    private EditText negativeInput;
+    private TextView[] sizeChips;
+    private TextView[] stepsChips;
+    private TextView generateButton;
+    private ImageView resultImage;
+    private TextView imageCaption;
+    private TextView imageError;
+    private String selectedSize = "1024x1024";
+    private int selectedSteps = 28;
+    private String cachedImageId;
+    private String fetchingImageId;
+    private Bitmap cachedBitmap;
 
     // Realtime status only while this tab is open:
     // poll 1.5s + watch heartbeat 15s, both stop in
@@ -179,6 +203,7 @@ final class LlmViewer {
         root.addView(modelRow);
         root.addView(modelRow2);
         renderModelChips();
+        buildModeRow(root);
 
         scroll = new ScrollView(activity);
         list = new LinearLayout(activity);
@@ -187,6 +212,7 @@ final class LlmViewer {
         scroll.addView(list);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        buildImagePanel(root);
 
         // llm-status-single-v1: exactly one status line,
         // directly above the input bar.
@@ -232,9 +258,11 @@ final class LlmViewer {
         send.setOnClickListener(v -> sendChat());
         bar.addView(send, sendLp);
         root.addView(bar);
+        buildImageBar(root);
 
         root.addView(bottomNav.get());
         activity.setContentView(root);
+        renderMode();
         render();
         fetch();
         if (!polling) {
@@ -252,6 +280,9 @@ final class LlmViewer {
         // No on-device history: drop the in-memory copy.
         messages = new JSONArray();
         seq = 0;
+        cachedImageId = null;
+        fetchingImageId = null;
+        cachedBitmap = null;
     }
 
     private LinearLayout.LayoutParams weight() {
@@ -343,6 +374,7 @@ final class LlmViewer {
         String phase = power.optString("phase", "");
         if ("responding".equals(phase)
                 || "starting".equals(phase)
+                || "generating".equals(phase)
                 || "stopping".equals(phase)) return true;
         for (int i = 0; i < messages.length(); i++) {
             JSONObject m = messages.optJSONObject(i);
@@ -360,6 +392,420 @@ final class LlmViewer {
         localPending = true;
         render();
         post("chat", text, "");
+    }
+
+
+    // ---- llm-image-gen-v1: image generation mode ----
+    // Same mailbox, kind="image": the bridge stops the
+    // LLM models, runs ComfyUI on the PC, and the PNG
+    // comes back through R2. In-memory only, no
+    // notification / read-aloud, nothing in settings.
+
+    private TextView modeChip(String label, boolean image) {
+        TextView chip = tv(label, 14, INK, true);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(8), dp(9), dp(8), dp(9));
+        chip.setFocusable(false);
+        chip.setOnClickListener(v -> {
+            if (imageMode == image) return;
+            imageMode = image;
+            renderMode();
+            render();
+        });
+        return chip;
+    }
+
+    private void buildModeRow(LinearLayout root) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(16), 0, dp(16), dp(8));
+        chatModeChip = modeChip("チャット", false);
+        imageModeChip = modeChip("画像生成", true);
+        row.addView(chatModeChip, weight());
+        row.addView(spacer());
+        row.addView(imageModeChip, weight());
+        root.addView(row);
+    }
+
+    private EditText imageField(String hint, String desc,
+                                int lines) {
+        EditText field = new EditText(activity);
+        field.setHint(hint);
+        field.setTextColor(INK);
+        field.setHintTextColor(GRAY);
+        field.setTextSize(15);
+        field.setBackground(rounded(BG2, 14));
+        field.setPadding(dp(14), dp(10), dp(14), dp(10));
+        field.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_NORMAL
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        // Same IME protection as the chat input: Japanese
+        // hint locale, no autofill, focus only on tap.
+        field.setImeHintLocales(
+                android.os.LocaleList
+                        .forLanguageTags("ja-JP"));
+        field.setImeOptions(
+                EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        field.setImportantForAutofill(
+                View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setContentDescription(desc);
+        field.setMaxLines(lines);
+        field.setMinLines(lines);
+        field.setGravity(Gravity.TOP);
+        return field;
+    }
+
+    private TextView optionChip(String label,
+                                Runnable action) {
+        TextView chip = tv(label, 13, INK, true);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(6), dp(9), dp(6), dp(9));
+        chip.setFocusable(false);
+        chip.setOnClickListener(v -> action.run());
+        return chip;
+    }
+
+    private void buildImagePanel(LinearLayout root) {
+        imageScroll = new ScrollView(activity);
+        LinearLayout panel = new LinearLayout(activity);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(16), dp(4), dp(16), dp(12));
+        promptInput = imageField(
+                "プロンプト（英語タグ推奨）",
+                "画像生成プロンプト", 3);
+        panel.addView(promptInput);
+        negativeInput = imageField(
+                "ネガティブ（任意）",
+                "画像生成ネガティブ", 2);
+        LinearLayout.LayoutParams negLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        negLp.topMargin = dp(8);
+        panel.addView(negativeInput, negLp);
+
+        LinearLayout sizeRow = new LinearLayout(activity);
+        sizeRow.setOrientation(LinearLayout.HORIZONTAL);
+        sizeRow.setPadding(0, dp(10), 0, 0);
+        String[][] sizes = {
+                {"正方形", "1024x1024"},
+                {"縦長", "832x1216"},
+                {"横長", "1216x832"}};
+        sizeChips = new TextView[sizes.length];
+        for (int i = 0; i < sizes.length; i++) {
+            String value = sizes[i][1];
+            sizeChips[i] = optionChip(
+                    sizes[i][0] + "\n" + value, () -> {
+                        selectedSize = value;
+                        renderImageChips();
+                    });
+            sizeChips[i].setContentDescription(
+                    "サイズ " + value);
+            if (i > 0) sizeRow.addView(spacer());
+            sizeRow.addView(sizeChips[i], weight());
+        }
+        panel.addView(sizeRow);
+
+        LinearLayout stepsRow = new LinearLayout(activity);
+        stepsRow.setOrientation(LinearLayout.HORIZONTAL);
+        stepsRow.setPadding(0, dp(8), 0, 0);
+        int[] steps = {20, 28, 36};
+        stepsChips = new TextView[steps.length];
+        for (int i = 0; i < steps.length; i++) {
+            int value = steps[i];
+            stepsChips[i] = optionChip(
+                    value + "ステップ", () -> {
+                        selectedSteps = value;
+                        renderImageChips();
+                    });
+            if (i > 0) stepsRow.addView(spacer());
+            stepsRow.addView(stepsChips[i], weight());
+        }
+        panel.addView(stepsRow);
+        renderImageChips();
+
+        imageError = tv("", 13, RED, false);
+        imageError.setPadding(0, dp(10), 0, 0);
+        imageError.setVisibility(View.GONE);
+        panel.addView(imageError);
+        resultImage = new ImageView(activity);
+        resultImage.setAdjustViewBounds(true);
+        resultImage.setScaleType(
+                ImageView.ScaleType.FIT_CENTER);
+        resultImage.setBackground(rounded(BG2, 14));
+        resultImage.setContentDescription("生成した画像");
+        resultImage.setVisibility(View.GONE);
+        LinearLayout.LayoutParams imgLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        imgLp.topMargin = dp(12);
+        panel.addView(resultImage, imgLp);
+        imageCaption = tv(
+                "プロンプトを入れて生成してね。",
+                13, GRAY, false);
+        imageCaption.setPadding(0, dp(10), 0, 0);
+        panel.addView(imageCaption);
+        imageScroll.addView(panel);
+        imageScroll.setVisibility(View.GONE);
+        root.addView(imageScroll,
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        0, 1f));
+    }
+
+    private void buildImageBar(LinearLayout root) {
+        imageBar = new LinearLayout(activity);
+        imageBar.setOrientation(LinearLayout.HORIZONTAL);
+        imageBar.setPadding(dp(12), dp(8), dp(12), dp(8));
+        imageBar.setBackgroundColor(BG2);
+        generateButton = tv("生成する", 16, INK, true);
+        generateButton.setGravity(Gravity.CENTER);
+        generateButton.setBackground(rounded(BLUE_DARK, 18));
+        generateButton.setPadding(dp(18), dp(12),
+                dp(18), dp(12));
+        generateButton.setFocusable(false);
+        generateButton.setOnClickListener(v -> {
+            if (busy()) return;
+            if (promptInput.getText().toString()
+                    .trim().isEmpty()) {
+                Toast.makeText(activity,
+                        "プロンプトを入れてね",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            // Generation stops the LLM models (VRAM).
+            new AlertDialog.Builder(activity)
+                    .setMessage("LLMを止めて画像を生成する？")
+                    .setPositiveButton("生成する",
+                            (d, w) -> sendImage())
+                    .setNegativeButton("やめる", null)
+                    .show();
+        });
+        imageBar.addView(generateButton, weight());
+        imageBar.setVisibility(View.GONE);
+        root.addView(imageBar);
+    }
+
+    private void renderImageChips() {
+        String[] values = {"1024x1024", "832x1216",
+                "1216x832"};
+        if (sizeChips != null) {
+            for (int i = 0; i < sizeChips.length; i++) {
+                sizeChips[i].setBackground(rounded(
+                        values[i].equals(selectedSize)
+                                ? BLUE_DARK : BG2, 14));
+            }
+        }
+        int[] steps = {20, 28, 36};
+        if (stepsChips != null) {
+            for (int i = 0; i < stepsChips.length; i++) {
+                stepsChips[i].setBackground(rounded(
+                        steps[i] == selectedSteps
+                                ? BLUE_DARK : BG2, 14));
+            }
+        }
+    }
+
+    private void renderMode() {
+        if (chatModeChip == null) return;
+        chatModeChip.setBackground(rounded(
+                imageMode ? BG2 : BLUE_DARK, 14));
+        imageModeChip.setBackground(rounded(
+                imageMode ? BLUE_DARK : BG2, 14));
+        if (scroll != null) {
+            scroll.setVisibility(
+                    imageMode ? View.GONE : View.VISIBLE);
+        }
+        if (imageScroll != null) {
+            imageScroll.setVisibility(
+                    imageMode ? View.VISIBLE : View.GONE);
+        }
+        // The chat input bar is the status line's next
+        // sibling (layout contract); hide it in place.
+        if (input != null
+                && input.getParent() instanceof View) {
+            ((View) input.getParent()).setVisibility(
+                    imageMode ? View.GONE : View.VISIBLE);
+        }
+        if (imageBar != null) {
+            imageBar.setVisibility(
+                    imageMode ? View.VISIBLE : View.GONE);
+        }
+        updateImagePanel();
+    }
+
+    private void sendImage() {
+        if (busy()) return;
+        String prompt = promptInput.getText().toString()
+                .trim();
+        if (prompt.isEmpty()) return;
+        String negative = negativeInput.getText()
+                .toString().trim();
+        localPending = true;
+        try {
+            power.put("phase", "starting");
+            power.put("model", "comfy");
+            power.put("detail", "画像生成を起動中");
+            power.put("ts", System.currentTimeMillis());
+        } catch (Exception ignored) {
+        }
+        render();
+        String bearer = Pairing.bearer(activity);
+        if (bearer.isEmpty()) {
+            localPending = false;
+            Toast.makeText(activity,
+                    "ペアリングが必要です",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] wh = selectedSize.split("x");
+        executor.execute(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("id", "llm-"
+                        + UUID.randomUUID().toString());
+                body.put("kind", "image");
+                body.put("text", prompt);
+                body.put("negative", negative);
+                body.put("width",
+                        Integer.parseInt(wh[0]));
+                body.put("height",
+                        Integer.parseInt(wh[1]));
+                body.put("steps", selectedSteps);
+                request("POST", Routes.localLlmUrl(),
+                        bearer, body.toString());
+                handler.post(this::fetch);
+            } catch (Exception e) {
+                handler.post(() -> {
+                    localPending = false;
+                    Toast.makeText(activity,
+                            "送信できなかったよ",
+                            Toast.LENGTH_SHORT).show();
+                    render();
+                });
+            }
+        });
+    }
+
+    private JSONObject latestImageMessage() {
+        for (int i = messages.length() - 1; i >= 0; i--) {
+            JSONObject m = messages.optJSONObject(i);
+            if (m != null && !m.optString("imageId", "")
+                    .isEmpty()) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private void updateImagePanel() {
+        if (imageCaption == null) return;
+        String caption = "プロンプトを入れて生成してね。";
+        String error = "";
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject m = messages.optJSONObject(i);
+            if (m == null) continue;
+            if ("image".equals(m.optString("kind", ""))
+                    && "user".equals(
+                            m.optString("role", ""))) {
+                caption = m.optString("text", "");
+                error = "";
+            }
+            if ("system".equals(m.optString("role", ""))) {
+                error = m.optString("text", "");
+            }
+            if (!m.optString("imageId", "").isEmpty()) {
+                error = "";
+            }
+        }
+        if (!caption.equals(imageCaption.getText()
+                .toString())) {
+            imageCaption.setText(caption);
+        }
+        if (imageError != null) {
+            if (!error.equals(imageError.getText()
+                    .toString())) {
+                imageError.setText(error);
+            }
+            imageError.setVisibility(error.isEmpty()
+                    ? View.GONE : View.VISIBLE);
+        }
+        if (resultImage != null && cachedBitmap != null) {
+            if (resultImage.getVisibility()
+                    != View.VISIBLE) {
+                resultImage.setImageBitmap(cachedBitmap);
+                resultImage.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
+    private void maybeFetchImage() {
+        JSONObject latest = latestImageMessage();
+        if (latest == null) return;
+        String imageId = latest.optString("imageId", "");
+        if (imageId.isEmpty()
+                || imageId.equals(cachedImageId)
+                || imageId.equals(fetchingImageId)) {
+            return;
+        }
+        String bearer = Pairing.bearer(activity);
+        if (bearer.isEmpty()) return;
+        fetchingImageId = imageId;
+        executor.execute(() -> {
+            try {
+                String url = Routes.localLlmUrl()
+                        + "/image?id=" + URLEncoder.encode(
+                                imageId, "UTF-8");
+                byte[] bytes = requestBytes(url, bearer);
+                Bitmap bitmap = BitmapFactory
+                        .decodeByteArray(
+                                bytes, 0, bytes.length);
+                if (bitmap == null) {
+                    throw new IllegalStateException(
+                            "decode");
+                }
+                handler.post(() -> {
+                    fetchingImageId = null;
+                    cachedImageId = imageId;
+                    cachedBitmap = bitmap;
+                    if (resultImage != null) {
+                        resultImage.setImageBitmap(bitmap);
+                        resultImage.setVisibility(
+                                View.VISIBLE);
+                    }
+                    updateImagePanel();
+                });
+            } catch (Exception e) {
+                handler.post(() -> fetchingImageId = null);
+            }
+        });
+    }
+
+    private byte[] requestBytes(String url, String bearer)
+            throws Exception {
+        HttpURLConnection conn = (HttpURLConnection)
+                new URL(url).openConnection();
+        try {
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("User-Agent",
+                    NewsStore.UA);
+            conn.setRequestProperty("Authorization",
+                    "Bearer " + bearer);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(30000);
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) {
+                throw new IllegalStateException(
+                        "HTTP " + status);
+            }
+            return NewsStore.readAll(
+                    conn.getInputStream(),
+                    16 * 1024 * 1024);
+        } finally {
+            conn.disconnect();
+        }
     }
 
     private void postWatch() {
@@ -441,11 +887,16 @@ final class LlmViewer {
                 if (!anyPending && !"responding".equals(
                         power.optString("phase", ""))
                         && !"starting".equals(
+                        power.optString("phase", ""))
+                        && !"generating".equals(
                         power.optString("phase", ""))) {
                     localPending = false;
                 }
                 handler.post(() -> {
-                    if (open) render();
+                    if (open) {
+                        render();
+                        maybeFetchImage();
+                    }
                 });
             } catch (Exception ignored) {
                 // Next poll retries; keep showing last state.
@@ -519,6 +970,14 @@ final class LlmViewer {
                     label = "思考中…（" + secs + "秒）";
                     color = BLUE; break;
                 }
+                case "generating": {
+                    long started = power.optLong("ts", 0);
+                    long secs = started > 0 ? Math.max(0,
+                            (System.currentTimeMillis()
+                                    - started) / 1000) : 0;
+                    label = "生成中…（" + secs + "秒）";
+                    color = BLUE; break;
+                }
                 case "starting":
                     label = "起動中"; color = GREEN; break;
                 case "checking":
@@ -539,7 +998,8 @@ final class LlmViewer {
             String modelLabel = "llm-jp".equals(m)
                     ? "LLM-jp" : "glimmer".equals(m)
                     ? "Muse-Glimmer-30B (8GB)" : "qwen35".equals(m)
-                    ? "Qwen4-35B (Strata)" : "qwen".equals(m)
+                    ? "Qwen4-35B (Strata)" : "comfy".equals(m)
+                    ? "画像生成" : "qwen".equals(m)
                     ? "Qwen3-8B" : "";
             long ts = power.optLong("ts", 0);
             long age = ts > 0 ? Math.max(0,
@@ -549,9 +1009,12 @@ final class LlmViewer {
             statusLine.setText("● " + label
                     + (modelLabel.isEmpty() ? ""
                             : " · " + modelLabel)
-                    + (detail.isEmpty() ? ""
+                    + (detail.isEmpty()
+                            || "生成中".equals(detail)
+                            ? ""
                             : "（" + detail + "）")
                     + (age >= 0 && !"responding".equals(phase)
+                            && !"generating".equals(phase)
                             ? " · " + age + "秒前" : ""));
         }
         boolean busy = busy();
@@ -570,6 +1033,20 @@ final class LlmViewer {
                 sendButton.setEnabled(!busy);
                 sendButton.setAlpha(busy ? 0.45f : 1f);
             }
+            // llm-image-gen-v1: same transition-only
+            // toggling for the image fields (IME churn).
+            if (generateButton != null) {
+                generateButton.setEnabled(!busy);
+                generateButton.setAlpha(busy ? 0.45f : 1f);
+            }
+            if (promptInput != null) {
+                promptInput.setEnabled(!busy);
+                promptInput.setAlpha(busy ? 0.45f : 1f);
+            }
+            if (negativeInput != null) {
+                negativeInput.setEnabled(!busy);
+                negativeInput.setAlpha(busy ? 0.45f : 1f);
+            }
             lastBusy = busy;
             // llm-no-auto-keyboard-v1: after a reply the
             // keyboard stays down; tapping input opens it.
@@ -577,11 +1054,18 @@ final class LlmViewer {
         // Rebuild bubbles only when messages actually
         // change; rebuilding every poll also recreated
         // focusable selectable views under the IME.
+        updateImagePanel();
         String signature = messages.toString();
         if (signature.equals(lastMessagesSignature)) return;
         lastMessagesSignature = signature;
         list.removeAllViews();
-        if (messages.length() == 0) {
+        int visible = 0;
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject m = messages.optJSONObject(i);
+            if (m != null && !"image".equals(
+                    m.optString("kind", ""))) visible++;
+        }
+        if (visible == 0) {
             TextView empty = tv(
                     "まだ何もないよ。話しかけてみてね。",
                     14, GRAY, false);
@@ -593,6 +1077,11 @@ final class LlmViewer {
         for (int i = 0; i < messages.length(); i++) {
             JSONObject m = messages.optJSONObject(i);
             if (m == null) continue;
+            // Image jobs live in the image mode panel,
+            // not as chat bubbles.
+            if ("image".equals(m.optString("kind", ""))) {
+                continue;
+            }
             String role = m.optString("role", "");
             boolean mine = "user".equals(role);
             boolean system = "system".equals(role);

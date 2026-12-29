@@ -26,16 +26,44 @@ import type { Env } from "./sources";
 //                              appends answer as an
 //                              assistant message; power
 //                              alone is a status heartbeat.
+//
+// llm-image-gen-v1: image generation mode. Paired phone
+// posts { id, kind:"image", text:prompt, negative?,
+// width, height, steps }; the bridge stops every LLM
+// model (VRAM exclusive), starts ComfyUI on the PC,
+// and completes the job with { id, answer, image:
+// { dataBase64, contentType } }. The PNG lands in R2
+// (local-llm/images/<id>), only the newest few are
+// kept, and the paired phone reads it back via
+// GET /v1/local-llm/image?id=<job id>. No D1, no
+// external service, no notification / read-aloud.
 
 const KEY = "local-llm/state.json";
 const MAX_MESSAGES = 200;
 const MAX_TEXT_CHARS = 8000;
+// llm-image-gen-v1: keep only the newest generated
+// images in R2; older objects are deleted and their
+// rows lose the image reference.
+const MAX_IMAGES_KEPT = 4;
+const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+const IMAGE_SIZES = new Set([
+  "1024x1024", "832x1216", "1216x832",
+  "768x1024", "1024x768",
+]);
+const imageObjectKey = (id: string) =>
+  "local-llm/images/"
+  + id.replace(/[^A-Za-z0-9:_-]/g, "_");
 
 export interface LocalLlmMessage {
   seq: number;
   id: string;
   role: "user" | "assistant" | "system";
-  kind: "chat" | "power";
+  kind: "chat" | "power" | "image";
+  negative?: string;
+  width?: number;
+  height?: number;
+  steps?: number;
+  imageId?: string;
   text: string;
   ts: number;
   status?: "pending" | "done" | "error";
@@ -45,7 +73,8 @@ export interface LocalLlmMessage {
 
 export type LocalLlmPhase =
   | "off" | "idle" | "checking" | "starting"
-  | "responding" | "stopping" | "error" | "unknown";
+  | "responding" | "generating" | "stopping"
+  | "error" | "unknown";
 
 export interface LocalLlmPower {
   pc: "on" | "off" | "unknown";
@@ -75,7 +104,8 @@ const EMPTY_POWER: LocalLlmPower = {
 
 const PHASES = new Set([
   "off", "idle", "checking", "starting",
-  "responding", "stopping", "error", "unknown",
+  "responding", "generating", "stopping",
+  "error", "unknown",
 ]);
 
 // llm-error-sanitize-v1: never store/show raw exception
@@ -110,6 +140,7 @@ function sanitizePower(raw: unknown): LocalLlmPower {
     model: p.model === "llm-jp" ? "llm-jp"
       : p.model === "glimmer" ? "glimmer"
       : p.model === "qwen35" ? "qwen35"
+      : p.model === "comfy" ? "comfy"
       : p.model === "qwen" ? "qwen" : "",
   };
 }
@@ -216,14 +247,26 @@ export async function receiveLocalLlm(
     });
     return json({ ok: true, watchUntil });
   }
-  const kind = body.kind === "power" ? "power" : "chat";
+  const kind = body.kind === "power" ? "power"
+    : body.kind === "image" ? "image" : "chat";
   const action = typeof body.action === "string"
     ? body.action : "";
   const text = typeof body.text === "string"
     ? body.text.trim().slice(0, MAX_TEXT_CHARS) : "";
-  if (kind === "chat" && !text) {
+  if (kind !== "power" && !text) {
     return json({ error: "text required" }, { status: 400 });
   }
+  // llm-image-gen-v1: validated generation parameters;
+  // anything off-list falls back to a safe SDXL size.
+  const sizeKey = `${body.width}x${body.height}`;
+  const sizeParts = IMAGE_SIZES.has(sizeKey)
+    ? sizeKey.split("x").map(Number) : [1024, 1024];
+  const imgWidth = sizeParts[0] ?? 1024;
+  const imgHeight = sizeParts[1] ?? 1024;
+  const imgSteps = Math.min(50, Math.max(10,
+    Math.round(Number(body.steps) || 28)));
+  const negative = typeof body.negative === "string"
+    ? body.negative.trim().slice(0, 2000) : "";
   if (kind === "power"
       && !["on", "off", "status", "switch"]
         .includes(action)) {
@@ -242,6 +285,7 @@ export async function receiveLocalLlm(
           + "に切り替え"
         : "電源状態を確認"
     : text;
+  const droppedImages = new Set<string>();
   const message = await mutate(env, state => {
     const existing = state.messages.find(m => m.id === id);
     if (existing) return existing;
@@ -251,14 +295,29 @@ export async function receiveLocalLlm(
     // neither the app nor the model context sees them.
     if (kind === "power"
         && (action === "on" || action === "switch")) {
+      // llm-image-gen-v1: a fresh session also drops
+      // the previous session's generated images.
+      for (const m of state.messages) {
+        if (m.imageId) droppedImages.add(m.imageId);
+      }
       state.messages = [];
     }
     return append(state, {
       id, role: "user", kind, text: label,
       status: "pending", model,
       ...(kind === "power" ? { action } : {}),
+      ...(kind === "image" ? {
+        negative, width: imgWidth, height: imgHeight,
+        steps: imgSteps,
+      } : {}),
     });
   });
+  if (env.DATA_BUCKET) {
+    for (const dropped of droppedImages) {
+      await env.DATA_BUCKET.delete(
+        imageObjectKey(dropped)).catch(() => {});
+    }
+  }
   return json({ ok: true, message });
 }
 
@@ -329,6 +388,18 @@ export async function receiveLocalLlmJob(
     ? sanitizeLlmError(body.error.trim()) : "";
   const power = body.power !== undefined
     ? sanitizePower(body.power) : null;
+  // llm-image-gen-v1: generated image upload from the
+  // bridge (base64 PNG/JPEG/WebP, size-capped).
+  const image = (body.image && typeof body.image
+      === "object")
+    ? body.image as Record<string, unknown> : null;
+  const imageB64 = image
+      && typeof image.dataBase64 === "string"
+    ? image.dataBase64 : "";
+  const imageType = image
+      && ["image/png", "image/jpeg", "image/webp"]
+        .includes(String(image.contentType))
+    ? String(image.contentType) : "image/png";
   // llm-clear-on-start-v1: a chat that auto-started
   // the LLM also begins fresh; the bridge asks to
   // delete every row except the current prompt.
@@ -339,6 +410,30 @@ export async function receiveLocalLlmJob(
     return json({ error: "id or power required" },
       { status: 400 });
   }
+  let storedImageId = "";
+  if (id && imageB64 && env.DATA_BUCKET) {
+    let bytes: Uint8Array;
+    try {
+      const binary = atob(imageB64);
+      bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+    } catch {
+      return json({ error: "bad image" },
+        { status: 400 });
+    }
+    if (!bytes.length
+        || bytes.length > MAX_IMAGE_BYTES) {
+      return json({ error: "bad image size" },
+        { status: 400 });
+    }
+    await env.DATA_BUCKET.put(imageObjectKey(id), bytes, {
+      httpMetadata: { contentType: imageType },
+    });
+    storedImageId = id;
+  }
+  const droppedImages = new Set<string>();
   const result = await mutate(env, state => {
     if (power) state.power = power;
     if (clearExceptId) {
@@ -346,6 +441,14 @@ export async function receiveLocalLlmJob(
       // after it; delete only the previous session.
       const target = state.messages.find(
         m => m.id === clearExceptId);
+      for (const m of state.messages) {
+        if (m.imageId && m.id !== clearExceptId
+            && !(target !== undefined
+              && m.status === "pending"
+              && m.seq > target.seq)) {
+          droppedImages.add(m.imageId);
+        }
+      }
       state.messages = state.messages.filter(m =>
         m.id === clearExceptId
         || (target !== undefined
@@ -360,14 +463,73 @@ export async function receiveLocalLlmJob(
     }
     target.status = error ? "error" : "done";
     const text = error || answer;
-    if (text) {
+    if (text || storedImageId) {
       append(state, {
         id: id + ":answer",
         role: error ? "system" : "assistant",
-        kind: target.kind, text,
+        kind: target.kind,
+        text: text || "画像ができたよ",
+        ...(storedImageId && !error
+          ? { imageId: storedImageId } : {}),
       });
+    }
+    // llm-image-gen-v1: retention is minimal — only
+    // the newest few generated images stay in R2.
+    const withImages = state.messages
+      .filter(m => m.imageId);
+    for (const old of withImages.slice(
+        0, Math.max(0,
+          withImages.length - MAX_IMAGES_KEPT))) {
+      droppedImages.add(old.imageId!);
+      delete old.imageId;
     }
     return { ok: true };
   });
+  if (env.DATA_BUCKET) {
+    for (const dropped of droppedImages) {
+      if (dropped !== storedImageId) {
+        await env.DATA_BUCKET.delete(
+          imageObjectKey(dropped)).catch(() => {});
+      }
+    }
+    if (!result.ok && storedImageId) {
+      await env.DATA_BUCKET.delete(
+        imageObjectKey(storedImageId)).catch(() => {});
+    }
+  }
   return json(result, { status: result.ok ? 200 : 404 });
+}
+
+/** llm-image-gen-v1: paired phone reads one generated
+ *  image by job id; only ids still referenced by the
+ *  mailbox state are served. */
+export async function readLocalLlmImage(
+  request: Request, env: Env,
+): Promise<Response> {
+  const id = new URL(request.url)
+    .searchParams.get("id") || "";
+  if (!id || !env.DATA_BUCKET) {
+    return json({ error: "not found" }, { status: 404 });
+  }
+  let state: LocalLlmState;
+  try {
+    state = (await load(env)).state;
+  } catch {
+    return json({ error: "not found" }, { status: 404 });
+  }
+  if (!state.messages.some(m => m.imageId === id)) {
+    return json({ error: "not found" }, { status: 404 });
+  }
+  const object = await env.DATA_BUCKET.get(
+    imageObjectKey(id));
+  if (!object) {
+    return json({ error: "not found" }, { status: 404 });
+  }
+  return new Response(object.body, {
+    headers: {
+      "Content-Type":
+        object.httpMetadata?.contentType || "image/png",
+      "Cache-Control": "private, no-store",
+    },
+  });
 }

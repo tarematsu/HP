@@ -42,7 +42,7 @@ import {
 import { readWeatherLatest } from "./weather_latest";
 import { readMail, receiveMail } from "./mail";
 import {
-  readLocalLlm, readLocalLlmJob,
+  readLocalLlm, readLocalLlmImage, readLocalLlmJob,
   receiveLocalLlm, receiveLocalLlmJob,
 } from "./local_llm";
 import {
@@ -506,6 +506,18 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return request.method === "POST"
       ? receiveLocalLlmJob(request, env)
       : readLocalLlmJob(env);
+  }
+
+  // llm-image-gen-v1: generated image readback,
+  // paired phone only, R2 object behind the mailbox.
+  if (path === "/v1/local-llm/image") {
+    if (request.method !== "GET") {
+      return methodNotAllowed(["GET"]);
+    }
+    if (!await authorizedPairedDevice(request, env)) {
+      return unauthorized();
+    }
+    return readLocalLlmImage(request, env);
   }
 
   if (path === "/v1/local-llm") {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  readLocalLlm, readLocalLlmJob,
+  readLocalLlm, readLocalLlmImage, readLocalLlmJob,
   receiveLocalLlm, receiveLocalLlmJob,
 } from "../src/local_llm";
 import type { Env } from "../src/sources";
@@ -236,5 +236,123 @@ describe("local llm raw error sanitization", () => {
       expect(shown).not.toContain("id_ed25519");
       expect(shown).not.toContain("timed out");
       expect(shown).toContain("うまくいかなかったよ");
+    });
+});
+
+// llm-image-gen-v1
+describe("local llm image generation mailbox", () => {
+  function makeImageEnv() {
+    const store = new Map<string, unknown>();
+    const meta = new Map<string, string>();
+    const bucket = {
+      async get(key: string) {
+        const value = store.get(key);
+        return value === undefined ? null : {
+          text: async () => value as string,
+          body: value,
+          etag: "e1",
+          httpMetadata: {
+            contentType: meta.get(key) || "image/png",
+          },
+        };
+      },
+      async put(key: string, value: unknown,
+          opts?: { httpMetadata?: {
+            contentType?: string } }) {
+        store.set(key, value);
+        if (opts?.httpMetadata?.contentType) {
+          meta.set(key, opts.httpMetadata.contentType);
+        }
+        return {};
+      },
+      async delete(key: string) {
+        store.delete(key);
+      },
+    };
+    return {
+      env: { DATA_BUCKET: bucket } as unknown as Env,
+      store,
+    };
+  }
+
+  it("queues image job with validated params", async () => {
+    const { env } = makeImageEnv();
+    const bad = await receiveLocalLlm(post({
+      id: "i0", kind: "image", text: "  ",
+    }), env);
+    expect(bad.status).toBe(400);
+    await receiveLocalLlm(post({
+      id: "i1", kind: "image", text: "1girl, smile",
+      negative: "lowres", width: 832, height: 1216,
+      steps: 99,
+    }), env);
+    await receiveLocalLlm(post({
+      id: "i2", kind: "image", text: "cat",
+      width: 9999, height: 1, steps: 1,
+    }), env);
+    const job = await (await readLocalLlmJob(env))
+      .json() as { pending: Array<Record<
+        string, unknown>>; context: unknown[] };
+    expect(job.pending[0]).toMatchObject({
+      kind: "image", text: "1girl, smile",
+      negative: "lowres", width: 832, height: 1216,
+      steps: 50,
+    });
+    // Off-list size / tiny steps fall back safely.
+    expect(job.pending[1]).toMatchObject({
+      width: 1024, height: 1024, steps: 10,
+    });
+    // Image prompts never enter the chat context.
+    expect(job.context).toEqual([]);
+  });
+
+  it("stores image, serves it, keeps only newest few",
+    async () => {
+      const { env, store } = makeImageEnv();
+      const png = Buffer.from(
+        [0x89, 0x50, 0x4e, 0x47]).toString("base64");
+      for (let n = 1; n <= 5; n++) {
+        await receiveLocalLlm(post({
+          id: "g" + n, kind: "image", text: "p" + n,
+        }), env);
+        const res = await receiveLocalLlmJob(post({
+          id: "g" + n, answer: "画像ができたよ",
+          image: { dataBase64: png,
+            contentType: "image/png" },
+          power: { pc: "on", llm: "on", detail: "",
+            ts: 1, phase: "idle", model: "comfy" },
+        }), env);
+        expect(res.status).toBe(200);
+      }
+      const all = await (await readLocalLlm(new Request(
+        "https://example.test/v1/local-llm?after=0"),
+        env)).json() as {
+          messages: Array<{ imageId?: string }>;
+          power: { model: string } };
+      const kept = all.messages
+        .map(m => m.imageId).filter(Boolean);
+      expect(kept).toEqual(["g2", "g3", "g4", "g5"]);
+      expect(all.power.model).toBe("comfy");
+      expect(store.has("local-llm/images/g1"))
+        .toBe(false);
+      expect(store.has("local-llm/images/g5"))
+        .toBe(true);
+      const ok = await readLocalLlmImage(new Request(
+        "https://example.test/v1/local-llm/image"
+        + "?id=g5"), env);
+      expect(ok.status).toBe(200);
+      expect(ok.headers.get("Content-Type"))
+        .toBe("image/png");
+      // Dropped / unknown ids are not served.
+      const gone = await readLocalLlmImage(new Request(
+        "https://example.test/v1/local-llm/image"
+        + "?id=g1"), env);
+      expect(gone.status).toBe(404);
+      // Fresh LLM start clears rows and image objects.
+      await receiveLocalLlm(post({
+        id: "p1", kind: "power", action: "on",
+      }), env);
+      expect(store.has("local-llm/images/g5"))
+        .toBe(false);
     });
 });
