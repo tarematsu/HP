@@ -122,6 +122,12 @@ export interface LocalLlmPower {
   llm: "on" | "off" | "unknown";
   detail: string;
   ts: number;
+  // llm-stabilize-v1: scene start, separate from ts
+  // publish freshness (stale-lockout expiry).
+  phaseSince: number;
+  // llm-stabilize-v1: scene start, separate from ts
+  // publish freshness (stale-lockout expiry).
+  phaseSince: number;
   // Realtime phase while the LLM tab is open:
   // 起動中/応答中/確認中(試行中)/待機中/停止中.
   phase: LocalLlmPhase;
@@ -159,6 +165,8 @@ const EMPTY_SYNC = {
 
 const EMPTY_POWER: LocalLlmPower = {
   pc: "unknown", llm: "unknown", detail: "", ts: 0,
+  phaseSince: 0,
+  phaseSince: 0,
   phase: "unknown", model: "",
 };
 
@@ -192,8 +200,14 @@ function sanitizePower(raw: unknown): LocalLlmPower {
     llm: pick(p.llm) as LocalLlmPower["llm"],
     detail: typeof p.detail === "string"
       ? sanitizeLlmError(p.detail).slice(0, 200) : "",
+    // llm-stabilize-v1: never fake freshness; a
+    // missing/future ts must read as stale, not now.
     ts: typeof p.ts === "number" && p.ts > 0
-      ? p.ts : Date.now(),
+      ? Math.min(p.ts, Date.now() + 60_000) : 0,
+    phaseSince: typeof p.phaseSince === "number"
+      && p.phaseSince > 0
+      ? Math.min(p.phaseSince, Date.now() + 60_000)
+      : 0,
     phase: (typeof p.phase === "string"
       && PHASES.has(p.phase)
       ? p.phase : "unknown") as LocalLlmPhase,

@@ -860,6 +860,52 @@ public class MainActivityLayoutTest {
             assertTrue(scene[1] + " locks model",
                     !modelSelector.isEnabled());
         }
+        // llm-stabilize-v1: a stale maintenance label
+        // (bridge dead/stuck) must not lock the app.
+        setField(viewer, "chatThinking", false);
+        setField(viewer, "localPending", false);
+        setField(viewer, "power",
+                new org.json.JSONObject()
+                        .put("pc", "on").put("llm", "off")
+                        .put("phase", "maintenance")
+                        .put("detail", "アップデート中")
+                        .put("model", "")
+                        .put("ts", System
+                                .currentTimeMillis()
+                                - 10 * 60_000));
+        setField(viewer, "lastBusyState", null);
+        render.invoke(viewer);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertTrue("stale maintenance unlocks pc",
+                ((TextView) getField(viewer,
+                        "pcToggle")).isEnabled());
+        assertTrue("stale maintenance unlocks model",
+                ((TextView) getField(viewer,
+                        "modelSelector")).isEnabled());
+        // llm-stabilize-v1: a stale maintenance label
+        // (bridge dead/stuck) must not lock the app.
+        setField(viewer, "chatThinking", false);
+        setField(viewer, "localPending", false);
+        setField(viewer, "power",
+                new org.json.JSONObject()
+                        .put("pc", "on").put("llm", "off")
+                        .put("phase", "maintenance")
+                        .put("detail", "アップデート中")
+                        .put("model", "")
+                        .put("ts", System
+                                .currentTimeMillis()
+                                - 10 * 60_000));
+        setField(viewer, "lastBusyState", null);
+        render.invoke(viewer);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertTrue("stale maintenance unlocks pc",
+                ((TextView) getField(viewer,
+                        "pcToggle")).isEnabled());
+        assertTrue("stale maintenance unlocks model",
+                ((TextView) getField(viewer,
+                        "modelSelector")).isEnabled());
         assertTrue("gen time label on screen",
                 genLabel.getWidth() > 0);
         setField(viewer, "chatThinking", false);

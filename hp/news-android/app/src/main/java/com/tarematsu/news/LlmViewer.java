@@ -204,6 +204,10 @@ final class LlmViewer {
         @Override public void run() {
             if (!open) return;
             fetch();
+            // llm-stabilize-v1: tick render so a stale
+            // lockout expires on screen even if every
+            // fetch is failing.
+            render();
             handler.postDelayed(this, 1500);
         }
     };
@@ -849,10 +853,38 @@ final class LlmViewer {
                 + " ▾");
     }
 
+    // llm-stabilize-v1: ts = publish freshness,
+    // phaseSince = scene start. A lockout label whose
+    // evidence is stale is not a lockout: maintenance/
+    // checking expire after 90s without a fresh
+    // publish (a live bridge republishes every ~1-10s
+    // while watched), an active job phase after 20min
+    // (longest generation ~5min). This is the app-side
+    // half of never freezing on アップデート中 etc.
+    private String effectivePhase() {
+        String phase = power.optString("phase", "");
+        long now = System.currentTimeMillis();
+        long ts = power.optLong("ts", 0);
+        long since = power.optLong("phaseSince", ts);
+        if (("maintenance".equals(phase)
+                || "checking".equals(phase))
+                && ts > 0 && now - ts > 90_000) {
+            return "";
+        }
+        if (("starting".equals(phase)
+                || "stopping".equals(phase)
+                || "responding".equals(phase)
+                || "generating".equals(phase))
+                && since > 0
+                && now - since > 20 * 60_000) {
+            return "";
+        }
+        return phase;
+    }
+
     // llm-maintenance-v1: tuning etc. lockout.
     private boolean maintenance() {
-        return "maintenance".equals(
-                power.optString("phase", ""));
+        return "maintenance".equals(effectivePhase());
     }
 
     // llm-lockout-v2: every inoperable scene locks
@@ -865,7 +897,7 @@ final class LlmViewer {
                 || chatSending || chatThinking) {
             return true;
         }
-        String phase = power.optString("phase", "");
+        String phase = effectivePhase();
         return "starting".equals(phase)
                 || "stopping".equals(phase)
                 || "responding".equals(phase)
@@ -877,7 +909,7 @@ final class LlmViewer {
     // 起動中/停止中 (再起動中, シャットダウン中,
     // PC起動中, アップデート中, ...).
     private String lockoutLabel() {
-        String phase = power.optString("phase", "");
+        String phase = effectivePhase();
         String detail = power.optString("detail", "");
         if ("maintenance".equals(phase)) {
             return detail.isEmpty()
@@ -906,7 +938,7 @@ final class LlmViewer {
     private boolean busy() {
         if (localPending) return true;
         if (maintenance()) return true;
-        String phase = power.optString("phase", "");
+        String phase = effectivePhase();
         if ("responding".equals(phase)
                 || "starting".equals(phase)
                 || "generating".equals(phase)
@@ -917,8 +949,16 @@ final class LlmViewer {
             // the other route completes in that mailbox
             // only; it must not block sending here. It
             // flips to done when that route is read.
+            // llm-stabilize-v1: bridge expires pending
+            // after 30min; an older row must not wedge
+            // busy() forever.
+            long rowTs = m == null ? 0
+                    : m.optLong("ts", 0);
             if (m != null && "pending".equals(
                     m.optString("status", ""))
+                    && (rowTs == 0 || System
+                        .currentTimeMillis() - rowTs
+                        < 35 * 60_000)
                     && (localMode ? "local" : "cloud")
                         .equals(m.optString(
                             "_route", "cloud"))) {
@@ -1646,6 +1686,30 @@ final class LlmViewer {
                 // pc-power-strict-v1: ignore stale
                 // snapshots (route switch / replay);
                 // bridge reconcile ts is authoritative.
+                // llm-stabilize-v1: clamp future ts so
+                // an optimistic loan never rejects the
+                // bridge's authoritative snapshot.
+                if (p != null && p.optLong("ts", 0)
+                        > System.currentTimeMillis()
+                                + 60_000) {
+                    try {
+                        p.put("ts", System
+                                .currentTimeMillis());
+                    } catch (Exception ignored2) {
+                    }
+                }
+                // llm-stabilize-v1: clamp future ts so
+                // an optimistic loan never rejects the
+                // bridge's authoritative snapshot.
+                if (p != null && p.optLong("ts", 0)
+                        > System.currentTimeMillis()
+                                + 60_000) {
+                    try {
+                        p.put("ts", System
+                                .currentTimeMillis());
+                    } catch (Exception ignored2) {
+                    }
+                }
                 if (p != null && p.optLong("ts", 0)
                         >= power.optLong("ts", 0) - 2000) {
                     power = p;
@@ -2191,7 +2255,9 @@ final class LlmViewer {
         String detail = power.optString("detail", "");
         renderToggles();
         if (statusLine != null) {
-            String phase = power.optString("phase", "");
+            // llm-stabilize-v1: stale labels render as
+            // 確認中, never as a frozen lockout scene.
+            String phase = effectivePhase();
             String label;
             int color;
             switch (phase) {
@@ -2200,7 +2266,9 @@ final class LlmViewer {
                     label = "思考中";
                     color = BLUE; break;
                 case "generating": {
-                    long started = power.optLong("ts", 0);
+                    long started = power.optLong(
+                            "phaseSince",
+                            power.optLong("ts", 0));
                     long secs = started > 0 ? Math.max(0,
                             (System.currentTimeMillis()
                                     - started) / 1000) : 0;
