@@ -728,16 +728,30 @@ public class MainActivityLayoutTest {
                 findText(activity, "送信中..."));
         assertNull("not thinking while sending",
                 findText(activity, "思考中..."));
-        // Delivered, answer pending -> 思考中...
+        // llm-bubble-label-v1: delivered （思考中） ->
+        // no bubble-side label at all.
         setField(viewer, "chatSending", false);
         setField(viewer, "chatThinking", true);
+        setField(viewer, "lastMessagesSignature", null);
         render.invoke(viewer);
         shadowOf(Looper.getMainLooper()).idle();
         layout(activity);
-        assertNotNull("thinking label outside bubble",
+        assertNull("no thinking label beside bubble",
                 findText(activity, "思考中..."));
         assertNull("not sending once delivered",
                 findText(activity, "送信中..."));
+        // PC-side chat failure reads 思考エラー.
+        msgs.put(new org.json.JSONObject()
+                .put("id", "llm-err-test")
+                .put("role", "system").put("kind", "chat")
+                .put("text", "応答がなかったよ"));
+        setField(viewer, "lastMessagesSignature", null);
+        render.invoke(viewer);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("thinking error label",
+                findText(activity,
+                        "思考エラー：応答がなかったよ"));
         setField(viewer, "chatThinking", false);
         assertNotNull("bubble text unchanged",
                 findText(activity, "こんにちは"));

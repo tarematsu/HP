@@ -326,3 +326,7 @@ echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"
 exit "$fail"
+check "llm bubble label" "llm-bubble-label-v1" LlmViewer.java present
+check "llm send error label" "送信エラー：" LlmViewer.java present
+check "llm thinking error label" "思考エラー：" LlmViewer.java present
+check "llm no thinking bubble label" "\"思考中...\"" LlmViewer.java absent

@@ -1031,7 +1031,7 @@ final class LlmViewer {
         if (bearer.isEmpty()) {
             localPending = false;
             Toast.makeText(activity,
-                    "ペアリングが必要です",
+                    "送信エラー：ペアリングが必要です",
                     Toast.LENGTH_SHORT).show();
             return;
         }
@@ -1056,7 +1056,7 @@ final class LlmViewer {
                 handler.post(() -> {
                     localPending = false;
                     Toast.makeText(activity,
-                            "送信できなかったよ",
+                            "送信エラー：送信できなかったよ",
                             Toast.LENGTH_SHORT).show();
                     render();
                 });
@@ -1287,7 +1287,7 @@ final class LlmViewer {
                 input.setText(text);
             }
             Toast.makeText(activity,
-                    "ペアリングが必要です",
+                    "送信エラー：ペアリングが必要です",
                     Toast.LENGTH_SHORT).show();
             render();
             return;
@@ -1337,7 +1337,7 @@ final class LlmViewer {
                         input.setText(text);
                     }
                     Toast.makeText(activity,
-                            "送信できなかったよ",
+                            "送信エラー：送信できなかったよ",
                             Toast.LENGTH_SHORT).show();
                     render();
                 });
@@ -1845,7 +1845,7 @@ final class LlmViewer {
                 case "stopping":
                     label = "停止中"; color = RED; break;
                 case "error":
-                    label = "エラー"; color = RED; break;
+                    label = "PC側エラー"; color = RED; break; // llm-bubble-label-v1
                 case "idle":
                     label = "待機中"; color = GREEN; break;
                 case "off":
@@ -1991,6 +1991,24 @@ final class LlmViewer {
             row.setGravity(system ? Gravity.CENTER
                     : mine ? Gravity.END : Gravity.START);
             String text = m.optString("text", "");
+            // llm-bubble-label-v1: PC-side failures are
+            // labelled by what failed, never as send errors.
+            if (system && !text.isEmpty()
+                    && !text.contains("エラー：")) {
+                String kind = m.optString("kind", "");
+                text = ("chat".equals(kind) ? "思考エラー："
+                        : "image".equals(kind) ? "生成エラー："
+                        : "PC側エラー：") + text;
+            }
+            // llm-bubble-label-v1: PC-side failures are
+            // labelled by what failed, never as send errors.
+            if (system && !text.isEmpty()
+                    && !text.contains("エラー：")) {
+                String kind = m.optString("kind", "");
+                text = ("chat".equals(kind) ? "思考エラー："
+                        : "image".equals(kind) ? "生成エラー："
+                        : "PC側エラー：") + text;
+            }
             boolean pending = mine && "pending".equals(
                     m.optString("status", ""));
             TextView bubble = tv(text, system ? 12 : 15,
@@ -2011,19 +2029,20 @@ final class LlmViewer {
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.topMargin = dp(6);
-            if (mine) lp.leftMargin = dp(48);
+            // llm-bubble-label-v1: while 送信中 the label
+            // sits attached left of the bubble, so the
+            // bubble drops its 48dp left margin.
+            boolean sendingNow = pending && chatSending
+                    && chatSendingId.equals(
+                            m.optString("id", ""));
+            if (mine && !sendingNow) lp.leftMargin = dp(48);
             else if (!system) lp.rightMargin = dp(48);
-            if (pending) {
-                // llm-send-state-v1: outside the bubble,
-                // left of it. 送信中... only while the
-                // POST is in flight; once delivered the
-                // same row reads 思考中...
-                boolean sendingNow = chatSending
-                        && chatSendingId.equals(
-                                m.optString("id", ""));
-                TextView sending = tv(
-                        sendingNow ? "送信中..."
-                                : "思考中...",
+            if (sendingNow) {
+                // llm-bubble-label-v1: 送信中... only,
+                // attached left of the bubble. Once
+                // delivered （思考中） no bubble-side
+                // label; status line carries 思考中.
+                TextView sending = tv("送信中...",
                         11, GRAY, false);
                 LinearLayout.LayoutParams slp =
                         new LinearLayout.LayoutParams(
