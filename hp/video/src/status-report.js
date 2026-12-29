@@ -72,9 +72,9 @@ async function buildStatusReport(env) {
       storedUrlLimit: null,
       deduplication: 'media-host-and-path',
       storedCountField: 'counts.totalVideos',
-      playbackFeedLimit: 2000,
+      playbackFeedLimit: 20000,
       playbackFeedCountField: 'counts.feedVideos',
-      playbackFeedLimitsByCategory: { vertical: 2000, horizontal: 2000, anime: 2000 },
+      playbackFeedLimitsByCategory: { vertical: 20000, horizontal: 20000, anime: 20000 },
       playbackFeedCountFieldsByCategory: {
         vertical: 'counts.feedVerticalVideos',
         horizontal: 'counts.feedHorizontalVideos',

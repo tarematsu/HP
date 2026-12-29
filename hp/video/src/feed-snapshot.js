@@ -307,16 +307,16 @@ async function publishCategorySnapshots(bucket, snapshot) {
   const snapshotDay = snapshot.generatedAt.slice(0, 10);
   const generatedMs = Date.parse(snapshot.generatedAt);
   for (const category of FEED_SNAPSHOT_CATEGORIES) {
-    // Each category feed caps at 2,000, newest first. Vertical and
-    // horizontal split into recent (<=7 days since first collection)
-    // and past (>7 days); anime is unchanged.
+    // Each category feed includes ALL its videos (no
+    // cap; resolution floors already narrowed it).
+    // Vertical and horizontal split into recent (<=7
+    // days since first collection) and past (>7 days);
+    // anime is unchanged. Order here is by id; playback
+    // order is a simple uniform shuffle by seed.
     const items = snapshot.items
       .filter((item) => feedSnapshotCategory(
         item.mediaUrl, item.classification, item.firstSeenAt,
         Number.isFinite(generatedMs) ? generatedMs : Date.now()) === category)
-      .sort((a, b) => (Date.parse(b.firstSeenAt) || 0) - (Date.parse(a.firstSeenAt) || 0)
-        || b.id - a.id)
-      .slice(0, 2000)
       .sort((a, b) => a.id - b.id);
     counts[category] = items.length;
     try {

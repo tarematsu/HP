@@ -40,21 +40,21 @@ function daysAgo(days) {
   return new Date(NOW - days * 24 * 60 * 60 * 1000).toISOString();
 }
 
-test('freshness buckets give newer videos stronger weights', () => {
-  assert.equal(freshnessWeight(daysAgo(1), NOW), 5);
-  assert.equal(freshnessWeight(daysAgo(7), NOW), 5);
-  assert.equal(freshnessWeight(daysAgo(8), NOW), 3);
-  assert.equal(freshnessWeight(daysAgo(30), NOW), 3);
-  assert.equal(freshnessWeight(daysAgo(31), NOW), 2);
-  assert.equal(freshnessWeight(daysAgo(90), NOW), 2);
+test('freshness weight is uniform (points abolished)', () => {
+  assert.equal(freshnessWeight(daysAgo(1), NOW), 1);
+  assert.equal(freshnessWeight(daysAgo(7), NOW), 1);
+  assert.equal(freshnessWeight(daysAgo(8), NOW), 1);
+  assert.equal(freshnessWeight(daysAgo(30), NOW), 1);
+  assert.equal(freshnessWeight(daysAgo(31), NOW), 1);
+  assert.equal(freshnessWeight(daysAgo(90), NOW), 1);
   assert.equal(freshnessWeight(daysAgo(91), NOW), 1);
   assert.equal(freshnessWeight(daysAgo(180), NOW), 1);
-  assert.equal(freshnessWeight(daysAgo(181), NOW), 0.5);
-  assert.equal(freshnessWeight(daysAgo(365), NOW), 0.5);
+  assert.equal(freshnessWeight(daysAgo(181), NOW), 1);
+  assert.equal(freshnessWeight(daysAgo(365), NOW), 1);
   assert.equal(freshnessWeight('', NOW), 1);
 });
 
-test('five-times freshness weight strongly favors new videos while old videos remain selectable', () => {
+test('uniform random: new and old videos win equally often', () => {
   let newerWins = 0;
   let olderWins = 0;
   for (let seed = 1; seed <= 10_000; seed += 1) {
@@ -63,8 +63,8 @@ test('five-times freshness weight strongly favors new videos while old videos re
     if (newer < older) newerWins += 1;
     else olderWins += 1;
   }
-  assert.ok(newerWins > 8_800, `expected strong new-video bias, got ${newerWins}`);
-  assert.ok(olderWins > 500, `expected old videos to remain selectable, got ${olderWins}`);
+  assert.ok(newerWins > 4_500 && newerWins < 5_500, `expected uniform wins, got ${newerWins}`);
+  assert.ok(olderWins > 4_500 && olderWins < 5_500, `expected uniform wins, got ${olderWins}`);
 });
 
 test('weighted paging is deterministic for a seed and has no duplicates', () => {

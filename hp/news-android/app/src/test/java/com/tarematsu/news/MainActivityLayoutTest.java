@@ -7331,7 +7331,7 @@ public class MainActivityLayoutTest {
         // novel viewer reaches every manga page back.
         for (int page = 1; page <= 4; page++) {
             if (page > 1) {
-                clickTab(player, "漫画" + page);
+                clickTab(player, "漫" + page);
                 assertEquals(page,
                         getIntField(player, "mangaPage"));
                 assertFalse(getBoolField(player, "novelOpen"));

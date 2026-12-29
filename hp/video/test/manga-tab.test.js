@@ -22,7 +22,7 @@ test('NG is leftmost; manga tabs 1/2/3/4 sit right of anime', () => { // manga4-
   for (const page of [1, 2, 3, 4]) {
     const at = html.indexOf(`data-manga="${page}"`);
     assert.ok(at > previous, `manga${page} order`);
-    assert.match(html, new RegExp(`data-manga="${page}"[^>]*>漫画${page}<`));
+    assert.match(html, new RegExp(`data-manga="${page}"[^>]*>漫${page}<`));
     previous = at;
   }
 });
@@ -107,8 +107,8 @@ test('filter menu fits narrow portrait so all manga tabs show', () => {
 test('manga pages show bottom-right tab switcher overlay', () => {
   assert.match(activity, /showMangaTabBar\(page\)/);
   // NG is hidden while on manga tabs.
-  assert.match(activity, /"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3", "漫画4"/);
-  assert.doesNotMatch(activity, /"漫画4", "NG"/);
+  assert.match(activity, /"縦", "横", "アニメ", "漫1", "漫2", "漫3", "漫4"/);
+  assert.doesNotMatch(activity, /"漫4", "NG"/);
   assert.match(activity, /Gravity\.BOTTOM \| Gravity\.END/);
   assert.match(activity, /index - 2 == currentPage/);
   // Switching manga destroys previous WebView; player tabs close manga

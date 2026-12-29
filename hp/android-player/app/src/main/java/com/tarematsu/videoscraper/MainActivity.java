@@ -306,7 +306,7 @@ public final class MainActivity extends Activity {
         bar.setBackgroundColor(0x66111111);
         int pad = dp(2);
         bar.setPadding(pad, pad, pad, pad);
-        String[] labels = {"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3", "漫画4"};
+        String[] labels = {"縦", "横", "アニメ", "漫1", "漫2", "漫3", "漫4"};
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
             TextView tab = new TextView(this);

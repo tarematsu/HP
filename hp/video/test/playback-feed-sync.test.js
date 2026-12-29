@@ -187,7 +187,7 @@ test('legacy combined rows migrate to their category period keeping rank', () =>
   assert.deepEqual(plan.stale, [{ videoId: 8, period: '24h' }]);
 });
 
-test('each category feed caps at 2000 independently', () => {
+test('each category feed includes all videos (no 2000 cap)', () => {
   const vertical = 'https://cdn.example/ext_media/1/pu/vid/720x1280/a.mp4';
   const horizontal = 'https://cdn.example/ext_media/2/pu/vid/1280x720/a.mp4';
   const desired = [];
@@ -196,8 +196,8 @@ test('each category feed caps at 2000 independently', () => {
     desired.push({ videoId: id, mediaUrl: horizontal, classification: 'anime' });
   }
   const plan = planPlaybackFeedChanges(desired, []);
-  assert.equal(plan.desiredCount, 2003);
-  assert.equal(plan.upserts.filter((row) => row.period === '24h:vertical').length, 2000);
+  assert.equal(plan.desiredCount, 2008);
+  assert.equal(plan.upserts.filter((row) => row.period === '24h:vertical').length, 2005);
   assert.equal(plan.upserts.filter((row) => row.period === '24h:anime').length, 3);
 });
 
@@ -348,7 +348,7 @@ test('coordinator merge finalize syncs incoming items only, keeping canonical ca
   assert.deepEqual(canonicalChunk.map((item) => item.key), ['new', 'old-one', 'old-two']);
 });
 
-test('merge finalize evicts the category tail beyond the 2000 cap', async () => {
+test('merge finalize keeps every category member (no tail eviction)', async () => {
   const vertical = 'https://cdn.example/ext_media/3/pu/vid/720x1280/a.mp4';
   const current = [];
   for (let id = 1; id <= 2001; id += 1) {
@@ -363,15 +363,11 @@ test('merge finalize evicts the category tail beyond the 2000 cap', async () => 
     mergeItems: [{ key: 'new' }]
   });
 
-  // Incoming enters at the head; the two tail members beyond the
-  // per-category cap are evicted, nobody else is rewritten.
-  assert.equal(count, 2000);
+  // Incoming enters at the head; all 2,001 existing
+  // members stay (no per-category cap eviction).
+  assert.equal(count, 2002);
   const writeBatch = rankingWriteBatches(db)[0];
-  assert.deepEqual(JSON.parse(writeBatch[0].args[1]), [
-    { videoId: 2000, period: '24h:vertical' },
-    { videoId: 2001, period: '24h:vertical' }
-  ]);
-  assert.deepEqual(JSON.parse(writeBatch[1].args[2]), [
+  assert.deepEqual(JSON.parse(writeBatch[0].args[2]), [
     { videoId: 9001, period: '24h:vertical', rank: 0 }
   ]);
 });
