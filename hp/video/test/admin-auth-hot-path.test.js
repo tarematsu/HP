@@ -16,7 +16,7 @@ test('admin authentication avoids repeated string and cookie-array allocation', 
 test('admin token verification does not touch D1', async () => {
   const client = await readFile(
     new URL('../public/admin-token.js', import.meta.url), 'utf8');
-  assert.match(client, /fetch\('\/api\/admin\/verify'/);
+  assert.match(client, /fetchWithTimeout\('\/api\/admin\/verify'/);
   assert.doesNotMatch(client, /status\/exclusions/);
   const verifyRoute = source.indexOf("pathname === '/api/admin/verify'");
   assert.ok(verifyRoute >= 0);
