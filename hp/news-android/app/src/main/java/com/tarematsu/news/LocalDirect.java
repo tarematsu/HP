@@ -5,6 +5,7 @@ import android.content.Context;
 import org.json.JSONObject;
 
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -76,6 +77,99 @@ final class LocalDirect {
         } catch (Exception e) {
             retryAt = System.currentTimeMillis() + 30_000;
             throw e;
+        }
+    }
+
+    // local-inbox-env-v1: inbox/env route gate +
+    // signed request with body / long-poll timeout.
+    static boolean eligible(Context context) {
+        return homeLan(context);
+    }
+
+    static void markDown() {
+        retryAt = System.currentTimeMillis() + 30_000;
+    }
+
+    static byte[] request(Context context, String method,
+            String path, byte[] body, int cap,
+            int readTimeoutMs) throws Exception {
+        String base = Routes.localDirectBase();
+        JSONObject challenge = new JSONObject(new String(
+                raw(context, base + "/v1/local-llm/challenge",
+                        null, 64 * 1024),
+                StandardCharsets.UTF_8));
+        String nonce = challenge.optString("nonce", "");
+        if (nonce.isEmpty()) {
+            throw new IllegalStateException("challenge");
+        }
+        String keyHex = Pairing.localKeyHex(context);
+        Map<String, String> headers = new HashMap<>();
+        headers.put("X-Felis-Device",
+                Pairing.deviceId(context));
+        headers.put("X-Felis-Nonce", nonce);
+        headers.put("X-Felis-Sig",
+                sign(keyHex, nonce, method, path, body));
+        Response resp = rawFull(context, base + path,
+                headers, cap, method, body, readTimeoutMs);
+        String expect = sign(keyHex, nonce,
+                String.valueOf(resp.status), path,
+                resp.bytes);
+        if (!expect.equals(resp.sig)) {
+            throw new IllegalStateException("bad sig");
+        }
+        if (resp.status < 200 || resp.status >= 300) {
+            throw new IllegalStateException(
+                    "HTTP " + resp.status);
+        }
+        return resp.bytes;
+    }
+
+    private static Response rawFull(Context context,
+            String url, Map<String, String> headers,
+            int cap, String method, byte[] body,
+            int readTimeoutMs) throws Exception {
+        android.net.Network wifi =
+                TrustedWifi.wifiNetwork(context);
+        URL target = new URL(url);
+        HttpURLConnection conn = (HttpURLConnection)
+                (wifi != null
+                        ? wifi.openConnection(target)
+                        : target.openConnection());
+        try {
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestMethod(method);
+            conn.setRequestProperty("User-Agent",
+                    NewsStore.UA);
+            conn.setConnectTimeout(1500);
+            conn.setReadTimeout(readTimeoutMs);
+            if (headers != null) {
+                for (Map.Entry<String, String> e
+                        : headers.entrySet()) {
+                    conn.setRequestProperty(e.getKey(),
+                            e.getValue());
+                }
+            }
+            if (body != null) {
+                conn.setRequestProperty("Content-Type",
+                        "application/json");
+                conn.setDoOutput(true);
+                try (OutputStream out =
+                             conn.getOutputStream()) {
+                    out.write(body);
+                }
+            }
+            Response resp = new Response();
+            resp.status = conn.getResponseCode();
+            InputStream in = resp.status >= 200
+                    && resp.status < 300
+                    ? conn.getInputStream()
+                    : conn.getErrorStream();
+            resp.bytes = in == null ? new byte[0]
+                    : NewsStore.readAll(in, cap);
+            resp.sig = conn.getHeaderField("X-Felis-Sig");
+            return resp;
+        } finally {
+            conn.disconnect();
         }
     }
 

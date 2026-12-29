@@ -45,6 +45,17 @@ final class FelisInbox {
             "lastAudioSeq";
     private static final String KEY_LAST_VOICE_SEQ =
             "lastVoiceSeq";
+    // local-inbox-env-v1: LAN mailbox cursors are a
+    // separate seq namespace from the cloud; delivered
+    // ids dedupe across routes.
+    private static final String KEY_LAST_SEQ_LOCAL =
+            "lastSeqLocal";
+    private static final String KEY_LAST_VOICE_SEQ_LOCAL =
+            "lastVoiceSeqLocal";
+    private static final String KEY_LOCAL_EPOCH =
+            "localEpoch";
+    private static final String KEY_LAST_AUDIO_LOCAL =
+            "lastAudioLocal";
     private static final String KEY_LAST_VOICE_ERROR =
             "lastVoiceError";
     private static final String TAG = "FelisInbox";
@@ -222,149 +233,205 @@ final class FelisInbox {
 
     private static void pollOnce(Context context,
             int waitSeconds) throws Exception {
-        long lastSeq = prefs(context).getLong(KEY_LAST_SEQ, -1);
+        // local-inbox-env-v1 poll: at home (trusted
+        // Wi-Fi) the tablet bridge LAN mailbox is the
+        // route; any LAN failure falls back to the
+        // cloud long-poll in the same cycle. Outside
+        // home Wi-Fi: cloud only, as before.
+        if (LocalDirect.eligible(context)) {
+            try {
+                pollOnceRouted(context, waitSeconds, true);
+                return;
+            } catch (Exception e) {
+                LocalDirect.markDown();
+            }
+        }
+        pollOnceRouted(context, waitSeconds, false);
+    }
+
+    private static void pollOnceRouted(Context context,
+            int waitSeconds, boolean local)
+            throws Exception {
+        String seqKey = local ? KEY_LAST_SEQ_LOCAL
+                : KEY_LAST_SEQ;
+        String voiceSeqKey = local
+                ? KEY_LAST_VOICE_SEQ_LOCAL
+                : KEY_LAST_VOICE_SEQ;
+        long lastSeq = prefs(context).getLong(seqKey, -1);
         long lastVoiceSeq = prefs(context).getLong(
-                KEY_LAST_VOICE_SEQ, -1);
-        String url = Routes.felisInboxUrl()
-                + "?after=" + Math.max(0, lastSeq)
+                voiceSeqKey, -1);
+        String query = "?after=" + Math.max(0, lastSeq)
                 + "&vafter=" + Math.max(0, lastVoiceSeq)
                 + "&wait=" + waitSeconds;
-        HttpURLConnection conn = (HttpURLConnection)
-                new URL(url).openConnection();
-        try {
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", NewsStore.UA);
-            conn.setRequestProperty("Authorization",
-                    "Bearer " + Pairing.bearer(context));
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(40000);
-            if (conn.getResponseCode() != 200) {
-                throw new IllegalStateException(
-                        "inbox HTTP " + conn.getResponseCode());
+        JSONObject result;
+        if (local) {
+            byte[] bytes = LocalDirect.request(context,
+                    "GET", "/v1/felis-inbox" + query, null,
+                    2 * 1024 * 1024, 40000);
+            result = new JSONObject(new String(bytes,
+                    StandardCharsets.UTF_8));
+        } else {
+            HttpURLConnection conn = (HttpURLConnection)
+                    new URL(Routes.felisInboxUrl() + query)
+                            .openConnection();
+            try {
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("User-Agent",
+                        NewsStore.UA);
+                conn.setRequestProperty("Authorization",
+                        "Bearer "
+                                + Pairing.bearer(context));
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(40000);
+                if (conn.getResponseCode() != 200) {
+                    throw new IllegalStateException(
+                            "inbox HTTP "
+                                    + conn.getResponseCode());
+                }
+                String json;
+                try (InputStream in =
+                             conn.getInputStream()) {
+                    json = new String(
+                            NewsStore.readAll(in,
+                                    2 * 1024 * 1024),
+                            StandardCharsets.UTF_8);
+                }
+                result = new JSONObject(json);
+            } finally {
+                conn.disconnect();
             }
-            String json;
-            try (InputStream in = conn.getInputStream()) {
-                json = new String(
-                        NewsStore.readAll(in, 2 * 1024 * 1024),
-                        StandardCharsets.UTF_8);
-            }
-            JSONObject result = new JSONObject(json);
-            long seq = result.optLong("seq", 0);
-            long voiceSeq = result.optLong("voiceSeq", 0);
-            if (lastSeq < 0) {
-                // First run: do not replay history.
+        }
+        long seq = result.optLong("seq", 0);
+        long voiceSeq = result.optLong("voiceSeq", 0);
+        if (local) {
+            // Bridge mailbox wiped/rebuilt: reset to the
+            // tip instead of replaying or wedging on a
+            // cursor past the end. The cloud cursor is
+            // untouched, so anything missed still lands
+            // via the cloud route.
+            String epoch = result.optString("epoch", "");
+            String known = prefs(context).getString(
+                    KEY_LOCAL_EPOCH, "");
+            if (!epoch.isEmpty() && !epoch.equals(known)) {
                 prefs(context).edit()
-                        .putLong(KEY_LAST_SEQ, seq)
-                        .putLong(KEY_LAST_VOICE_SEQ, voiceSeq)
+                        .putString(KEY_LOCAL_EPOCH, epoch)
+                        .putLong(seqKey, seq)
+                        .putLong(voiceSeqKey, voiceSeq)
                         .apply();
                 return;
             }
-            if (lastVoiceSeq < 0 && result.has("voiceSeq")) {
-                // App updated before/after the cloud voice
-                // endpoint landed: start chunk tracking at
-                // the current tip without skipping unread
-                // final messages.
-                prefs(context).edit().putLong(
-                        KEY_LAST_VOICE_SEQ, voiceSeq).apply();
-                lastVoiceSeq = voiceSeq;
+        }
+        if (lastSeq < 0) {
+            // First run: do not replay history.
+            prefs(context).edit()
+                    .putLong(seqKey, seq)
+                    .putLong(voiceSeqKey, voiceSeq)
+                    .apply();
+            return;
+        }
+        if (lastVoiceSeq < 0 && result.has("voiceSeq")) {
+            prefs(context).edit().putLong(
+                    voiceSeqKey, voiceSeq).apply();
+            lastVoiceSeq = voiceSeq;
+        }
+        // Streaming voice chunks first: sentences
+        // synthesized during generation start playing
+        // before the final text lands; the final then
+        // merges via its chunk total.
+        JSONArray voice = result.optJSONArray("voice");
+        long maxVoiceSeq = lastVoiceSeq;
+        if (voice != null) {
+            for (int i = 0; i < voice.length(); i++) {
+                JSONObject chunk = voice.optJSONObject(i);
+                if (chunk == null) continue;
+                maxVoiceSeq = Math.max(maxVoiceSeq,
+                        chunk.optLong("vseq", 0));
+                handleVoiceChunk(context, chunk, local);
             }
-            // Streaming voice chunks first (2026-12-25):
-            // sentences synthesized during generation start
-            // playing before the final text lands; the
-            // final then merges via its chunk total instead
-            // of re-reading the whole reply.
-            JSONArray voice = result.optJSONArray("voice");
-            long maxVoiceSeq = lastVoiceSeq;
-            if (voice != null) {
-                for (int i = 0; i < voice.length(); i++) {
-                    JSONObject chunk = voice.optJSONObject(i);
-                    if (chunk == null) continue;
-                    maxVoiceSeq = Math.max(maxVoiceSeq,
-                            chunk.optLong("vseq", 0));
-                    handleVoiceChunk(context, chunk);
-                }
-            }
-            if (maxVoiceSeq != lastVoiceSeq) {
-                prefs(context).edit().putLong(
-                        KEY_LAST_VOICE_SEQ, maxVoiceSeq)
-                        .apply();
-            }
-            JSONArray messages = result.optJSONArray("messages");
-            long maxSeq = lastSeq;
-            if (messages != null) {
-                for (int i = 0; i < messages.length(); i++) {
-                    JSONObject message =
-                            messages.optJSONObject(i);
-                    if (message == null) continue;
-                    maxSeq = Math.max(maxSeq,
-                            message.optLong("seq", 0));
-                    String text = message.optString("text", "");
-                    if (!text.isEmpty()) {
-                        boolean hasAudio =
-                                message.optBoolean("audio", false)
-                                        || message.optInt("audio", 0)
-                                                == 1;
-                        // audioSeq pins the audio object
-                        // key: a renotify moves seq, the
-                        // stored clip does not move.
-                        long audioSeq = hasAudio
-                                ? message.optLong("audioSeq",
-                                        message.optLong(
-                                                "seq", 0))
-                                : 0;
-                        if (audioSeq > 0) {
-                            prefs(context).edit().putLong(
-                                    KEY_LAST_AUDIO_SEQ, audioSeq)
-                                    .apply();
-                        }
-                        if (!"sakura".equals(message
-                                        .optString("speaker"))
-                                && !"alt-sakura".equals(message
-                                        .optString("speaker"))) {
-                            String mid = message.optString(
-                                    "id", "");
-                            // Renotify skips voice ONLY if
-                            // this id was actually delivered
-                            // before; a phone offline for
-                            // the original must still hear
-                            // the merged copy (2026-12-29
-                            // audit: voice vanished).
-                            if (message.optBoolean(
-                                            "renotify", false)
-                                    && seenDelivered(
-                                            context, mid)) {
-                                notifyMessage(context, text,
-                                        routeForSpeaker(
-                                                message.optString(
-                                                        "speaker")),
-                                        true, mid);
-                            } else {
-                                deliver(context, mid, text,
-                                        audioSeq,
-                                        message.optInt(
-                                                "voiceChunks",
-                                                0),
-                                        routeForSpeaker(
-                                                message.optString(
-                                                        "speaker")));
-                                markDelivered(context, mid);
-                            }
+        }
+        if (maxVoiceSeq != lastVoiceSeq) {
+            prefs(context).edit().putLong(
+                    voiceSeqKey, maxVoiceSeq).apply();
+        }
+        JSONArray messages = result.optJSONArray("messages");
+        long maxSeq = lastSeq;
+        if (messages != null) {
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject message =
+                        messages.optJSONObject(i);
+                if (message == null) continue;
+                maxSeq = Math.max(maxSeq,
+                        message.optLong("seq", 0));
+                String text = message.optString("text", "");
+                if (!text.isEmpty()) {
+                    boolean hasAudio =
+                            message.optBoolean("audio", false)
+                                    || message.optInt(
+                                            "audio", 0) == 1;
+                    long audioSeq = hasAudio
+                            ? message.optLong("audioSeq",
+                                    message.optLong(
+                                            "seq", 0))
+                            : 0;
+                    if (audioSeq > 0) {
+                        prefs(context).edit()
+                                .putLong(KEY_LAST_AUDIO_SEQ,
+                                        audioSeq)
+                                .putBoolean(
+                                        KEY_LAST_AUDIO_LOCAL,
+                                        local)
+                                .apply();
+                    }
+                    if (!"sakura".equals(message
+                                    .optString("speaker"))
+                            && !"alt-sakura".equals(message
+                                    .optString("speaker"))) {
+                        String mid = message.optString(
+                                "id", "");
+                        boolean renotify = message
+                                .optBoolean("renotify",
+                                        false);
+                        if (renotify
+                                && seenDelivered(
+                                        context, mid)) {
+                            // Renotify of a heard reply:
+                            // re-post without re-reading.
+                            notifyMessage(context, text,
+                                    routeForSpeaker(
+                                            message.optString(
+                                                    "speaker")),
+                                    true, mid);
+                        } else if (!renotify
+                                && !mid.isEmpty()
+                                && seenDelivered(
+                                        context, mid)) {
+                            // Same message already
+                            // delivered via the other
+                            // route (LAN/cloud): advance
+                            // the cursor only.
+                        } else {
+                            deliver(context, mid, text,
+                                    audioSeq,
+                                    message.optInt(
+                                            "voiceChunks", 0),
+                                    routeForSpeaker(
+                                            message.optString(
+                                                    "speaker")),
+                                    local);
+                            markDelivered(context, mid);
                         }
                     }
                 }
             }
-            if (maxSeq != lastSeq) {
-                prefs(context).edit()
-                        .putLong(KEY_LAST_SEQ, maxSeq).apply();
-            }
-        } finally {
-            conn.disconnect();
+        }
+        if (maxSeq != lastSeq) {
+            prefs(context).edit()
+                    .putLong(seqKey, maxSeq).apply();
         }
     }
 
- 
- 
- 
+
+
     /** Reply destination for a notification: Workers AI
      *  messages (irregular chatter) reply to Workers AI,
      *  everything else to the main chat (2026-12-29). */
@@ -410,12 +477,19 @@ final class FelisInbox {
     private static void deliver(Context context, String id,
             String rawText, long audioSeq, int voiceChunks) {
         deliver(context, id, rawText, audioSeq, voiceChunks,
-                "main");
+                "main", false);
     }
 
     private static void deliver(Context context, String id,
             String rawText, long audioSeq, int voiceChunks,
             String route) {
+        deliver(context, id, rawText, audioSeq, voiceChunks,
+                route, false);
+    }
+
+    private static void deliver(Context context, String id,
+            String rawText, long audioSeq, int voiceChunks,
+            String route, boolean localAudio) {
         if (isAudioOnly(rawText)) return;
         String text = displayText(rawText);
         if (text.isEmpty()) text = "新しいメッセージ";
@@ -426,7 +500,7 @@ final class FelisInbox {
             return;
         }
         if (audioSeq > 0) {
-            playAudio(context, audioSeq);
+            playAudio(context, audioSeq, false, localAudio);
         } else {
             interruptVoice();
         }
@@ -549,11 +623,27 @@ final class FelisInbox {
 
     private static void handleVoiceChunk(
             Context context, JSONObject chunk) {
+        handleVoiceChunk(context, chunk, false);
+    }
+
+    private static void handleVoiceChunk(
+            Context context, JSONObject chunk,
+            boolean localAudio) {
         String id = chunk.optString("id", "");
         int idx = chunk.optInt("idx", -1);
         String text = chunk.optString("text", "");
         if (id.isEmpty() || idx < 0 || text.isEmpty()) return;
         if (!voiceEnabled(context)) return;
+        // local-inbox-env-v1: chunks redelivered via the
+        // other route after the final already landed
+        // must not re-read the reply. A continuation of
+        // the live stream (same streamId) still plays.
+        synchronized (FelisInbox.class) {
+            if (!id.equals(streamId)
+                    && seenDelivered(context, id)) {
+                return;
+            }
+        }
         final int gen;
         synchronized (FelisInbox.class) {
             if (!id.equals(streamId)) {
@@ -579,14 +669,14 @@ final class FelisInbox {
         byte[] wav = null;
         if (hasAudio && vseq > 0) {
             wav = downloadAudio(context, "/audio?voice="
-                    + vseq, "voice=" + vseq);
+                    + vseq, "voice=" + vseq, localAudio);
             if (wav == null) {
                 try { Thread.sleep(500); }
                 catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
                 wav = downloadAudio(context, "/audio?voice="
-                        + vseq, "voice=" + vseq);
+                        + vseq, "voice=" + vseq, localAudio);
             }
         }
         Context app = context.getApplicationContext();
@@ -673,17 +763,19 @@ final class FelisInbox {
     }
 
     private static boolean playAudio(
-            Context context, long seq) {
-        return playAudio(context, seq, false);
+            Context context, long seq, boolean manual) {
+        return playAudio(context, seq, manual, false);
     }
 
     private static boolean playAudio(
-            Context context, long seq, boolean manual) {
+            Context context, long seq, boolean manual,
+            boolean localAudio) {
         // Stop the previous clip now, not after the
         // download: the new message takes over at once.
         int gen = interruptVoice();
         byte[] wav = downloadAudio(context,
-                "/audio?seq=" + seq, "seq=" + seq);
+                "/audio?seq=" + seq, "seq=" + seq,
+                localAudio);
         if (wav == null) {
             // One retry for a transient fetch failure.
             try { Thread.sleep(1000); }
@@ -691,7 +783,8 @@ final class FelisInbox {
                 Thread.currentThread().interrupt();
             }
             wav = downloadAudio(context,
-                    "/audio?seq=" + seq, "seq=" + seq);
+                    "/audio?seq=" + seq, "seq=" + seq,
+                    localAudio);
         }
         if (wav == null) {
             // Stale: a newer message already took over.
@@ -719,7 +812,24 @@ final class FelisInbox {
     }
 
     private static byte[] downloadAudio(
-            Context context, String path, String label) {
+            Context context, String path, String label,
+            boolean localAudio) {
+        // local-inbox-env-v1: a LAN seq only exists on
+        // the bridge; never cross-fetch the cloud seq
+        // namespace (wrong clip). Missing LAN audio is
+        // silence for that clip, as a failed synth is.
+        if (localAudio) {
+            try {
+                byte[] wav = LocalDirect.request(context,
+                        "GET", "/v1/felis-inbox" + path,
+                        null, 8 * 1024 * 1024, 30000);
+                return isWav(wav) ? wav : null;
+            } catch (Exception e) {
+                Log.w(TAG, "voice download " + label
+                        + " local failed: " + e);
+                return null;
+            }
+        }
         try {
             String url = Routes.felisInboxUrl() + path;
             HttpURLConnection conn = (HttpURLConnection)
@@ -931,7 +1041,12 @@ final class FelisInbox {
             if (seq <= 0) {
                 seq = prefs(app).getLong(KEY_LAST_SEQ, 0);
             }
-            if (seq > 0) playAudio(app, seq, true);
+            if (seq > 0) {
+                playAudio(app, seq, true,
+                        prefs(app).getBoolean(
+                                KEY_LAST_AUDIO_LOCAL,
+                                false));
+            }
         }, "felis-voice-test").start();
     }
 
@@ -1830,6 +1945,23 @@ final class FelisInbox {
             body.put("text", text);
             if ("workers".equals(route)) {
                 body.put("origin", "workers");
+            }
+            // local-inbox-env-v1: at home the bridge
+            // takes the reply over the LAN and store-
+            // forwards it to the same cloud reply queue
+            // (origin routing + archive unchanged, cloud
+            // dedupes by id if this ack is ever lost).
+            if (LocalDirect.eligible(context)) {
+                try {
+                    LocalDirect.request(context, "POST",
+                            "/v1/felis-inbox/reply",
+                            body.toString().getBytes(
+                                    StandardCharsets.UTF_8),
+                            64 * 1024, 8000);
+                    return "";
+                } catch (Exception e) {
+                    LocalDirect.markDown();
+                }
             }
             HttpURLConnection conn = (HttpURLConnection)
                     new URL(Routes.felisInboxUrl() + "/reply")

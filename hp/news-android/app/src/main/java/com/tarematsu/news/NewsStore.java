@@ -4310,21 +4310,44 @@ final class NewsStore {
                     context.getSharedPreferences("news-ui",
                             Context.MODE_PRIVATE);
             long now = System.currentTimeMillis();
-            // Throttle on attempts, not only successes: with
-            // no displayable line (first run / expired) a
-            // failing endpoint was retried on every IDLE
-            // change/reconnect. One attempt per interval is
-            // enough; the line appears within 20 min of the
-            // endpoint recovering.
-            if (now - saneTimestamp(prefs.getLong(
-                    KEY_ENV_FETCH_AT, 0), now)
-                    < ENV_FETCH_MIN_INTERVAL_MS) {
+            long sinceFetch = now - saneTimestamp(
+                    prefs.getLong(KEY_ENV_FETCH_AT, 0), now);
+            // local-inbox-env-v1 env: at home the tablet
+            // bridge serves the latest room values over
+            // the LAN (5-minute panel cadence, no extra
+            // wakeups: still piggybacked on the mail IDLE
+            // loop), so the resident line keeps updating
+            // with the internet line down as far as the
+            // bridge's panel feed reaches. Cloud stays
+            // the 20-minute-throttled fallback/outside
+            // route; weather above is cache/cloud as
+            // before.
+            if (LocalDirect.eligible(context)
+                    && sinceFetch >= 5L * 60 * 1000) {
+                try {
+                    byte[] bytes = LocalDirect.request(
+                            context, "GET",
+                            "/v1/environment", null,
+                            64 * 1024, 8000);
+                    JSONObject env = new JSONObject(
+                            new String(bytes,
+                                    StandardCharsets.UTF_8));
+                    if (saveEnvironmentSummary(context,
+                            prefs, env, now)) {
+                        return;
+                    }
+                } catch (Exception e) {
+                    LocalDirect.markDown();
+                }
+            }
+            // Throttle on attempts, not only successes.
+            if (sinceFetch < ENV_FETCH_MIN_INTERVAL_MS) {
                 return;
             }
             String token = Pairing.bearer(context);
             if (token.isEmpty()) return;
-            prefs.edit().putLong(KEY_ENV_FETCH_AT, now).apply();
-
+            prefs.edit().putLong(KEY_ENV_FETCH_AT, now)
+                    .apply();
             HttpURLConnection conn = (HttpURLConnection)
                     new URL(ENVIRONMENT_URL).openConnection();
             conn.setInstanceFollowRedirects(false);
@@ -4342,43 +4365,44 @@ final class NewsStore {
                     json = new String(readAll(in, 64 * 1024),
                             StandardCharsets.UTF_8);
                 }
-                JSONObject env = new JSONObject(json);
-                String text = formatEnvironmentSummary(env);
-                if (text == null) return;
-                long observedAt = env.optLong("observedAt", 0);
-                // Clamp a future observation stamp (native PC
-                // clock ahead) so the line still expires.
-                long summaryAt = observedAt > 0
-                        ? clampFutureTimestamp(observedAt, now)
-                        : now;
-                // Never let an older observation replace a
-                // newer cached line (e.g. the cloud falling
-                // back to a stale state row); stamp the fetch
-                // either way so the throttle still applies.
-                if (prefs.getString(KEY_ENV_SUMMARY, null) != null
-                        && summaryAt < saneTimestamp(prefs.getLong(
-                                KEY_ENV_SUMMARY_AT, 0), now)) {
-                    prefs.edit()
-                            .putLong(KEY_ENV_FETCH_AT, now)
-                            .apply();
-                    return;
-                }
-                prefs.edit()
-                        .putLong(KEY_ENV_FETCH_AT, now)
-                        .putString(KEY_ENV_SUMMARY, text)
-                        .putLong(KEY_ENV_SUMMARY_AT, summaryAt)
-                        .apply();
                 envRead = true;
+                saveEnvironmentSummary(context, prefs,
+                        new JSONObject(json), now);
             } finally {
-                // Fully-read body: keep the socket in the
-                // keep-alive pool (20-min cadence would
-                // otherwise pay a TLS handshake each time).
                 if (!envRead) conn.disconnect();
             }
         } catch (Exception ignored) {
-            // Keep the previous cached line; staleness expiry
-            // in environmentSummaryLine drops it eventually.
+            // Keep the previous cached line; staleness
+            // expiry drops it eventually.
         }
+    }
+
+    /** Cache a room line unless an older observation
+     *  would replace a newer one. True when saved. */
+    private static boolean saveEnvironmentSummary(
+            Context context,
+            android.content.SharedPreferences prefs,
+            JSONObject env, long now) {
+        String text = formatEnvironmentSummary(env);
+        if (text == null) return false;
+        long observedAt = env.optLong("observedAt", 0);
+        long summaryAt = observedAt > 0
+                ? clampFutureTimestamp(observedAt, now)
+                : now;
+        if (prefs.getString(KEY_ENV_SUMMARY, null) != null
+                && summaryAt < saneTimestamp(prefs.getLong(
+                        KEY_ENV_SUMMARY_AT, 0), now)) {
+            prefs.edit()
+                    .putLong(KEY_ENV_FETCH_AT, now)
+                    .apply();
+            return false;
+        }
+        prefs.edit()
+                .putLong(KEY_ENV_FETCH_AT, now)
+                .putString(KEY_ENV_SUMMARY, text)
+                .putLong(KEY_ENV_SUMMARY_AT, summaryAt)
+                .apply();
+        return true;
     }
 
     private static double[] weatherLocation(Context context) {

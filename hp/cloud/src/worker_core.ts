@@ -429,7 +429,10 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (request.method !== "GET") {
       return methodNotAllowed(["GET"]);
     }
-    if (!await authorizedAssetsRead(request, env)) {
+    // local-inbox-env-v1: the tablet bridge mirrors the
+    // inbox to its LAN mailbox with the job token.
+    if (!authorizedAssetsWrite(request, env)
+        && !await authorizedAssetsRead(request, env)) {
       return unauthorized();
     }
     return readFelisInboxAudio(request, env);
@@ -500,7 +503,10 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // a paired device. R2 only, D1 untouched.
     if (request.method === "POST"
         ? !authorizedAssetsWrite(request, env)
-        : !await authorizedAssetsRead(request, env)) return unauthorized();
+        : !authorizedAssetsWrite(request, env)
+            && !await authorizedAssetsRead(request, env)) {
+      return unauthorized();
+    }
     return request.method === "POST"
       ? receiveFelisInbox(request, env)
       : readFelisInbox(request, env);
