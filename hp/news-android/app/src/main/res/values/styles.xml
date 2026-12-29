@@ -15,8 +15,10 @@
         <item name="android:background">@drawable/widget_thumb_bg</item>
         <item name="android:scaleType">centerCrop</item>
     </style>
+    <!-- widget-headline-v1: width must not be 0dp;
+           the headline sits in a vertical column now. -->
     <style name="WidgetHeadline">
-        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:ellipsize">end</item>
         <item name="android:maxLines">2</item>

@@ -7,6 +7,7 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
@@ -165,31 +166,47 @@ public class NewsWidgetProvider extends AppWidgetProvider {
                 System.currentTimeMillis());
         long fetchedAt = category.optLong("fetchedAt", 0);
         for (int id : widgetIds) {
-            int rows = rowsForHeight(heightDp(manager, id));
+            int rows = rowsForHeight(
+                    heightDp(context, manager, id));
             manager.updateAppWidget(id, buildViews(
                     context, items, rows, fetchedAt));
         }
     }
 
-    private static int heightDp(AppWidgetManager manager,
-            int widgetId) {
+    private static int heightDp(Context context,
+            AppWidgetManager manager, int widgetId) {
         try {
             Bundle options =
                     manager.getAppWidgetOptions(widgetId);
             if (options == null) return 0;
-            int height = options.getInt(
-                    AppWidgetManager
-                            .OPTION_APPWIDGET_MIN_HEIGHT, 0);
-            if (height <= 0) {
-                height = options.getInt(
-                        AppWidgetManager
-                                .OPTION_APPWIDGET_MAX_HEIGHT,
-                        0);
-            }
-            return height;
+            boolean landscape = context.getResources()
+                    .getConfiguration().orientation
+                    == Configuration.ORIENTATION_LANDSCAPE;
+            return heightFromOptions(
+                    options.getInt(AppWidgetManager
+                            .OPTION_APPWIDGET_MIN_HEIGHT, 0),
+                    options.getInt(AppWidgetManager
+                            .OPTION_APPWIDGET_MAX_HEIGHT, 0),
+                    landscape);
         } catch (Throwable ignored) {
             return 0;
         }
+    }
+
+    /**
+     * AppWidget options encode both orientations:
+     * MIN_HEIGHT is the landscape height and MAX_HEIGHT
+     * the portrait height (widget-headline-v1). Reading
+     * MIN_HEIGHT in portrait capped a tall widget at
+     * 3 rows. Fall back to whichever is present.
+     */
+    static int heightFromOptions(int minHeight,
+            int maxHeight, boolean landscape) {
+        int height = landscape ? minHeight : maxHeight;
+        if (height <= 0) {
+            height = landscape ? maxHeight : minHeight;
+        }
+        return height;
     }
 
     /**

@@ -4,6 +4,11 @@ package com.tarematsu.news;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import android.content.res.TypedArray;
+import android.view.ViewGroup;
+
+import org.robolectric.RuntimeEnvironment;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -112,6 +117,36 @@ public class NewsWidgetTest {
                         .put(new JSONObject()));
         assertEquals("💬2", NewsWidgetProvider.metaText(
                 article, at(0, 20, 0)));
+    }
+
+    @Test
+    public void headlineStyleWidthIsNotZero() {
+        // widget-headline-v1: 0dp here made every
+        // headline invisible (thumbnail + meta only).
+        TypedArray a = RuntimeEnvironment.getApplication()
+                .obtainStyledAttributes(
+                        R.style.WidgetHeadline,
+                        new int[]{android.R.attr.layout_width});
+        try {
+            assertEquals(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    a.getLayoutDimension(0, -99));
+        } finally {
+            a.recycle();
+        }
+    }
+
+    @Test
+    public void heightPicksPortraitMaxHeight() {
+        // widget-headline-v1: MIN_HEIGHT is landscape.
+        assertEquals(400, NewsWidgetProvider
+                .heightFromOptions(160, 400, false));
+        assertEquals(160, NewsWidgetProvider
+                .heightFromOptions(160, 400, true));
+        assertEquals(160, NewsWidgetProvider
+                .heightFromOptions(160, 0, false));
+        assertEquals(0, NewsWidgetProvider
+                .heightFromOptions(0, 0, false));
     }
 
     @Test
