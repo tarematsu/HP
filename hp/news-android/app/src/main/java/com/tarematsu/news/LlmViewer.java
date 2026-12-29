@@ -268,11 +268,19 @@ final class LlmViewer {
         chip.setGravity(Gravity.CENTER);
         chip.setPadding(dp(8), dp(9), dp(8), dp(9));
         chip.setOnClickListener(v -> {
-            model = value;
-            activity.getSharedPreferences("llm-tab",
-                    android.content.Context.MODE_PRIVATE)
-                    .edit().putString("model", model).apply();
-            renderModelChips();
+            if (value.equals(model)) return;
+            new AlertDialog.Builder(activity)
+                    .setMessage(label + "に切り替える？")
+                    .setPositiveButton("切り替える", (d, w) -> {
+                        model = value;
+                        activity.getSharedPreferences("llm-tab",
+                                android.content.Context.MODE_PRIVATE)
+                                .edit().putString("model", model)
+                                .apply();
+                        renderModelChips();
+                    })
+                    .setNegativeButton("やめる", null)
+                    .show();
         });
         return chip;
     }
