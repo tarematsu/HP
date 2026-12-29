@@ -5340,6 +5340,36 @@ final class NewsStore {
      */
     private static JSONObject fetchAssetsCloud(Context context,
             String token) throws Exception {
+        // lan-sync-v1: at home the tablet bridge serves
+        // its cached aggregation over the LAN (HMAC
+        // verified, amounts verbatim -- never recomputed
+        // or estimated here). A LAN copy older than the
+        // cached one never replaces it; any LAN failure
+        // falls through to the cloud route unchanged.
+        try {
+            JSONObject lan = new JSONObject(new String(
+                    LocalDirect.get(context,
+                            "/v1/finance/assets",
+                            1024 * 1024),
+                    StandardCharsets.UTF_8));
+            if (lan.has("totalYen")) {
+                JSONObject cached = cachedCloudPayload(
+                        context, "assetsJson");
+                long lanAt = parseIsoDate(
+                        lan.optString("updatedAt"));
+                long cachedAt = cached == null ? 0
+                        : parseIsoDate(cached.optString(
+                                "updatedAt"));
+                if (cached == null || lanAt >= cachedAt) {
+                    saveCloudPayload(context, "assetsJson",
+                            "assetsEtag", lan, "");
+                    return lan;
+                }
+                return cached;
+            }
+        } catch (Exception ignored) {
+            // Not home / bridge down: cloud below.
+        }
         String etag = cachedCloudEtag(
                 context, "assetsEtag", "assetsJson");
         HttpURLConnection conn = (HttpURLConnection)
@@ -5821,6 +5851,28 @@ final class NewsStore {
      */
     private static JSONObject fetchCardUsage(Context context,
             String token) {
+        // lan-sync-v1: LAN first at home (see assets);
+        // a stale LAN copy defers to the cloud, and the
+        // last received payload still wins over nothing.
+        try {
+            JSONObject lan = new JSONObject(new String(
+                    LocalDirect.get(context,
+                            "/v1/finance/card-usage",
+                            256 * 1024),
+                    StandardCharsets.UTF_8));
+            if (lan.has("monthTotalYen")) {
+                JSONObject cached = cachedCloudPayload(
+                        context, "cardJson");
+                if (cached == null || cardUpdatedAtMs(lan)
+                        >= cardUpdatedAtMs(cached)) {
+                    saveCloudPayload(context, "cardJson",
+                            "cardEtag", lan, "");
+                    return lan;
+                }
+            }
+        } catch (Exception ignored) {
+            // Not home / bridge down: cloud below.
+        }
         JSONObject cloud = fetchCardUsageCloud(context, token);
         if (cloud != null) return cloud;
         return cachedCloudPayload(context, "cardJson");

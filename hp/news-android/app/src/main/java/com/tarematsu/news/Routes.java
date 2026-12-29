@@ -99,6 +99,13 @@ final class Routes {
         return decode(LOCAL_DIRECT_URL);
     }
 
+    /** lan-sync-v1: bridge origin (mailbox path stripped). */
+    static String localDirectBase() {
+        String url = localDirectUrl();
+        int path = url.indexOf("/v1/");
+        return path < 0 ? url : url.substring(0, path);
+    }
+
     static String pairingRegisterUrl() {
         return cloudBase() + decode(PAIRING_REGISTER_PATH);
     }

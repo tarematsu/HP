@@ -35,6 +35,7 @@ import { generateSakuraLine } from "./sakura_line";
 import { readOutfit } from "./outfit";
 import { kurashiUpdateApk, kurashiUpdateManifest } from "./kurashi_update";
 import { readAssets, receiveAssets } from "./assets";
+import { readFeedSnapshotSync } from "./feed_snapshot_sync";
 import {
   readEnvironmentHistory,
   readEnvironmentLatest,
@@ -366,6 +367,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (path === "/v1/pairing/status") {
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
     return pairingStatus(request, env);
+  }
+
+  // lan-sync-v1: tablet bridge snapshot cache sync.
+  if (path === "/v1/feed-snapshot") {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    return readFeedSnapshotSync(request, env);
   }
 
   if (path === "/v1/assets") {

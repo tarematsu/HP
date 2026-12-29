@@ -17,6 +17,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -24,6 +25,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+
+import org.json.JSONObject;
 
 import java.util.Locale;
 import java.util.concurrent.Executor;
@@ -1176,6 +1179,69 @@ final class XxxPlayer {
     }
 
     private final class Client extends WebViewClient {
+        // lan-sync-v1: at home, the feed list comes from
+        // the tablet bridge over the LAN (HMAC verified,
+        // same {items,nextCursor} shape, same category /
+        // resolution filtering bridge-side); video bodies
+        // still stream from their external hosts. Any
+        // failure returns null and the cloud route runs
+        // exactly as before. Nothing is logged, cached
+        // on disk, or shown outside the player.
+        @Override
+        public WebResourceResponse shouldInterceptRequest(
+                WebView view, WebResourceRequest request) {
+            try {
+                if (!authenticated || !foreground
+                        || !"GET".equals(request.getMethod())) {
+                    return null;
+                }
+                Uri url = request.getUrl();
+                if (!"/api/videos".equals(url.getPath())) {
+                    return null;
+                }
+                String host = url.getHost();
+                String baseHost = Uri.parse(playerUrl())
+                        .getHost();
+                if (host == null || baseHost == null
+                        || !host.equalsIgnoreCase(baseHost)) {
+                    return null;
+                }
+                String orientation = url.getQueryParameter(
+                        "orientation");
+                if (orientation == null) orientation = "both";
+                switch (orientation) {
+                    case "both": case "vertical":
+                    case "horizontal": case "anime":
+                    case "vertical-past":
+                    case "horizontal-past":
+                        break;
+                    default:
+                        return null;
+                }
+                byte[] body = LocalDirect.get(activity,
+                        "/v1/xxx/feed?orientation="
+                                + orientation,
+                        4 * 1024 * 1024);
+                JSONObject parsed = new JSONObject(
+                        new String(body,
+                                java.nio.charset
+                                        .StandardCharsets
+                                        .UTF_8));
+                if (!parsed.has("items")) return null;
+                java.util.Map<String, String> headers =
+                        new java.util.HashMap<>();
+                headers.put("Cache-Control",
+                        "private, no-store");
+                return new WebResourceResponse(
+                        "application/json", "utf-8", 200,
+                        "OK", headers,
+                        new java.io.ByteArrayInputStream(
+                                body));
+            } catch (Exception e) {
+                return null;
+            }
+        }
+
         @Override
         public boolean shouldOverrideUrlLoading(WebView view,
                 WebResourceRequest request) {

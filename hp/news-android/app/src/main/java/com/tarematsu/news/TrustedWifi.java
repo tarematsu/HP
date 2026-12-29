@@ -386,6 +386,16 @@ final class TrustedWifi {
         return null;
     }
 
+    /** lan-sync-v1: trusted home Wi-Fi is connected,
+     *  regardless of the default network. Unlike speech,
+     *  LAN sync must keep working when the internet line
+     *  is down and Android fell back to cellular: the
+     *  request itself binds to the Wi-Fi network. */
+    static boolean homeLanAllowed(Context context) {
+        return speechAllowed(wifiSsids(context),
+                trustedSsids(context));
+    }
+
     static boolean isOnWifi(Context context) {
         ConnectivityManager cm = context.getSystemService(
                 ConnectivityManager.class);
