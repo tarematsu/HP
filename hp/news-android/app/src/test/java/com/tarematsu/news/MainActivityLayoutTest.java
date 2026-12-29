@@ -1066,11 +1066,25 @@ public class MainActivityLayoutTest {
         assertNotNull("negative field missing",
                 findByDescription(
                         activity, "画像生成ネガティブ"));
-        assertNotNull("size chip missing",
-                findByDescription(
-                        activity, "解像度を選ぶ"));
-        assertNotNull("steps chip missing",
-                findText(activity, "ステップ 30 ▾"));
+        android.view.View sizeBtn = findByDescription(
+                activity, "解像度を選ぶ");
+        assertNotNull("size chip missing", sizeBtn);
+        android.view.View stepsBtn =
+                findText(activity, "ステップ 30 ▾");
+        assertNotNull("steps chip missing", stepsBtn);
+        // llm-imgrow-v1: resolution and steps in
+        // one row, equal halves.
+        assertTrue("size/steps must share one row",
+                sizeBtn.getParent()
+                        == stepsBtn.getParent());
+        assertEquals("size/steps weights must match",
+                ((android.widget.LinearLayout
+                        .LayoutParams) sizeBtn
+                        .getLayoutParams()).weight,
+                ((android.widget.LinearLayout
+                        .LayoutParams) stepsBtn
+                        .getLayoutParams()).weight,
+                0.01f);
         assertNull("generate button must be gone",
                 findText(activity, "生成する"));
         assertNotNull("send button missing",

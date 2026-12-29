@@ -161,7 +161,6 @@ final class LlmViewer {
     // and defaults are the MOSS-Image preset
     // (llm-moss-only-v1).
     private LinearLayout sizeRow;
-    private LinearLayout stepsRow;
     private String[] imageSizeValues =
             {"1024x1024", "832x1216", "1216x832"};
     private int[] imageStepValues = {24, 30, 36};
@@ -942,11 +941,13 @@ final class LlmViewer {
     }
 
     private void rebuildImageChips() {
-        if (sizeRow == null || stepsRow == null) {
+        if (sizeRow == null) {
             return;
         }
-        // llm-imgparams-v1: one button per row, both
-        // open the free resolution/steps dialog.
+        // llm-imgparams-v1: both buttons open the
+        // free resolution/steps dialog.
+        // llm-imgrow-v1: resolution and steps share
+        // one row, equal halves with a spacer.
         sizeRow.removeAllViews();
         sizeChips = new TextView[1];
         sizeChips[0] = optionChip("", () ->
@@ -954,13 +955,13 @@ final class LlmViewer {
         sizeChips[0].setContentDescription(
                 "解像度を選ぶ");
         sizeRow.addView(sizeChips[0], weight());
-        stepsRow.removeAllViews();
+        sizeRow.addView(spacer());
         stepsChips = new TextView[1];
         stepsChips[0] = optionChip("", () ->
                 showImageParamsDialog());
         stepsChips[0].setContentDescription(
                 "ステップを選ぶ");
-        stepsRow.addView(stepsChips[0], weight());
+        sizeRow.addView(stepsChips[0], weight());
         renderImageChips();
     }
 
@@ -1227,15 +1228,12 @@ final class LlmViewer {
                 LinearLayout.VERTICAL);
         imageControls.setPadding(dp(16), 0,
                 dp(16), dp(8));
+        // llm-imgrow-v1: resolution + steps in
+        // this single row (see rebuildImageChips).
         sizeRow = new LinearLayout(activity);
         sizeRow.setOrientation(
                 LinearLayout.HORIZONTAL);
         imageControls.addView(sizeRow);
-        stepsRow = new LinearLayout(activity);
-        stepsRow.setOrientation(
-                LinearLayout.HORIZONTAL);
-        stepsRow.setPadding(0, dp(8), 0, 0);
-        imageControls.addView(stepsRow);
         // llm-attach-v1: img2img change strength,
         // shown only while an image is attached.
         denoiseRow = new LinearLayout(activity);
