@@ -766,6 +766,32 @@ public class MainActivityLayoutTest {
         TextView genLabel = findText(activity,
                 "思考3.2秒\n58 tok/s");
         assertNotNull("gen time label", genLabel);
+        // llm-maintenance-v1: tuning lockout shows in
+        // the status line and disables controls.
+        org.json.JSONObject maintPower =
+                new org.json.JSONObject()
+                .put("pc", "on").put("llm", "off")
+                .put("phase", "maintenance")
+                .put("detail", "チューニング中")
+                .put("model", "")
+                .put("ts", System.currentTimeMillis());
+        setField(viewer, "power", maintPower);
+        setField(viewer, "lastBusyState", null);
+        render.invoke(viewer);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("maintenance status",
+                findContaining(activity,
+                        "チューニング中"));
+        TextView pcToggle = (TextView) getField(
+                viewer, "pcToggle");
+        assertTrue("pc toggle disabled in maintenance",
+                pcToggle != null && !pcToggle.isEnabled());
+        TextView modelSelector = (TextView) getField(
+                viewer, "modelSelector");
+        assertTrue("model selector disabled",
+                modelSelector != null
+                        && !modelSelector.isEnabled());
         assertTrue("gen time label on screen",
                 genLabel.getWidth() > 0);
         setField(viewer, "chatThinking", false);

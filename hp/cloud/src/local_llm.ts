@@ -113,6 +113,8 @@ export interface LocalLlmMessage {
 export type LocalLlmPhase =
   | "off" | "idle" | "checking" | "starting"
   | "responding" | "generating" | "stopping"
+  // llm-maintenance-v1: tuning etc. lockout.
+  | "maintenance"
   | "error" | "unknown";
 
 export interface LocalLlmPower {
@@ -163,6 +165,7 @@ const EMPTY_POWER: LocalLlmPower = {
 const PHASES = new Set([
   "off", "idle", "checking", "starting",
   "responding", "generating", "stopping",
+  "maintenance", // llm-maintenance-v1
   "error", "unknown",
 ]);
 

@@ -98,6 +98,7 @@ final class LlmViewer {
     private String lastMessagesSignature;
     private TextView pcToggle;
     private TextView llmToggle;
+    private TextView restartButton;
     // llm-nolog-v1: model selection is ONE selection
     // button opening a list, so adding models stays a
     // one-line MODELS entry (no chip rows to grow).
@@ -290,7 +291,7 @@ final class LlmViewer {
         powerRow.addView(llmToggle, weight());
         powerRow.addView(spacer());
         // pc-power-strict-v1: verified PC restart.
-        TextView restartButton = tv("PC再起動", 13,
+        restartButton = tv("PC再起動", 13,
                 INK, true);
         restartButton.setGravity(Gravity.CENTER);
         restartButton.setBackground(rounded(BG2, 14));
@@ -748,8 +749,15 @@ final class LlmViewer {
                 + " ▾");
     }
 
+    // llm-maintenance-v1: tuning etc. lockout.
+    private boolean maintenance() {
+        return "maintenance".equals(
+                power.optString("phase", ""));
+    }
+
     private boolean busy() {
         if (localPending) return true;
+        if (maintenance()) return true;
         String phase = power.optString("phase", "");
         if ("responding".equals(phase)
                 || "starting".equals(phase)
@@ -2112,6 +2120,12 @@ final class LlmViewer {
                     color = GRAY; break;
                 case "stopping":
                     label = "停止中"; color = RED; break;
+                case "maintenance":
+                    // llm-maintenance-v1: label is the
+                    // detail (チューニング中 etc.).
+                    label = detail.isEmpty()
+                            ? "チューニング中" : detail;
+                    color = RED; break;
                 case "error":
                     label = "PC側エラー"; color = RED; break; // llm-bubble-label-v1
                 case "idle":
@@ -2138,8 +2152,11 @@ final class LlmViewer {
             // nothing runs, so hide the model name;
             // while starting hide the （試行中） detail.
             boolean hideModel = "stopping".equals(phase)
-                    || "off".equals(phase);
-            String shownDetail = "starting".equals(phase)
+                    || "off".equals(phase)
+                    || "maintenance".equals(phase);
+            String shownDetail = "maintenance"
+                    .equals(phase) ? ""
+                    : "starting".equals(phase)
                     && (detail.contains("試行中")
                         || "画像生成を起動中"
                             .equals(detail))
@@ -2181,8 +2198,32 @@ final class LlmViewer {
                             ? " · " + age + "秒前" : ""));
         }
         boolean busy = busy();
+        // llm-maintenance-v1: every LLM control is
+        // inoperable while tuning etc. (power,
+        // restart, model, mode, attach, chips);
+        // input/send/generate follow busy below.
+        boolean maint = maintenance();
+        for (TextView v : new TextView[]{pcToggle,
+                llmToggle, restartButton, modelSelector,
+                chatModeChip, imageModeChip}) {
+            if (v != null) {
+                v.setEnabled(!maint);
+                v.setAlpha(maint ? 0.45f : 1f);
+            }
+        }
+        if (sizeChips != null) {
+            for (TextView v : sizeChips) {
+                if (v != null) v.setEnabled(!maint);
+            }
+        }
+        if (stepsChips != null) {
+            for (TextView v : stepsChips) {
+                if (v != null) v.setEnabled(!maint);
+            }
+        }
         // llm-send-state-v1: hint follows 送信中 -> 思考中.
-        String busyState = !busy ? "idle"
+        String busyState = maint ? "maintenance"
+                : !busy ? "idle"
                 : chatSending ? "sending" : "thinking";
         // Touch the input only on a busy transition: poking
         // enabled/hint on every 1.5s poll churns the IME
@@ -2191,7 +2232,10 @@ final class LlmViewer {
             if (input != null) {
                 input.setEnabled(!busy);
                 input.setAlpha(busy ? 0.45f : 1f);
-                input.setHint(chatSending ? "送信中"
+                input.setHint(maint
+                        ? power.optString("detail",
+                                "チューニング中")
+                        : chatSending ? "送信中"
                         : busy ? "思考中"
                         : "ローカルAIに話しかける");
             }
