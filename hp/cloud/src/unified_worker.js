@@ -330,7 +330,12 @@ export default {
       const isKaiyoYagiMedia = sourceUrl === 'https://x.com/KaiyoYagi/media'
         && body.sourceAccount === 'KaiyoYagi'
         && body.classification === 'anime';
-      if (!isTwivideo && !isKaiyoYagiMedia) {
+      // adult_witch media backfill (tablet collector): no
+      // classification, so the usual orientation/HD feed rules apply.
+      const isAdultWitchMedia = sourceUrl === 'https://x.com/adult_witch/media'
+        && body.sourceAccount === 'adult_witch'
+        && body.classification == null;
+      if (!isTwivideo && !isKaiyoYagiMedia && !isAdultWitchMedia) {
         return Response.json({ ok: false, error: 'Invalid source URL' }, { status: 400 });
       }
       const importUrls = [...new Set(body.urls)].slice(0, 200);

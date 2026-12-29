@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Felis X Media Collect",
+  "version": "1.0.0",
+  "description": "Collect all videos from one X account media tab (tablet)",
+  "host_permissions": ["http://127.0.0.1:17332/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://x.com/adult_witch/media*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
