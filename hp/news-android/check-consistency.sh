@@ -334,3 +334,4 @@ check "llm thinking error label" "思考エラー：" LlmViewer.java present
 check "llm no thinking bubble label" "\"思考中...\"" LlmViewer.java absent
 check "llm gen time" "llm-gen-time-v1" LlmViewer.java present
 check "llm maintenance" "llm-maintenance-v1" LlmViewer.java present
+check "llm lockout" "llm-lockout-v2" LlmViewer.java present

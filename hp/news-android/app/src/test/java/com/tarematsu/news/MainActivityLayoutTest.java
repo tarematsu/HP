@@ -792,6 +792,33 @@ public class MainActivityLayoutTest {
         assertTrue("model selector disabled",
                 modelSelector != null
                         && !modelSelector.isEnabled());
+        // llm-lockout-v2: restart/shutdown scenes
+        // are named and lock every control too.
+        for (String[] scene : new String[][]{
+                {"stopping", "再起動中"},
+                {"stopping", "シャットダウン中"},
+                {"starting", "PC起動中"},
+                {"maintenance", "アップデート中"}}) {
+            org.json.JSONObject scenePower =
+                    new org.json.JSONObject()
+                    .put("pc", "on").put("llm", "off")
+                    .put("phase", scene[0])
+                    .put("detail", scene[1])
+                    .put("model", "")
+                    .put("ts",
+                        System.currentTimeMillis());
+            setField(viewer, "power", scenePower);
+            setField(viewer, "lastBusyState", null);
+            render.invoke(viewer);
+            shadowOf(Looper.getMainLooper()).idle();
+            layout(activity);
+            assertNotNull(scene[1] + " status",
+                    findContaining(activity, scene[1]));
+            assertTrue(scene[1] + " locks pc toggle",
+                    !pcToggle.isEnabled());
+            assertTrue(scene[1] + " locks model",
+                    !modelSelector.isEnabled());
+        }
         assertTrue("gen time label on screen",
                 genLabel.getWidth() > 0);
         setField(viewer, "chatThinking", false);
@@ -820,7 +847,7 @@ public class MainActivityLayoutTest {
         String stoppingText = stopping.get(0).getText()
                 .toString();
         assertTrue("stopping label: " + stoppingText,
-                stoppingText.contains("停止中"));
+                stoppingText.contains("切り替え中")); // llm-lockout-v2
         assertTrue("no model while stopping: "
                         + stoppingText,
                 !stoppingText.contains("Gemma-4"));

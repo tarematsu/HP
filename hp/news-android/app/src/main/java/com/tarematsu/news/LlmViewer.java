@@ -755,6 +755,54 @@ final class LlmViewer {
                 power.optString("phase", ""));
     }
 
+    // llm-lockout-v2: every inoperable scene locks
+    // every control: tuning/update (maintenance),
+    // PC/model starting, stopping (shutdown/
+    // restart), responding, generating, checking,
+    // and a send in flight.
+    private boolean lockout() {
+        if (maintenance() || localPending
+                || chatSending || chatThinking) {
+            return true;
+        }
+        String phase = power.optString("phase", "");
+        return "starting".equals(phase)
+                || "stopping".equals(phase)
+                || "responding".equals(phase)
+                || "generating".equals(phase)
+                || "checking".equals(phase);
+    }
+
+    // llm-lockout-v2: name the scene, not just
+    // 起動中/停止中 (再起動中, シャットダウン中,
+    // PC起動中, アップデート中, ...).
+    private String lockoutLabel() {
+        String phase = power.optString("phase", "");
+        String detail = power.optString("detail", "");
+        if ("maintenance".equals(phase)) {
+            return detail.isEmpty()
+                    ? "チューニング中" : detail;
+        }
+        if ("starting".equals(phase)) {
+            if (detail.contains("PCを起こしてる")) {
+                return "PC起動中";
+            }
+            return detail.isEmpty()
+                    || detail.contains("試行中")
+                    ? "起動中" : detail;
+        }
+        if ("stopping".equals(phase)) {
+            return detail.isEmpty()
+                    ? "停止中" : detail;
+        }
+        if ("responding".equals(phase)) return "思考中";
+        if ("generating".equals(phase)) return "生成中";
+        if ("checking".equals(phase)) return "確認中";
+        if (chatSending) return "送信中";
+        if (chatThinking) return "思考中";
+        return "";
+    }
+
     private boolean busy() {
         if (localPending) return true;
         if (maintenance()) return true;
@@ -2113,13 +2161,16 @@ final class LlmViewer {
                     color = BLUE; break;
                 }
                 case "starting":
-                    label = "起動中"; color = GREEN; break;
+                    // llm-lockout-v2: name the scene.
+                    label = lockoutLabel();
+                    color = GREEN; break;
                 case "checking":
                     // llm-status-label-v1: no （試行中）.
                     label = "確認中";
                     color = GRAY; break;
                 case "stopping":
-                    label = "停止中"; color = RED; break;
+                    label = lockoutLabel();
+                    color = RED; break;
                 case "maintenance":
                     // llm-maintenance-v1: label is the
                     // detail (チューニング中 etc.).
@@ -2155,7 +2206,12 @@ final class LlmViewer {
                     || "off".equals(phase)
                     || "maintenance".equals(phase);
             String shownDetail = "maintenance"
-                    .equals(phase) ? ""
+                    .equals(phase)
+                    || "stopping".equals(phase)
+                    || ("starting".equals(phase)
+                        && label.equals(
+                            lockoutLabel())
+                        && !detail.isEmpty()) ? ""
                     : "starting".equals(phase)
                     && (detail.contains("試行中")
                         || "画像生成を起動中"
@@ -2202,7 +2258,9 @@ final class LlmViewer {
         // inoperable while tuning etc. (power,
         // restart, model, mode, attach, chips);
         // input/send/generate follow busy below.
-        boolean maint = maintenance();
+        // llm-lockout-v2: not just tuning - every
+        // transitional scene disables all controls.
+        boolean maint = lockout();
         for (TextView v : new TextView[]{pcToggle,
                 llmToggle, restartButton, modelSelector,
                 chatModeChip, imageModeChip}) {
@@ -2213,16 +2271,23 @@ final class LlmViewer {
         }
         if (sizeChips != null) {
             for (TextView v : sizeChips) {
-                if (v != null) v.setEnabled(!maint);
+                if (v != null) {
+                    v.setEnabled(!maint);
+                    v.setAlpha(maint ? 0.45f : 1f);
+                }
             }
         }
         if (stepsChips != null) {
             for (TextView v : stepsChips) {
-                if (v != null) v.setEnabled(!maint);
+                if (v != null) {
+                    v.setEnabled(!maint);
+                    v.setAlpha(maint ? 0.45f : 1f);
+                }
             }
         }
         // llm-send-state-v1: hint follows 送信中 -> 思考中.
-        String busyState = maint ? "maintenance"
+        String busyState = maint
+                ? "lockout:" + lockoutLabel()
                 : !busy ? "idle"
                 : chatSending ? "sending" : "thinking";
         // Touch the input only on a busy transition: poking
@@ -2233,8 +2298,8 @@ final class LlmViewer {
                 input.setEnabled(!busy);
                 input.setAlpha(busy ? 0.45f : 1f);
                 input.setHint(maint
-                        ? power.optString("detail",
-                                "チューニング中")
+                        && !lockoutLabel().isEmpty()
+                        ? lockoutLabel()
                         : chatSending ? "送信中"
                         : busy ? "思考中"
                         : "ローカルAIに話しかける");
