@@ -74,7 +74,7 @@ test('empty exclusion filtering performs no D1 work', async () => {
   };
 
   const result = await filterExcludedItems(db, []);
-  assert.deepEqual(result, { items: [], blockedCount: 0, deathCount: 0 });
+  assert.deepEqual(result, { items: [], blockedCount: 0, deathCount: 0, retiredCount: 0 });
   assert.equal(prepares, 0);
   assert.equal(batches, 0);
 });

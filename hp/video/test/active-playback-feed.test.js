@@ -42,7 +42,8 @@ function firstSeenAt(daysAgo = 1) {
 test('all-active weighted paging exhausts more than 2000 stored videos with one D1 read', async () => {
   const rows = Array.from({ length: 2105 }, (_, index) => ({
     id: index + 1,
-    mediaUrl: mediaUrl(index + 1),
+    // Full HD so past rows survive retention at any age.
+    mediaUrl: mediaUrl(index + 1, 'horizontal', 1080),
     firstSeenAt: firstSeenAt(index % 220),
     status: 'active'
   }));
@@ -79,7 +80,7 @@ test('all-active weighted paging exhausts more than 2000 stored videos with one 
 test('fallback cache invalidation forces one fresh D1 snapshot read', async () => {
   const rows = [
     { id: 1, mediaUrl: mediaUrl(1), firstSeenAt: firstSeenAt(1), status: 'active' },
-    { id: 2, mediaUrl: mediaUrl(2), firstSeenAt: firstSeenAt(10), status: 'active' }
+    { id: 2, mediaUrl: mediaUrl(2, 'horizontal', 1080), firstSeenAt: firstSeenAt(10), status: 'active' }
   ];
   const db = createDb(rows);
 
@@ -121,7 +122,7 @@ test('orientation filters apply across the complete active-video set', async () 
   assert.equal(page.nextCursor, null);
 });
 
-test('orientation categories exclude below-HD and anime uses its classification', async () => {
+test('recent categories keep every resolution and anime uses its classification', async () => {
   const rows = [
     { id: 1, mediaUrl: 'https://cdn.example/video/360x640/a.mp4', firstSeenAt: firstSeenAt(1), status: 'active' },
     { id: 2, mediaUrl: 'https://cdn.example/video/1080x1920/b.mp4', firstSeenAt: firstSeenAt(1), status: 'active' },
@@ -141,14 +142,15 @@ test('orientation categories exclude below-HD and anime uses its classification'
     orientation: 'anime', cursor: 'start', seed: 1, limit: 100
   });
 
-  // 360x640 / 640x360 rows (including the anime one) are below HD.
-  assert.deepEqual(vertical.items.map((item) => item.id), [2]);
-  assert.deepEqual(horizontal.items.map((item) => item.id), [4]);
+  // Recent vertical/horizontal keep 360x640 / 640x360; the anime
+  // row is below HD so anime (HD+ at any age) excludes it.
+  assert.deepEqual(vertical.items.map((item) => item.id).sort(), [1, 2]);
+  assert.deepEqual(horizontal.items.map((item) => item.id).sort(), [3, 4]);
   assert.deepEqual(anime.items.map((item) => item.id), []);
   assert.equal(db.sql.length, 1);
 });
 
-test('below-HD metadata and unknown resolution never reach the feed', async () => {
+test('recent below-HD metadata and unknown resolution reach the feed', async () => {
   const rows = [
     { id: 1, mediaUrl: mediaUrl(1), firstSeenAt: firstSeenAt(1), status: 'active' },
     // HD-looking URL, but metadata says 640x360.
@@ -160,7 +162,7 @@ test('below-HD metadata and unknown resolution never reach the feed', async () =
   const page = await readAllActivePlaybackCursorPage(db, {
     orientation: 'both', cursor: 'start', seed: 3, limit: 100
   });
-  assert.deepEqual(page.items.map((item) => item.id).sort((a, b) => a - b), [1, 4]);
+  assert.deepEqual(page.items.map((item) => item.id).sort((a, b) => a - b), [1, 2, 3, 4]);
 });
 
 test('published R2 snapshot serves the page without a D1 full scan when env is threaded', async () => {
@@ -177,8 +179,8 @@ test('published R2 snapshot serves the page without a D1 full scan when env is t
         generatedAt: new Date().toISOString(),
         items: [
           [snapshotId, mediaUrl(snapshotId), Date.now() - 86_400_000, ''],
-          // Pre-HD-floor snapshot row: must never be served.
-          [999, 'https://cdn.example/video/640x360/999.mp4', Date.now() - 86_400_000, '']
+          // Past below-near-Full-HD snapshot row: never served.
+          [999, 'https://cdn.example/video/640x360/999.mp4', Date.now() - 8 * 86_400_000, '']
         ]
       });
       return { async text() { return body; } };

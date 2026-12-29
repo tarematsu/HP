@@ -9,6 +9,7 @@ import {
 import { withSecurityHeaders } from './security-headers.js';
 import { blockPlaybackMedia } from './video-blocklist.js';
 import { runLivenessMonitor } from './liveness-monitor.js';
+import { runResolutionRetention } from './resolution-retention.js';
 import { LIVENESS_CRON } from './liveness-schedule.js';
 import { runManualImport } from './manual-import.js';
 import { readManualImportJob } from './manual-import-jobs.js';
@@ -440,7 +441,17 @@ export default {
             // refresh normally applies them much sooner).
             const ng = await applyPendingVideoBlocks(env, { force: true })
               .catch(() => null);
-            if (ng?.applied) await invalidateCaches(env);
+            const retention = await runResolutionRetention(env)
+              .catch((error) => {
+                console.error('scheduled-resolution-retention-failed', {
+                  error: String(error?.message || error)
+                });
+                return null;
+              });
+            if (retention?.deleted) {
+              console.log('scheduled-resolution-retention', retention);
+            }
+            if (ng?.applied || retention?.deleted) await invalidateCaches(env);
             else await invalidateAfterLiveness(env, result);
             return result;
           })

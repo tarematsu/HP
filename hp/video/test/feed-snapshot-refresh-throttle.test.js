@@ -13,7 +13,7 @@ test('feed snapshot refresh coalesces bursts to avoid repeated full scans', asyn
           customMetadata: {
             generatedAt: '2026-12-17T16:00:00.000Z',
             rowCount: '123',
-            schemaVersion: '5'
+            schemaVersion: '6'
           }
         };
       }
@@ -141,7 +141,7 @@ test('refresh reuses primed fallback rows instead of repeating the full scan', a
   primeActivePlaybackRows(db, [{
     id: 7,
     mediaUrl: 'https://cdn.example/video/1280x720/7.mp4',
-    firstSeenAt: '2026-12-16T00:00:00.000Z',
+    firstSeenAt: generatedAt,
     classification: null,
   }], generatedAt, 7);
   const puts = [];

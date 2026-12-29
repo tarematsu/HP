@@ -9,6 +9,7 @@ import {
 } from '../src/active-playback-rows.js';
 import { readAllActivePlaybackCursorPage } from '../src/active-playback-feed.js';
 import { refreshFeedSnapshot } from '../src/feed-snapshot.js';
+import { isFeedEligibleVideo } from '../src/video-orientation.js';
 
 // Real-SQLite property tests: every incremental merge must reproduce
 // the full-scan oracle exactly. node:sqlite is unflagged in the
@@ -155,6 +156,7 @@ function makeHarness(options) {
   const bucket = makeBucket();
   const sqlLog = [];
   let nextAt = Date.parse('2026-12-18T00:00:00.000Z');
+  let lastAt = nextAt;
   const harness = {
     sqlite,
     bucket,
@@ -169,7 +171,14 @@ function makeHarness(options) {
         .all().map((row) => ({ ...row }));
     },
     oracle() {
-      return sqlite.prepare(ACTIVE_PLAYBACK_ROWS_SQL).all().map(normalizeRow);
+      // Full-scan rows after the retention eligibility filter the
+      // snapshot publish applies (recent all resolutions, past
+      // near-Full-HD, anime HD+).
+      return sqlite.prepare(ACTIVE_PLAYBACK_ROWS_SQL).all()
+        .filter((row) => isFeedEligibleVideo(
+          row.mediaUrl, row.classification, row.firstSeenAt,
+          lastAt, row.width, row.height))
+        .map(normalizeRow);
     },
     snapshotRows() {
       const body = JSON.parse(bucket.objects.get(SNAPSHOT_KEY).body);
@@ -187,6 +196,7 @@ function makeHarness(options) {
     bodyMeta() { return bucket.objects.get(SNAPSHOT_KEY)?.customMetadata; },
     async refresh(atIso) {
       const at = atIso ? Date.parse(atIso) : nextAt;
+      lastAt = at;
       nextAt = at + 10 * 60_000;
       sqlLog.length = 0;
       bucket.puts.length = 0;

@@ -28,8 +28,6 @@ const COMPATIBLE_RANKED_SQL = `     compatible AS (
                 ELSE groupKey
               END AS playbackGroupKey
          FROM candidates
-        WHERE width IS NULL OR height IS NULL
-           OR (MAX(width, height) >= 1280 AND MIN(width, height) >= 720)
      ),
      ranked AS (
        SELECT id, mediaUrl, firstSeenAt, classification, status, width, height,

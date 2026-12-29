@@ -41,7 +41,8 @@ export async function persistMergedFeed(env, options) {
       run,
       options,
       filtered.blockedCount,
-      filtered.deathCount
+      filtered.deathCount,
+      filtered.retiredCount || 0
     );
   }
 
@@ -54,6 +55,7 @@ export async function persistMergedFeed(env, options) {
     ...result,
     blockedSkipped: filtered.blockedCount,
     deathSkipped: filtered.deathCount,
+    resolutionSkipped: filtered.retiredCount || 0,
     reusedCollectionItems: knownItems.length
   };
 }

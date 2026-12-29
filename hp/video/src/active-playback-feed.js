@@ -1,5 +1,5 @@
 import {
-  isHdVideo,
+  isFeedEligibleVideo,
   matchesVideoOrientationFilter,
   normalizeVideoOrientationFilter
 } from './video-orientation.js';
@@ -48,13 +48,17 @@ function parseFallbackSnapshot(value) {
   return {
     generatedAt,
     rows: prepareWeightedRows(value.rows
-      .filter((row) => isHdVideo(row.mediaUrl))
+      .filter((row) => isFeedEligibleVideo(
+        row.mediaUrl, row.classification, row.firstSeenAt,
+        Date.parse(generatedAt) || Date.now(), row.width, row.height))
       .map((row) => ({
         id: Number(row.id),
         mediaUrl: row.mediaUrl,
         firstSeenAt: row.firstSeenAt,
         orientation: inferVideoOrientation(row.mediaUrl),
-        classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null
+        classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null,
+        width: Number(row.width) > 0 ? Number(row.width) : null,
+        height: Number(row.height) > 0 ? Number(row.height) : null
       })), Date.parse(generatedAt))
   };
 }
@@ -125,13 +129,17 @@ async function readFallbackSnapshot(db) {
   const snapshot = {
     generatedAt,
     rows: prepareWeightedRows((primed ? primed.rows : (result?.results || []))
-      .filter((row) => isHdVideo(row?.mediaUrl, row?.width, row?.height))
+      .filter((row) => isFeedEligibleVideo(
+        row?.mediaUrl, row?.classification, row?.firstSeenAt,
+        Date.parse(generatedAt) || Date.now(), row?.width, row?.height))
       .map((row) => ({
         id: Number(row.id),
         mediaUrl: String(row.mediaUrl || ''),
         firstSeenAt: String(row.firstSeenAt || ''),
         orientation: inferVideoOrientation(String(row.mediaUrl || '')),
-        classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null
+        classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null,
+        width: Number(row.width) > 0 ? Number(row.width) : null,
+        height: Number(row.height) > 0 ? Number(row.height) : null
       })).filter(validFallbackRow), Date.parse(generatedAt))
   };
   fallbackRowsCaches.set(db, {
