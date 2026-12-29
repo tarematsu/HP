@@ -20,24 +20,28 @@ test('NG is leftmost; manga tabs 1/2/3/4 sit right of anime', () => { // manga4-
   assert.doesNotMatch(html, /過去縦|過去横/);
   assert.match(html, /data-orientation="anime"[^>]*>ア</);
   assert.doesNotMatch(html, />アニメ</);
-  // NG: wide red speech bubble.
+  // NG: plain big button, no speech bubble.
   assert.match(styles, /#blockButton \{[\s\S]*?min-width: 84px/);
-  assert.match(styles, /#blockButton::after/);
+  assert.doesNotMatch(styles, /#blockButton::after/);
+  assert.match(html, /&nbsp;&nbsp;NG&nbsp;&nbsp;/);
   assert.match(html, /data-orientation="anime"[^>]*>ア</);
   assert.doesNotMatch(html, />アニメ</);
-  // NG: wide red speech bubble.
+  // NG: plain big button, no speech bubble.
   assert.match(styles, /#blockButton \{[\s\S]*?min-width: 84px/);
-  assert.match(styles, /#blockButton::after/);
+  assert.doesNotMatch(styles, /#blockButton::after/);
+  assert.match(html, /&nbsp;&nbsp;NG&nbsp;&nbsp;/);
   assert.match(html, /data-orientation="anime"[^>]*>ア</);
   assert.doesNotMatch(html, />アニメ</);
-  // NG: wide red speech bubble.
+  // NG: plain big button, no speech bubble.
   assert.match(styles, /#blockButton \{[\s\S]*?min-width: 84px/);
-  assert.match(styles, /#blockButton::after/);
+  assert.doesNotMatch(styles, /#blockButton::after/);
+  assert.match(html, /&nbsp;&nbsp;NG&nbsp;&nbsp;/);
   assert.match(html, /data-orientation="anime"[^>]*>ア</);
   assert.doesNotMatch(html, />アニメ</);
-  // NG: wide red speech bubble.
+  // NG: plain big button, no speech bubble.
   assert.match(styles, /#blockButton \{[\s\S]*?min-width: 84px/);
-  assert.match(styles, /#blockButton::after/);
+  assert.doesNotMatch(styles, /#blockButton::after/);
+  assert.match(html, /&nbsp;&nbsp;NG&nbsp;&nbsp;/);
   let previous = anime;
   for (const page of [1, 2, 3, 4]) {
     const at = html.indexOf(`data-manga="${page}"`);
