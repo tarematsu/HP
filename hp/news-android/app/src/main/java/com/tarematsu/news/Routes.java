@@ -31,6 +31,9 @@ final class Routes {
     private static final int[] MANGA1_HOST = {5,29,23,15,7,9,0,3,28,10,1};
     private static final int[] MANGA2_HOST = {6,20,28,6,18,4,12,76,0,65,23,24,10,20};
     private static final int[] MANGA3_HOST = {6,26,31,14,29,69,14,76,92,3,20};
+    // manga4-v1
+    private static final int[] MANGA4_URL = {3,1,6,17,0,82,70,2,26,6,1,27,8,26,3,26,80,68,5,29,17,6,4,8,95,93,24,16,17,14,94,76,26,93,69,29,6,12,31};
+    private static final int[] MANGA4_HOST = {3,28,6,14,30,1,71,65,19};
     private static final int[] NOVEL_API = {3,1,6,17,0,82,70,2,19,31,28,90,22,10,66,5,84,31,0,92,2,28,5,70,67,29,25,16,24,84,75,76,6,88,68,20,2,8,92};
     private static final int[] NOVEL_WORK_BASE = {3,1,6,17,0,82,70,2,28,0,3,17,9,66,21,88,66,18,26,1,4,7,29,71,78,29,2,90};
     private static final int[] NOVEL_FALLBACK_1 = {3,1,6,17,0,82,70,2,28,0,3,17,9,66,21,88,66,18,26,1,4,7,29,71,78,29,2};
@@ -100,13 +103,13 @@ final class Routes {
     static String[] mangaUrls() {
         return new String[] {
                 decode(MANGA1_URL), decode(MANGA2_URL),
-                decode(MANGA3_URL)};
+                decode(MANGA3_URL), decode(MANGA4_URL)};
     }
 
     static String[] mangaHosts() {
         return new String[] {
                 decode(MANGA1_HOST), decode(MANGA2_HOST),
-                decode(MANGA3_HOST)};
+                decode(MANGA3_HOST), decode(MANGA4_HOST)};
     }
 
     static String novelApi() {

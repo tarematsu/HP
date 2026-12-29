@@ -10,11 +10,11 @@ const activity = readFileSync(
   'utf8',
 );
 
-test('manga tabs 1/2/3 sit right of anime and before NG', () => {
+test('manga tabs 1/2/3/4 sit right of anime and before NG', () => { // manga4-v1
   const anime = html.indexOf('data-orientation="anime"');
   const ng = html.indexOf('id="blockButton"');
   let previous = anime;
-  for (const page of [1, 2, 3]) {
+  for (const page of [1, 2, 3, 4]) {
     const at = html.indexOf(`data-manga="${page}"`);
     assert.ok(at > previous && ng > at, `manga${page} order`);
     assert.match(html, new RegExp(`data-manga="${page}"[^>]*>漫画${page}<`));
@@ -22,13 +22,15 @@ test('manga tabs 1/2/3 sit right of anime and before NG', () => {
   }
 });
 
-test('manga2/3 urls and bridge page routing', () => {
+test('manga2/3/4 urls and bridge page routing', () => {
   assert.match(app, /mangalear\.blog/);
   assert.match(app, /momon-ga\.la\/popularity/);
+  assert.match(app, /hitomi\.la\/popular\/week-all/);
   assert.match(app, /bridge\?\.openMangaPage/);
   assert.match(activity, /public void openMangaPage\(int page\)/);
   assert.match(activity, /"mangalear\.blog"/);
   assert.match(activity, /"momon-ga\.la"/);
+  assert.match(activity, /"hitomi\.la"/);
 });
 
 test('manga2 scroll redirect is blocked, same-site allowed', () => {
@@ -100,8 +102,8 @@ test('filter menu fits narrow portrait so all manga tabs show', () => {
 test('manga pages show bottom-right tab switcher overlay', () => {
   assert.match(activity, /showMangaTabBar\(page\)/);
   // NG is hidden while on manga tabs.
-  assert.match(activity, /"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3"/);
-  assert.doesNotMatch(activity, /"漫画3", "NG"/);
+  assert.match(activity, /"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3", "漫画4"/);
+  assert.doesNotMatch(activity, /"漫画4", "NG"/);
   assert.match(activity, /Gravity\.BOTTOM \| Gravity\.END/);
   assert.match(activity, /index - 2 == currentPage/);
   // Switching manga destroys previous WebView; player tabs close manga
@@ -138,11 +140,11 @@ test('manga tab survives pause/trim/auth instead of bouncing to video', () => {
   assert.match(activity, /private void closeManga\(\) \{\s*mangaPage = 0;/);
 });
 
-test('novel tab sits right of manga3 and before NG', () => {
-  const manga3 = html.indexOf('data-manga="3"');
+test('novel tab sits right of manga4 and before NG', () => {
+  const manga4 = html.indexOf('data-manga="4"');
   const novel = html.indexOf('data-novel');
   const ng = html.indexOf('id="blockButton"');
-  assert.ok(novel > manga3 && ng > novel, 'novel order');
+  assert.ok(novel > manga4 && ng > novel, 'novel order');
   assert.match(html, /data-novel[^>]*>小説</);
   assert.match(app, /bridge\?\.openNovel/);
   assert.match(app, /noc\.syosetu\.com/);

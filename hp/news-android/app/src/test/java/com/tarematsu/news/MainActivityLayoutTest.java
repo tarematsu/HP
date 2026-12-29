@@ -7122,9 +7122,10 @@ public class MainActivityLayoutTest {
                 .endsWith("/v1/environment"));
         assertTrue(Routes.manifestUrl()
                 .endsWith("/v1/kurashi-update/manifest"));
-        assertEquals(3, Routes.mangaUrls().length);
-        assertEquals(3, Routes.mangaHosts().length);
-        for (int i = 0; i < 3; i++) {
+        // manga4-v1
+        assertEquals(4, Routes.mangaUrls().length);
+        assertEquals(4, Routes.mangaHosts().length);
+        for (int i = 0; i < 4; i++) {
             assertTrue(Routes.mangaUrls()[i].contains(
                     Routes.mangaHosts()[i]));
         }
@@ -7179,7 +7180,7 @@ public class MainActivityLayoutTest {
     @Test
     public void xxxMangaTabBarOpensNovelAndReturns()
             throws Exception {
-        // 漫画1-3 / 動画メニュー -> 小説 and back, through the
+        // 漫画1-4 / 動画メニュー -> 小説 and back, through the
         // native tab switcher overlay. Regression: the 小説
         // button looked dead from 漫画1 (tiny tap target over
         // the reader's right-edge page-turn zone).
@@ -7225,7 +7226,7 @@ public class MainActivityLayoutTest {
 
         // Every manga page reaches the novel viewer, and the
         // novel viewer reaches every manga page back.
-        for (int page = 1; page <= 3; page++) {
+        for (int page = 1; page <= 4; page++) {
             if (page > 1) {
                 clickTab(player, "漫画" + page);
                 assertEquals(page,
@@ -7348,8 +7349,8 @@ public class MainActivityLayoutTest {
                         .SCREEN_ORIENTATION_PORTRAIT,
                 orientation[0]);
 
-        // 漫画1-3 and 小説 open through the bridge.
-        for (int page = 1; page <= 3; page++) {
+        // 漫画1-4 and 小説 open through the bridge.
+        for (int page = 1; page <= 4; page++) {
             bridgeClass.getMethod("openMangaPage", int.class)
                     .invoke(bridge, page);
             shadowOf(Looper.getMainLooper()).idle();

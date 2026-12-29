@@ -30,7 +30,7 @@ import java.util.concurrent.Executor;
 
 /**
  * XXX tab: the former standalone video-player APK (web player with
- * 縦/横/アニメ/NG filter menu and swipe gestures, plus 漫画1-3)
+ * 縦/横/アニメ/NG filter menu and swipe gestures, plus 漫画1-4)
  * embedded in くらし. Authentication is required only when entering
  * the tab; leaving it (or backgrounding the app while inside) locks
  * it again: the player WebView is destroyed (renderer memory
@@ -49,7 +49,7 @@ final class XxxPlayer {
     // Obfuscated in Routes (XXX destination).
     static final String DEFAULT_URL = Routes.xxxUrl();
 
-    // Manga tabs: 1=nhentai, 2=mangalear, 3=momon-ga. Only one manga
+    // Manga tabs 1-4 (manga4-v1). Only one manga
     // WebView exists at a time; opening a tab destroys the previous one.
     private static final String[] MANGA_URLS =
             Routes.mangaUrls();
@@ -586,7 +586,7 @@ final class XxxPlayer {
         destroyNovel();
     }
 
-    // ---- Manga (漫画1-3), one WebView at a time ----
+    // ---- Manga (漫画1-4), one WebView at a time ----
 
     private WebView createMangaView(int page) {
         WebView view = new WebView(activity);
@@ -770,7 +770,7 @@ final class XxxPlayer {
         bar.setPadding(pad, pad, pad, pad);
         // Mirrors the player filter menu without NG (hidden on manga).
         String[] labels = {"縦", "横", "過去縦", "過去横", "アニメ",
-                "漫画1", "漫画2", "漫画3", "小説"};
+                "漫画1", "漫画2", "漫画3", "漫画4", "小説"};
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
             TextView tab = new TextView(activity);
@@ -781,7 +781,7 @@ final class XxxPlayer {
             // tap on 小説 easily missed and landed on the
             // manga page instead (漫画1 turns the page on a
             // right-edge tap, so the button looked dead).
-            tab.setMinWidth(dp(40));
+            tab.setMinWidth(dp(36));
             tab.setMinHeight(dp(44));
             tab.setPadding(dp(6), dp(10), dp(6), dp(10));
             boolean current = index >= 5 && index - 4 == currentPage;
@@ -928,7 +928,8 @@ final class XxxPlayer {
     }
 
     private void onMangaTabSelected(int index) {
-        if (index == 8) {
+        // manga4-v1: 小説 moved one slot right.
+        if (index == 9) {
             boolean novelVisible = novelOpen && novelViewer != null
                     && novelViewer.root().getVisibility()
                             == View.VISIBLE
@@ -1024,7 +1025,7 @@ final class XxxPlayer {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         novelViewer.root().bringToFront();
-        showMangaTabBar(4);
+        showMangaTabBar(5);
         bringMangaTabBarToFront();
         setPrivacyOverlayVisible(false);
         novelViewer.show();
@@ -1039,7 +1040,7 @@ final class XxxPlayer {
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         novelViewer.root().setVisibility(View.VISIBLE);
         novelViewer.root().bringToFront();
-        if (mangaTabBar == null) showMangaTabBar(4);
+        if (mangaTabBar == null) showMangaTabBar(5);
         else revealMangaTabBar();
         setPrivacyOverlayVisible(false);
     }

@@ -38,15 +38,17 @@ public final class MainActivity extends Activity {
     private static final String KEY_BASE_URL = "base_url";
     private static final String DEFAULT_URL = "https://example.workers.dev";
 
-    // Manga tabs: 1=nhentai, 2=mangalear, 3=momon-ga. Only one manga
+    // Manga tabs 1-4 (manga4-v1). Only one manga
     // WebView exists at a time; opening a tab destroys the previous one.
     private static final String[] MANGA_URLS = {
             "https://nhentai.net/language/japanese/?sort=popular-week",
             "https://www.mangalear.blog/",
-            "https://momon-ga.la/popularity/"
+            "https://momon-ga.la/popularity/",
+            "https://hitomi.la/popular/week-all.html"
     };
     private static final String[] MANGA_HOSTS = {
-            "nhentai.net", "mangalear.blog", "momon-ga.la"
+            "nhentai.net", "mangalear.blog", "momon-ga.la",
+            "hitomi.la"
     };
     // Injected into manga2 (mangalear): scrolling after load triggers an
     // unwanted ad redirect. Neutralise popups/meta-refresh and remove
@@ -292,7 +294,7 @@ public final class MainActivity extends Activity {
     }
 
     // Bottom-right tab switcher overlaid on every manga page, mirroring
-    // the player filter menu without NG (縦/横/アニメ/漫画1/漫画2/漫画3) so the
+    // the player filter menu without NG (縦/横/アニメ/漫画1-4) so the
     // user can jump straight back to a player tab or another manga page.
     // The current manga tab is highlighted. Kept unobtrusive: small,
     // semi-transparent, and auto-hides after a few seconds, leaving only
@@ -304,7 +306,7 @@ public final class MainActivity extends Activity {
         bar.setBackgroundColor(0x66111111);
         int pad = dp(2);
         bar.setPadding(pad, pad, pad, pad);
-        String[] labels = {"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3"};
+        String[] labels = {"縦", "横", "アニメ", "漫画1", "漫画2", "漫画3", "漫画4"};
         for (int i = 0; i < labels.length; i++) {
             final int index = i;
             TextView tab = new TextView(this);
@@ -312,7 +314,7 @@ public final class MainActivity extends Activity {
             tab.setTextSize(11);
             tab.setGravity(Gravity.CENTER);
             tab.setPadding(dp(6), dp(3), dp(6), dp(3));
-            boolean current = index >= 3 && index <= 5 && index - 2 == currentPage;
+            boolean current = index >= 3 && index <= 6 && index - 2 == currentPage;
             tab.setTextColor(current ? 0xddffffff : 0xaacccccc);
             tab.setBackgroundColor(current ? 0x992563eb : 0x00000000);
             tab.setClickable(true);
@@ -430,7 +432,7 @@ public final class MainActivity extends Activity {
     }
 
     private void onMangaTabSelected(int index) {
-        if (index >= 3 && index <= 5) {
+        if (index >= 3 && index <= 6) {
             // Another manga page; showManga destroys the previous
             // manga WebView first (memory care).
             if (index - 2 != mangaPage) showManga(index - 2);
