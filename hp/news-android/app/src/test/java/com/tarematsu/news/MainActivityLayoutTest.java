@@ -752,6 +752,22 @@ public class MainActivityLayoutTest {
         assertNotNull("thinking error label",
                 findText(activity,
                         "思考エラー：応答がなかったよ"));
+        // llm-gen-time-v1: generation time right of
+        // the assistant bubble must actually render.
+        msgs.put(new org.json.JSONObject()
+                .put("id", "llm-gen-test")
+                .put("role", "assistant").put("kind", "chat")
+                .put("text", "生成したよ")
+                .put("genMs", 3200).put("genTokens", 186));
+        setField(viewer, "lastMessagesSignature", null);
+        render.invoke(viewer);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        TextView genLabel = findText(activity,
+                "思考3.2秒\n58 tok/s");
+        assertNotNull("gen time label", genLabel);
+        assertTrue("gen time label on screen",
+                genLabel.getWidth() > 0);
         setField(viewer, "chatThinking", false);
         assertNotNull("bubble text unchanged",
                 findText(activity, "こんにちは"));

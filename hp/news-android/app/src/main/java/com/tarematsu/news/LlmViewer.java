@@ -2035,8 +2035,23 @@ final class LlmViewer {
             boolean sendingNow = pending && chatSending
                     && chatSendingId.equals(
                             m.optString("id", ""));
+            // llm-gen-time-v1: reserve room right of
+            // the assistant bubble for 思考○○秒 /
+            // tok/s; otherwise the label is laid out
+            // past the screen edge and never seen.
+            long genMsEarly = m.optLong("genMs", 0);
+            boolean speedLabel = !mine && !system
+                    && genMsEarly > 0;
             if (mine && !sendingNow) lp.leftMargin = dp(48);
-            else if (!system) lp.rightMargin = dp(48);
+            else if (!system && !speedLabel) {
+                lp.rightMargin = dp(48);
+            }
+            if (speedLabel) {
+                int screenW = activity.getResources()
+                        .getDisplayMetrics().widthPixels;
+                bubble.setMaxWidth(Math.max(dp(160),
+                        screenW - dp(150)));
+            }
             if (sendingNow) {
                 // llm-bubble-label-v1: 送信中... only,
                 // attached left of the bubble. Once
@@ -2059,8 +2074,8 @@ final class LlmViewer {
             // llm-speed-bubble-v1: generation time /
             // speed right of the assistant bubble,
             // bottom aligned like the sending label.
-            long genMs = m.optLong("genMs", 0);
-            if (!mine && !system && genMs > 0) {
+            long genMs = genMsEarly;
+            if (speedLabel) {
                 long genTokens = m.optLong(
                         "genTokens", 0);
                 String label = "思考"

@@ -330,3 +330,4 @@ check "llm bubble label" "llm-bubble-label-v1" LlmViewer.java present
 check "llm send error label" "送信エラー：" LlmViewer.java present
 check "llm thinking error label" "思考エラー：" LlmViewer.java present
 check "llm no thinking bubble label" "\"思考中...\"" LlmViewer.java absent
+check "llm gen time" "llm-gen-time-v1" LlmViewer.java present
