@@ -620,6 +620,16 @@ public class MainActivity extends Activity {
         if (!isKnownSource(selectedSource)) {
             selectedSource = DEFAULT_SOURCE;
         }
+        // ニュース widget tap: land on the ニュース tab
+        // even when a restore pointed elsewhere.
+        if (getIntent() != null && getIntent()
+                .getBooleanExtra(
+                        NewsWidgetProvider.EXTRA_OPEN_NEWS,
+                        false)) {
+            selectedSource = DEFAULT_SOURCE;
+            selectedNewsService = DEFAULT_SOURCE;
+            screen = Screen.LIST;
+        }
         showList();
         loadCategoryAsync(true);
         preloadMailCache();
@@ -865,6 +875,12 @@ public class MainActivity extends Activity {
             pendingMailUid = notifiedUid;
             openMailRefresh = true;
             selectSource("メール");
+            return;
+        }
+        // ニュース widget tap while already running.
+        if (intent.getBooleanExtra(
+                NewsWidgetProvider.EXTRA_OPEN_NEWS, false)) {
+            selectSource(NEWS_SOURCE);
         }
     }
 

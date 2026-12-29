@@ -2867,6 +2867,11 @@ final class NewsStore {
             Log.i(TAG, "refresh " + category + " ok: " + count
                     + " articles in "
                     + (System.currentTimeMillis() - startedAt) + "ms");
+            if (DEFAULT_CATEGORY.equals(category)) {
+                // ニュース widget shows this cache; refresh
+                // it now instead of on a periodic timer.
+                NewsWidgetProvider.updateAll(context);
+            }
             return count;
         } catch (Exception e) {
             // Old cache stays untouched (writeStore is last and

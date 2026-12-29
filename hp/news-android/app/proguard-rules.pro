@@ -28,6 +28,9 @@
 -keep class com.tarematsu.news.RefreshJobService { *; }
 -keep class com.tarematsu.news.MailIdleService { *; }
 -keep class com.tarematsu.news.BootReceiver { *; }
+# ニュース widget provider: instantiated by the
+# framework by name from the manifest.
+-keep class com.tarematsu.news.NewsWidgetProvider { *; }
 # XXX WebView JS bridge: called from JavaScript by name
 # (isLandscape / getDisplayRotationDegrees /
 # usesPortraitFixedTouchAxes / openManga /

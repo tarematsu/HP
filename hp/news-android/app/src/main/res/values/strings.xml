@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="news_widget_name">ニュース</string>
+    <string name="news_widget_description">Yahoo!ニュース主要の見出し（キャッシュ表示）</string>
+</resources>

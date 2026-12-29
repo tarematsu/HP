@@ -267,6 +267,18 @@ fi
 for gone in MuseChatViewer.java LauncherActivity.java ChatAttachments.java ChatMarkdown.java; do
   if [ -e "$src/$gone" ]; then echo "FAIL deleted file present $gone"; fail=1; else echo "ok   deleted $gone"; fi
 done
+# ニュース widget (2026-12-29): cached headlines only,
+# no periodic wakeup, provider kept by name.
+check "news widget provider" "class NewsWidgetProvider" NewsWidgetProvider.java present
+check "news widget no fetch" "HttpURLConnection" NewsWidgetProvider.java absent
+check "news widget manifest" "NewsWidgetProvider" ../../../../AndroidManifest.xml present
+check "news widget keep" "NewsWidgetProvider" ../../../../../../proguard-rules.pro present
+check "news widget update hook" "NewsWidgetProvider.updateAll" NewsStore.java present
+if grep -q 'updatePeriodMillis="0"' app/src/main/res/xml/news_widget_info.xml; then
+  echo "ok   news widget no periodic update"
+else
+  echo "FAIL news widget periodic update"; fail=1
+fi
 echo "empty-catch: $(grep -rn 'catch.*ignored' "$src" --include='*.java' | wc -l)"
 echo "version: $(grep -E 'versionName' app/build.gradle | tr -s ' ')"
 [ "$fail" -eq 0 ] && echo "consistency: OK" || echo "consistency: FAIL"
