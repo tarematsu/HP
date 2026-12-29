@@ -63,7 +63,7 @@ describe("local llm mailbox", () => {
     expect(all.messages[0]?.status).toBe("done");
     expect(all.power).toMatchObject({
       pc: "on", llm: "on", phase: "responding",
-      model: "qwen" });
+      model: "" });
   });
 
   it("queues power commands and rejects bad actions",
@@ -96,9 +96,9 @@ describe("local llm mailbox", () => {
             model?: string; text: string }>;
         };
       expect(job.pending[0]?.action).toBe("switch");
-      expect(job.pending[0]?.model).toBe("llm-jp");
+      expect(job.pending[0]?.model).toBe("gemma4");
       expect(job.pending[0]?.text)
-        .toBe("LLM-jpに切り替え");
+        .toBe("Gemma-4-26B-A4B Platoに切り替え");
     });
 
   it("separates PC power and LLM toggles",
@@ -200,7 +200,7 @@ describe("local llm mailbox", () => {
         id: "s1", kind: "power", action: "switch",
         model: "llm-jp",
       }), env);
-      expect(await texts()).toEqual(["LLM-jpに切り替え"]);
+      expect(await texts()).toEqual(["Gemma-4-26B-A4B Platoに切り替え"]);
       // A chat that auto-started the LLM clears all
       // but its own prompt; context then has no past.
       await receiveLocalLlm(post({

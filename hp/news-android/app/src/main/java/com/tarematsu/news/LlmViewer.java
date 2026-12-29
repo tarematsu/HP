@@ -82,7 +82,7 @@ final class LlmViewer {
     private boolean localPending;
     private EditText input;
     private boolean polling;
-    private String model = "qwen";
+    private String model = "gemma4";
     private Boolean lastBusy;
     private String lastMessagesSignature;
     private TextView pcToggle;
@@ -90,11 +90,10 @@ final class LlmViewer {
     // llm-nolog-v1: model selection is ONE selection
     // button opening a list, so adding models stays a
     // one-line MODELS entry (no chip rows to grow).
+    // llm-del3-v1: LLM-jp / Qwen3-8B / Muse-Glimmer
+    // deleted 2026-12-29; only these two remain.
     private static final String[][] MODELS = {
-            {"qwen", "Qwen3-8B"},
-            {"llm-jp", "LLM-jp"},
             {"qwen35", "Qwen4-35B (Strata)"},
-            {"glimmer", "Muse-Glimmer-30B (8GB)"},
             {"gemma4", "Gemma-4-26B-A4B Plato"},
     };
     private static final String[][] IMAGE_MODELS = {
@@ -231,7 +230,15 @@ final class LlmViewer {
         buildModeRow(root);
         model = activity.getSharedPreferences(
                 "llm-tab", android.content.Context.MODE_PRIVATE)
-                .getString("model", "qwen");
+                .getString("model", "gemma4");
+        // llm-del3-v1: a deleted model left in prefs
+        // falls back to the default instead of sending
+        // a dead id.
+        boolean knownModel = false;
+        for (String[] m : MODELS) {
+            if (m[0].equals(model)) knownModel = true;
+        }
+        if (!knownModel) model = "gemma4";
         // llm-lowram3-v1: image model choice saved on
         // device; anything unknown is NoobAI.
         imageModel = activity.getSharedPreferences(
@@ -1438,13 +1445,10 @@ final class LlmViewer {
                     ? "" : detail;
             String m = hideModel ? ""
                     : power.optString("model", "");
-            String modelLabel = "llm-jp".equals(m)
-                    ? "LLM-jp" : "gemma4".equals(m)
-                    ? "Gemma-4-26B-A4B Plato" : "glimmer".equals(m)
-                    ? "Muse-Glimmer-30B (8GB)" : "qwen35".equals(m)
+            String modelLabel = "gemma4".equals(m)
+                    ? "Gemma-4-26B-A4B Plato" : "qwen35".equals(m)
                     ? "Qwen4-35B (Strata)" : "comfy".equals(m)
-                    ? "画像生成" : "qwen".equals(m)
-                    ? "Qwen3-8B" : "";
+                    ? "画像生成" : "";
             long ts = power.optLong("ts", 0);
             long age = ts > 0 ? Math.max(0,
                     (System.currentTimeMillis() - ts)

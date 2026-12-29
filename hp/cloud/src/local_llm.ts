@@ -149,12 +149,10 @@ function sanitizePower(raw: unknown): LocalLlmPower {
     phase: (typeof p.phase === "string"
       && PHASES.has(p.phase)
       ? p.phase : "unknown") as LocalLlmPhase,
-    model: p.model === "llm-jp" ? "llm-jp"
-      : p.model === "gemma4" ? "gemma4"
-      : p.model === "glimmer" ? "glimmer"
+    // llm-del3-v1: deleted ids sanitize to "".
+    model: p.model === "gemma4" ? "gemma4"
       : p.model === "qwen35" ? "qwen35"
-      : p.model === "comfy" ? "comfy"
-      : p.model === "qwen" ? "qwen" : "",
+      : p.model === "comfy" ? "comfy" : "",
   };
 }
 
@@ -328,10 +326,10 @@ export async function receiveLocalLlm(
         .includes(action)) {
     return json({ error: "bad action" }, { status: 400 });
   }
-  const model = body.model === "llm-jp" ? "llm-jp"
-    : body.model === "gemma4" ? "gemma4"
-    : body.model === "glimmer" ? "glimmer"
-    : body.model === "qwen35" ? "qwen35" : "qwen";
+  // llm-del3-v1: deleted/unknown ids (old app) go
+  // to the default Gemma-4, never a dead model.
+  const model = body.model === "qwen35" ? "qwen35"
+    : "gemma4";
   const label = kind === "power"
     ? action === "on" || action === "pc-on"
         ? "PC電源オン"
@@ -340,10 +338,8 @@ export async function receiveLocalLlm(
       : action === "llm-on" ? "LLMオン"
       : action === "llm-off" ? "LLMオフ"
       : action === "switch"
-        ? (model === "llm-jp" ? "LLM-jp"
-            : model === "gemma4" ? "Gemma-4-26B-A4B Plato"
-            : model === "glimmer" ? "Muse-Glimmer-30B (8GB)"
-            : model === "qwen35" ? "Qwen4-35B (Strata)" : "Qwen3-8B")
+        ? (model === "qwen35" ? "Qwen4-35B (Strata)"
+            : "Gemma-4-26B-A4B Plato")
           + "に切り替え"
         : "電源状態を確認"
     : text;

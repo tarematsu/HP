@@ -597,7 +597,7 @@ public class MainActivityLayoutTest {
                 new org.json.JSONObject()
                         .put("pc", "on").put("llm", "on")
                         .put("phase", "idle")
-                        .put("model", "qwen")
+                        .put("model", "gemma4")
                         .put("ts",
                                 System.currentTimeMillis()));
         java.lang.reflect.Method renderToggles =
@@ -637,7 +637,7 @@ public class MainActivityLayoutTest {
                 new org.json.JSONObject()
                         .put("pc", "on").put("llm", "off")
                         .put("phase", "stopping")
-                        .put("model", "qwen")
+                        .put("model", "gemma4")
                         .put("detail", "切り替え中")
                         .put("ts",
                                 System.currentTimeMillis()));
@@ -655,12 +655,12 @@ public class MainActivityLayoutTest {
                 stoppingText.contains("停止中"));
         assertTrue("no model while stopping: "
                         + stoppingText,
-                !stoppingText.contains("Qwen3-8B"));
+                !stoppingText.contains("Gemma-4"));
         setField(viewer, "power",
                 new org.json.JSONObject()
                         .put("pc", "on").put("llm", "off")
                         .put("phase", "starting")
-                        .put("model", "qwen")
+                        .put("model", "gemma4")
                         .put("detail", "LLM応答待ち（試行中）")
                         .put("ts",
                                 System.currentTimeMillis()));
