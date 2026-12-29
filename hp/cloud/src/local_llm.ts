@@ -126,9 +126,6 @@ export interface LocalLlmPower {
   // llm-stabilize-v1: scene start, separate from ts
   // publish freshness (stale-lockout expiry).
   phaseSince: number;
-  // llm-stabilize-v1: scene start, separate from ts
-  // publish freshness (stale-lockout expiry).
-  phaseSince: number;
   // Realtime phase while the LLM tab is open:
   // 起動中/応答中/確認中(試行中)/待機中/停止中.
   phase: LocalLlmPhase;
@@ -167,7 +164,6 @@ const EMPTY_SYNC = {
 
 const EMPTY_POWER: LocalLlmPower = {
   pc: "unknown", llm: "unknown", detail: "", ts: 0,
-  phaseSince: 0,
   phaseSince: 0,
   phase: "unknown", model: "",
 };
@@ -546,7 +542,7 @@ export async function readLocalLlmJob(
   } catch {
     state = { seq: 0, messages: [],
       power: { ...EMPTY_POWER }, watchUntil: 0,
-      session: 0 };
+      session: 0, ...EMPTY_SYNC };
   }
   // llm-tab-context-v1: context MUST end at the
   // pending prompt itself. Excluding pending user rows
