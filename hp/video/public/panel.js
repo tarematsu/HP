@@ -41,6 +41,15 @@ export function dailyBackground(images, dateKey) {
   const saved = pool.filter((value) => value !== '/panel-bg.svg');
   const draw = saved.length ? saved : pool;
   if (!draw.length) return '';
+  // Today's freshly generated background wins outright
+  // (panel-bg-today-v1, 2026-12-30): the morning job names
+  // files YYYY-MM-DD-<scene>.webp, and the user expects that
+  // image on the tablet the same day, not a hash draw that
+  // may land on an older pool entry. Hash draw remains the
+  // fallback for days with no fresh generation.
+  const today = draw.filter((value) =>
+    value.includes(`/panel-bg/${dateKey}-`)).sort();
+  if (today.length) return today[today.length - 1];
   let hash = 0x811c9dc5;
   for (const ch of String(dateKey)) {
     hash ^= ch.codePointAt(0);

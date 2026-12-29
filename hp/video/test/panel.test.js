@@ -183,6 +183,9 @@ test('daily background is a stable date-seeded pool draw', async () => {
   }
   assert.deepEqual([...drawn].sort(), pool.slice(1, 3).sort());
   assert.equal(dailyBackground([], '2026-12-24'), '');
+  // Today's generated file wins over the hash draw.
+  assert.equal(dailyBackground(pool, '2026-12-26'),
+    'http://127.0.0.1:17321/panel-bg/2026-12-26-b.webp');
   assert.equal(jstDateKey(new Date('2026-12-24T15:30:00Z')),
     '2026-12-25');
   // Backgrounds live on the tablet, not in the repo: the
