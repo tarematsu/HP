@@ -140,6 +140,12 @@ describe("local llm mailbox", () => {
           pending: Array<{ action?: string }> };
       expect(job.pending.map(m => m.action))
         .toEqual(["llm-on", "pc-off"]);
+      // llm-session-log-v2: completing pc-off deletes
+      // the whole session log.
+      await receiveLocalLlmJob(post({
+        id: "t4", answer: "PCをシャットダウンするよ",
+      }), env);
+      expect(await texts()).toEqual([]);
     });
 
   it("watch heartbeat gates status, adds no message",
@@ -208,12 +214,17 @@ describe("local llm mailbox", () => {
           context: Array<{ text: string }> };
       expect(job.context.map(m => m.text))
         .toEqual(["自動起動の質問"]);
-      // Power off does not clear; the next start does.
+      // llm-session-log-v2: log stays while running,
+      // power-off completion deletes it all.
       await receiveLocalLlm(post({
         id: "p2", kind: "power", action: "off",
       }), env);
       expect(await texts()).toEqual([
         "自動起動の質問", "PC電源オフ"]);
+      await receiveLocalLlmJob(post({
+        id: "p2", answer: "PCをシャットダウンするよ",
+      }), env);
+      expect(await texts()).toEqual([]);
     });
 
   it("job context ends at the pending prompt",
@@ -376,8 +387,9 @@ describe("local llm image generation mailbox", () => {
           power: { model: string } };
       const kept = all.messages
         .map(m => m.imageId).filter(Boolean);
-      // llm-nolog-v1: only the newest image is kept.
-      expect(kept).toEqual(["g5"]);
+      // llm-session-log-v2: newest 4 images are kept
+      // for the session.
+      expect(kept).toEqual(["g2", "g3", "g4", "g5"]);
       expect(all.power.model).toBe("comfy");
       expect(store.has("local-llm/images/g1"))
         .toBe(false);
@@ -389,13 +401,14 @@ describe("local llm image generation mailbox", () => {
       expect(ok.status).toBe(200);
       expect(ok.headers.get("Content-Type"))
         .toBe("image/png");
-      // Served once: object and row are gone.
+      // llm-session-log-v2: reading does not delete;
+      // reopening the tab shows the image again.
       expect(store.has("local-llm/images/g5"))
-        .toBe(false);
+        .toBe(true);
       const again = await readLocalLlmImage(new Request(
         "https://example.test/v1/local-llm/image"
         + "?id=g5"), env);
-      expect(again.status).toBe(404);
+      expect(again.status).toBe(200);
       // Dropped / unknown ids are not served.
       const gone = await readLocalLlmImage(new Request(
         "https://example.test/v1/local-llm/image"
@@ -409,9 +422,9 @@ describe("local llm image generation mailbox", () => {
         .toBe(false);
     });
 
-  it("ack deletes received rows, pending stays",
+  it("ack keeps session rows until restart/off",
     async () => {
-      // llm-nolog-v1
+      // llm-session-log-v2
       const { env } = makeImageEnv();
       await receiveLocalLlm(post({
         id: "c1", kind: "chat", text: "質問",
@@ -437,8 +450,8 @@ describe("local llm image generation mailbox", () => {
           "https://example.test/v1/local-llm?after=0"),
         env)).json() as {
           messages: Array<{ text: string }> };
-      // Only the still-pending prompt remains in R2.
-      expect(after.messages.map(m => m.text))
-        .toEqual(["次の質問"]);
+      // Session log stays while running.
+      expect(after.messages.map(m => m.text)).toEqual([
+        "質問", "答え", "次の質問"]);
     });
 });

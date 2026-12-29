@@ -10,11 +10,13 @@ import type { Env } from "./sources";
 // tailnet, and posts answers + PC power status back.
 // Nothing here calls an external AI; the text only ever
 // travels phone -> cloud R2 -> tablet bridge -> local PC.
-// llm-nolog-v1: R2 is transit only, never a log.
-// The phone acks received rows and they are deleted;
-// images are served once then deleted; stale rows
-// expire. Chat context lives in bridge RAM only.
-// D1 untouched.
+// llm-session-log-v2: the mailbox holds the session
+// log only while the LLM / image generation runs.
+// It is cleared on restart (LLM on, model switch,
+// chat auto-start, fresh image session) and on power
+// off (LLM off, PC off); ack and reading an image do
+// not delete anything. Chat context lives in bridge
+// RAM only. D1 untouched.
 //
 //  POST /v1/local-llm        paired; { id, kind:"chat",
 //                              text } or { id,
@@ -43,16 +45,15 @@ import type { Env } from "./sources";
 // external service, no notification / read-aloud.
 
 const KEY = "local-llm/state.json";
-const MAX_MESSAGES = 60;
-// llm-nolog-v1: retention bounds if the phone never
-// acks (tab closed mid-flight etc.).
-const DONE_TTL_MS = 15 * 60 * 1000;
+const MAX_MESSAGES = 200;
+// llm-session-log-v2: only a stuck pending job
+// expires; done session rows stay until restart/off.
 const PENDING_TTL_MS = 30 * 60 * 1000;
 const MAX_TEXT_CHARS = 8000;
 // llm-image-gen-v1: keep only the newest generated
 // images in R2; older objects are deleted and their
 // rows lose the image reference.
-const MAX_IMAGES_KEPT = 1;
+const MAX_IMAGES_KEPT = 4;
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 const IMAGE_SIZES = new Set([
   "1024x1024", "832x1216", "1216x832",
@@ -210,20 +211,29 @@ async function mutate<T>(
   for (let attempt = 0; attempt < 5; attempt++) {
     const loaded = await load(env);
     const result = apply(loaded.state);
-    // llm-nolog-v1: expire stale rows on every write
-    // (watch heartbeat included) so nothing lingers
-    // even if the phone never acks.
+    // llm-session-log-v2: session rows stay while
+    // running; only stuck pending jobs expire and the
+    // row cap drops the oldest (with their images).
     const now = Date.now();
     const expiredImages: string[] = [];
     loaded.state.messages = loaded.state.messages
       .filter(m => {
-        const ttl = m.status === "pending"
-          ? PENDING_TTL_MS : DONE_TTL_MS;
-        if (now - m.ts <= ttl) return true;
+        if (m.status !== "pending"
+            || now - m.ts <= PENDING_TTL_MS) {
+          return true;
+        }
         if (m.imageId) expiredImages.push(m.imageId);
         return false;
-      })
-      .slice(-MAX_MESSAGES);
+      });
+    if (loaded.state.messages.length > MAX_MESSAGES) {
+      const dropped = loaded.state.messages.slice(
+        0, loaded.state.messages.length - MAX_MESSAGES);
+      for (const m of dropped) {
+        if (m.imageId) expiredImages.push(m.imageId);
+      }
+      loaded.state.messages =
+        loaded.state.messages.slice(-MAX_MESSAGES);
+    }
     const stored = await env.DATA_BUCKET.put(
       KEY, JSON.stringify(loaded.state), {
         httpMetadata: { contentType: "application/json" },
@@ -268,19 +278,9 @@ export async function receiveLocalLlm(
   if (!id) return json({ error: "id required" },
     { status: 400 });
   if (body.kind === "ack") {
-    // llm-nolog-v1: phone received everything up to
-    // ackSeq; delete it from R2. Pending rows stay
-    // (the bridge still needs them) and image rows
-    // stay until the one-time image fetch deletes
-    // them. The phone keeps its in-memory copy only
-    // while the tab is open.
-    const ackSeq = typeof body.ackSeq === "number"
-      ? body.ackSeq : 0;
-    await mutate(env, state => {
-      state.messages = state.messages.filter(m =>
-        m.seq > ackSeq || m.status === "pending"
-        || Boolean(m.imageId));
-    });
+    // llm-session-log-v2: ack no longer deletes; the
+    // session log stays until restart / power off.
+    // Kept as a no-op for older app versions.
     return json({ ok: true });
   }
   if (body.kind === "watch") {
@@ -341,10 +341,12 @@ export async function receiveLocalLlm(
   const message = await mutate(env, state => {
     const existing = state.messages.find(m => m.id === id);
     if (existing) return existing;
-    // llm-clear-on-start-v1: every LLM start (llm-on,
-    // model switch, legacy power on) begins a fresh
-    // chat log; pc-on alone does not start the LLM, so
-    // it does not clear.
+    // llm-session-log-v2: restart (llm-on, model
+    // switch, legacy power on) clears the session log
+    // keeping only this command row; pc-on alone does
+    // not start the LLM, so it does not clear. Power
+    // off clears when the off job completes (below),
+    // so the log stays while still running.
     if (kind === "power"
         && (action === "on" || action === "llm-on"
             || action === "switch")) {
@@ -531,6 +533,19 @@ export async function receiveLocalLlmJob(
           ? { imageId: storedImageId } : {}),
       });
     }
+    // llm-session-log-v2: power off completed: the
+    // whole session log (rows + images) is deleted.
+    if (target.kind === "power"
+        && (target.action === "off"
+            || target.action === "pc-off"
+            || target.action === "llm-off")) {
+      for (const m of state.messages) {
+        if (m.imageId) droppedImages.add(m.imageId);
+      }
+      state.messages = [];
+      state.session++;
+      return { ok: true };
+    }
     // llm-image-gen-v1: retention is minimal — only
     // the newest few generated images stay in R2.
     const withImages = state.messages
@@ -583,22 +598,13 @@ export async function readLocalLlmImage(
   if (!object) {
     return json({ error: "not found" }, { status: 404 });
   }
-  // llm-nolog-v1: serve exactly once. Read the bytes,
-  // delete the object and its mailbox row, then
-  // return; the phone holds the bitmap in memory only
-  // while the tab is open.
-  const bytes = await object.arrayBuffer();
-  const contentType =
-    object.httpMetadata?.contentType || "image/png";
-  await mutate(env, state => {
-    state.messages = state.messages.filter(
-      m => m.imageId !== id);
-  }).catch(() => {});
-  await env.DATA_BUCKET.delete(
-    imageObjectKey(id)).catch(() => {});
-  return new Response(bytes, {
+  // llm-session-log-v2: the image stays for the
+  // session (reopening the tab shows it again); it is
+  // deleted with the log on restart / power off.
+  return new Response(object.body, {
     headers: {
-      "Content-Type": contentType,
+      "Content-Type":
+        object.httpMetadata?.contentType || "image/png",
       "Cache-Control": "private, no-store",
     },
   });

@@ -43,9 +43,11 @@ import java.util.function.Supplier;
  * The phone only talks to the paired cloud mailbox
  * (Routes.localLlmUrl); the bridge drives WoL / SSH /
  * llama-server at home. Chat text never goes to an
- * external AI. History is not persisted on device: it is
- * re-read from the mailbox while the tab is open and
- * dropped when leaving. No notifications, no read-aloud.
+ * external AI. llm-session-log-v2: the session log
+ * stays in the mailbox while the LLM / image
+ * generation runs (reopening the tab re-reads it) and
+ * is cleared on restart / power off. Nothing is
+ * persisted on device. No notifications, no read-aloud.
  */
 final class LlmViewer {
     static final String SOURCE = "LLM";
@@ -99,7 +101,6 @@ final class LlmViewer {
     };
     private TextView modelSelector;
     private long session = -1;
-    private long lastAckSeq;
     // llm-image-gen-v1: image generation mode state
     // (in-memory only; dropped with the tab).
     private boolean imageMode;
@@ -283,11 +284,12 @@ final class LlmViewer {
         polling = false;
         handler.removeCallbacks(poll);
         handler.removeCallbacks(watch);
-        // No on-device history: drop the in-memory copy.
+        // No on-device history: drop the in-memory copy;
+        // the session log is re-read on reopen while the
+        // LLM / image generation is still running.
         messages = new JSONArray();
         seq = 0;
         session = -1;
-        lastAckSeq = 0;
         cachedImageId = null;
         fetchingImageId = null;
         cachedBitmap = null;
@@ -919,40 +921,6 @@ final class LlmViewer {
         messages = next;
     }
 
-    private void ackReceived(JSONArray fresh,
-                             String bearer) {
-        long ackSeq = 0;
-        for (int i = 0; i < fresh.length(); i++) {
-            JSONObject m = fresh.optJSONObject(i);
-            if (m == null) continue;
-            boolean deletable = !"pending".equals(
-                    m.optString("status", ""))
-                    || "assistant".equals(
-                            m.optString("role", ""))
-                    || "system".equals(
-                            m.optString("role", ""));
-            if (deletable) {
-                ackSeq = Math.max(ackSeq,
-                        m.optLong("seq", 0));
-            }
-        }
-        if (ackSeq <= lastAckSeq) return;
-        lastAckSeq = ackSeq;
-        final long target = ackSeq;
-        executor.execute(() -> {
-            try {
-                JSONObject body = new JSONObject();
-                body.put("id", "ack");
-                body.put("kind", "ack");
-                body.put("ackSeq", target);
-                request("POST", Routes.localLlmUrl(),
-                        bearer, body.toString());
-            } catch (Exception ignored) {
-                // TTL expiry is the backstop.
-            }
-        });
-    }
-
     private void postWatch() {
         String bearer = Pairing.bearer(activity);
         if (bearer.isEmpty()) return;
@@ -1017,11 +985,10 @@ final class LlmViewer {
                 JSONObject result = new JSONObject(json);
                 JSONArray fresh =
                         result.optJSONArray("messages");
-                // llm-nolog-v1: the cloud mailbox deletes
-                // acked rows, so merge into the in-memory
-                // copy (tab-open only) instead of
-                // replacing it. A session bump means the
-                // log was cleared: drop the local copy.
+                // llm-session-log-v2: merge into the
+                // in-memory copy (tab-open only). A
+                // session bump means the log was cleared
+                // on restart / power off: drop local copy.
                 long freshSession =
                         result.optLong("session", session);
                 if (session >= 0
@@ -1035,7 +1002,6 @@ final class LlmViewer {
                 session = freshSession;
                 if (fresh != null) {
                     mergeMessages(fresh);
-                    ackReceived(fresh, bearer);
                 }
                 seq = Math.max(seq, result.optLong("seq", seq));
                 JSONObject p = result.optJSONObject("power");
