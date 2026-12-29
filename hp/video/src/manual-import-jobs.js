@@ -352,7 +352,11 @@ async function processJobChunk(env, job, updatedAt) {
     result = { imported: 0, inserted: 0, changed: 0 };
   }
 
-  await applyPendingVideoMetadata(env.DB, urls);
+  // Classification-only re-imports (e.g. adult_witch -> anime) change
+  // no video rows; count applied metadata so finalization still
+  // republishes the feed snapshot.
+  const metadataApplied = await applyPendingVideoMetadata(env.DB, urls);
+  if (metadataApplied > 0) result = { ...result, changed: number(result.changed) + metadataApplied };
   const advanced = await advanceJob(env.DB, job, result, updatedAt);
   return {
     ok: true,
