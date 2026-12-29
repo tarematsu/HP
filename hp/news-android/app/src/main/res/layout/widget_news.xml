@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- ニュース widget: icon-size thumbnail + headline +
      time + comment count, row count follows height,
-     tap a row to open that article. widget-thumb-v1. widget-headline-v2: layout_* must be inline, style layout_* are ignored by LayoutParams.
+     tap a row to open that article. widget-thumb-v1. widget-headline-v2: layout_* must be inline, style layout_* are ignored by LayoutParams. widget-rowfit-v1: fixed 50dp rows + 8dp gap, 20dp title, 12dp padding = 44+58*rows; rowsForHeight must match.
      Dark card matching the app. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
@@ -13,7 +13,7 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="20dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -38,7 +38,7 @@
     <LinearLayout
         android:id="@+id/widget_row_1"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="50dp"
         android:layout_marginTop="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -65,7 +65,9 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:lineHeight="16dp"
+                android:includeFontPadding="false" />
 
             <TextView
                 android:id="@+id/widget_meta_1"
@@ -74,14 +76,16 @@
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
                 android:textColor="#9AA3B2"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:lineHeight="14dp"
+                android:includeFontPadding="false" />
         </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_row_2"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="50dp"
         android:layout_marginTop="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -108,7 +112,9 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:lineHeight="16dp"
+                android:includeFontPadding="false" />
 
             <TextView
                 android:id="@+id/widget_meta_2"
@@ -117,14 +123,16 @@
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
                 android:textColor="#9AA3B2"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:lineHeight="14dp"
+                android:includeFontPadding="false" />
         </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_row_3"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="50dp"
         android:layout_marginTop="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -151,7 +159,9 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:lineHeight="16dp"
+                android:includeFontPadding="false" />
 
             <TextView
                 android:id="@+id/widget_meta_3"
@@ -160,14 +170,16 @@
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
                 android:textColor="#9AA3B2"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:lineHeight="14dp"
+                android:includeFontPadding="false" />
         </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_row_4"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="50dp"
         android:layout_marginTop="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -194,7 +206,9 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:lineHeight="16dp"
+                android:includeFontPadding="false" />
 
             <TextView
                 android:id="@+id/widget_meta_4"
@@ -203,14 +217,16 @@
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
                 android:textColor="#9AA3B2"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:lineHeight="14dp"
+                android:includeFontPadding="false" />
         </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_row_5"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="50dp"
         android:layout_marginTop="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -237,7 +253,9 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:lineHeight="16dp"
+                android:includeFontPadding="false" />
 
             <TextView
                 android:id="@+id/widget_meta_5"
@@ -246,14 +264,16 @@
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
                 android:textColor="#9AA3B2"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:lineHeight="14dp"
+                android:includeFontPadding="false" />
         </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_row_6"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="50dp"
         android:layout_marginTop="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -280,7 +300,9 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:lineHeight="16dp"
+                android:includeFontPadding="false" />
 
             <TextView
                 android:id="@+id/widget_meta_6"
@@ -289,14 +311,16 @@
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
                 android:textColor="#9AA3B2"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:lineHeight="14dp"
+                android:includeFontPadding="false" />
         </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_row_7"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="50dp"
         android:layout_marginTop="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -323,7 +347,9 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:lineHeight="16dp"
+                android:includeFontPadding="false" />
 
             <TextView
                 android:id="@+id/widget_meta_7"
@@ -332,14 +358,16 @@
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
                 android:textColor="#9AA3B2"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:lineHeight="14dp"
+                android:includeFontPadding="false" />
         </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_row_8"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="50dp"
         android:layout_marginTop="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -366,7 +394,9 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:lineHeight="16dp"
+                android:includeFontPadding="false" />
 
             <TextView
                 android:id="@+id/widget_meta_8"
@@ -375,14 +405,16 @@
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
                 android:textColor="#9AA3B2"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:lineHeight="14dp"
+                android:includeFontPadding="false" />
         </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_row_9"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="50dp"
         android:layout_marginTop="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -409,7 +441,9 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:lineHeight="16dp"
+                android:includeFontPadding="false" />
 
             <TextView
                 android:id="@+id/widget_meta_9"
@@ -418,14 +452,16 @@
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
                 android:textColor="#9AA3B2"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:lineHeight="14dp"
+                android:includeFontPadding="false" />
         </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_row_10"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="50dp"
         android:layout_marginTop="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -452,7 +488,9 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:lineHeight="16dp"
+                android:includeFontPadding="false" />
 
             <TextView
                 android:id="@+id/widget_meta_10"
@@ -461,14 +499,16 @@
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
                 android:textColor="#9AA3B2"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:lineHeight="14dp"
+                android:includeFontPadding="false" />
         </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_row_11"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="50dp"
         android:layout_marginTop="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -495,7 +535,9 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:lineHeight="16dp"
+                android:includeFontPadding="false" />
 
             <TextView
                 android:id="@+id/widget_meta_11"
@@ -504,14 +546,16 @@
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
                 android:textColor="#9AA3B2"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:lineHeight="14dp"
+                android:includeFontPadding="false" />
         </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_row_12"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="50dp"
         android:layout_marginTop="8dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -538,7 +582,9 @@
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:textColor="#F2F4F7"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:lineHeight="16dp"
+                android:includeFontPadding="false" />
 
             <TextView
                 android:id="@+id/widget_meta_12"
@@ -547,7 +593,9 @@
                 android:layout_marginTop="2dp"
                 android:maxLines="1"
                 android:textColor="#9AA3B2"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:lineHeight="14dp"
+                android:includeFontPadding="false" />
         </LinearLayout>
     </LinearLayout>
 

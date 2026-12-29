@@ -163,13 +163,67 @@ public class NewsWidgetTest {
 
     @Test
     public void rowsFollowWidgetHeight() {
-        // widget-thumb-v1: 48dp row pitch.
+        // widget-rowfit-v1: 44dp chrome + 58dp pitch.
+        // A 400dp widget fits 6 rows, not 7 (the 7th
+        // was clipped at the bottom on device).
         assertEquals(3, NewsWidgetProvider.rowsForHeight(0));
         assertEquals(1, NewsWidgetProvider.rowsForHeight(80));
         assertEquals(1, NewsWidgetProvider.rowsForHeight(110));
         assertEquals(2, NewsWidgetProvider.rowsForHeight(160));
-        assertEquals(4, NewsWidgetProvider.rowsForHeight(250));
-        assertEquals(7,
-                NewsWidgetProvider.rowsForHeight(400));
+        assertEquals(3, NewsWidgetProvider.rowsForHeight(250));
+        assertEquals(5, NewsWidgetProvider.rowsForHeight(391));
+        assertEquals(6, NewsWidgetProvider.rowsForHeight(392));
+        assertEquals(6, NewsWidgetProvider.rowsForHeight(400));
+        assertEquals(7, NewsWidgetProvider.rowsForHeight(450));
+    }
+
+    @Test
+    public void rowsFitMeasuredLayout() {
+        // widget-rowfit-v1: inflate the real layout with
+        // 6 two-line rows visible and measure; the total
+        // must fit the 44 + 58*6 = 392dp the row math
+        // promises, and each row must be exactly 50dp.
+        android.content.Context ctx =
+                RuntimeEnvironment.getApplication();
+        View root = LayoutInflater.from(ctx).inflate(
+                R.layout.widget_news, null);
+        float density = ctx.getResources()
+                .getDisplayMetrics().density;
+        int[] rowIds = {
+            R.id.widget_row_1, R.id.widget_row_2,
+            R.id.widget_row_3, R.id.widget_row_4,
+            R.id.widget_row_5, R.id.widget_row_6,
+            R.id.widget_row_7, R.id.widget_row_8,
+            R.id.widget_row_9, R.id.widget_row_10,
+            R.id.widget_row_11, R.id.widget_row_12,
+        };
+        int[] headlineIds = {
+            R.id.widget_headline_1, R.id.widget_headline_2,
+            R.id.widget_headline_3, R.id.widget_headline_4,
+            R.id.widget_headline_5, R.id.widget_headline_6,
+        };
+        for (int i = 0; i < rowIds.length; i++) {
+            root.findViewById(rowIds[i]).setVisibility(
+                    i < 6 ? View.VISIBLE : View.GONE);
+        }
+        for (int id : headlineIds) {
+            ((TextView) root.findViewById(id)).setText(
+                    "二行に折り返す長い見出しのテストです。"
+                    + "二行に折り返す長い見出しのテストです。");
+        }
+        int w = View.MeasureSpec.makeMeasureSpec(
+                (int) (360 * density),
+                View.MeasureSpec.EXACTLY);
+        int h = View.MeasureSpec.makeMeasureSpec(
+                (int) (800 * density),
+                View.MeasureSpec.AT_MOST);
+        root.measure(w, h);
+        assertTrue("measured height dp "
+                + root.getMeasuredHeight() / density,
+                root.getMeasuredHeight()
+                        <= Math.ceil(392 * density));
+        assertEquals(Math.round(50 * density),
+                root.findViewById(R.id.widget_row_1)
+                        .getMeasuredHeight());
     }
 }

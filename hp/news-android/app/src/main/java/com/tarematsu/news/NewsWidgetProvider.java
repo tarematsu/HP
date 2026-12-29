@@ -210,14 +210,19 @@ public class NewsWidgetProvider extends AppWidgetProvider {
     }
 
     /**
-     * Rows that fit a widget of {@code heightDp}: the
-     * title row plus padding takes about 44dp and each
-     * thumbnail row about 48dp (40dp thumb + 8dp gap).
+     * Rows that fit a widget of {@code heightDp}
+     * (widget-rowfit-v1): root padding 12dp x2 plus a
+     * fixed 20dp title row is 44dp, and each row is a
+     * fixed 50dp plus its 8dp top margin (58dp pitch;
+     * the 2-line headline + meta column is taller than
+     * the 40dp thumb, so the old 48dp pitch showed one
+     * row too many, clipped at the bottom). The layout
+     * fixes these heights, so this math is exact.
      * Unknown height (0) shows 3.
      */
     static int rowsForHeight(int heightDp) {
         if (heightDp <= 0) return 3;
-        int rows = (heightDp - 44) / 48;
+        int rows = (heightDp - 44) / 58;
         if (rows < 1) return 1;
         return Math.min(rows, MAX_HEADLINES);
     }
