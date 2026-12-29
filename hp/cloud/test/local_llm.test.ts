@@ -83,6 +83,23 @@ describe("local llm mailbox", () => {
       expect(job.context).toEqual([]);
     });
 
+  it("queues model switch immediately", async () => {
+      const env = makeEnv();
+      await receiveLocalLlm(post({
+        id: "s1", kind: "power", action: "switch",
+        model: "llm-jp",
+      }), env);
+      const job = await (await readLocalLlmJob(env))
+        .json() as {
+          pending: Array<{ action?: string;
+            model?: string; text: string }>;
+        };
+      expect(job.pending[0]?.action).toBe("switch");
+      expect(job.pending[0]?.model).toBe("llm-jp");
+      expect(job.pending[0]?.text)
+        .toBe("LLM-jpに切り替え");
+    });
+
   it("watch heartbeat gates status, adds no message",
     async () => {
       const env = makeEnv();

@@ -137,6 +137,10 @@ final class LlmViewer {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
 
+        // Status top-left (switching/starting/thinking).
+        statusLine = tv("● 確認中…", 13, GRAY, true);
+        statusLine.setPadding(dp(16), dp(12), dp(16), 0);
+        root.addView(statusLine);
         LinearLayout header = new LinearLayout(activity);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -290,6 +294,22 @@ final class LlmViewer {
                                 .edit().putString("model", model)
                                 .apply();
                         renderModelChips();
+                        // Immediately stop the old model and
+                        // start the new one (bridge job);
+                        // optimistic top-left status until
+                        // the bridge phase posts arrive.
+                        localPending = true;
+                        try {
+                            power.put("phase", "stopping");
+                            power.put("model", model);
+                            power.put("detail",
+                                    "切り替え中");
+                            power.put("ts",
+                                    System.currentTimeMillis());
+                        } catch (Exception ignored) {
+                        }
+                        render();
+                        post("power", "", "switch");
                     })
                     .setNegativeButton("やめる", null)
                     .show();
@@ -309,7 +329,8 @@ final class LlmViewer {
         if (localPending) return true;
         String phase = power.optString("phase", "");
         if ("responding".equals(phase)
-                || "starting".equals(phase)) return true;
+                || "starting".equals(phase)
+                || "stopping".equals(phase)) return true;
         for (int i = 0; i < messages.length(); i++) {
             JSONObject m = messages.optJSONObject(i);
             if (m != null && "pending".equals(

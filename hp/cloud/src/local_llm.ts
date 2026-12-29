@@ -209,13 +209,18 @@ export async function receiveLocalLlm(
     return json({ error: "text required" }, { status: 400 });
   }
   if (kind === "power"
-      && !["on", "off", "status"].includes(action)) {
+      && !["on", "off", "status", "switch"]
+        .includes(action)) {
     return json({ error: "bad action" }, { status: 400 });
   }
   const model = body.model === "llm-jp" ? "llm-jp" : "qwen";
   const label = kind === "power"
     ? action === "on" ? "PC電源オン"
-      : action === "off" ? "PC電源オフ" : "電源状態を確認"
+      : action === "off" ? "PC電源オフ"
+      : action === "switch"
+        ? (model === "llm-jp" ? "LLM-jp" : "Qwen")
+          + "に切り替え"
+        : "電源状態を確認"
     : text;
   const message = await mutate(env, state => {
     const existing = state.messages.find(m => m.id === id);
