@@ -329,6 +329,9 @@ exit "$fail"
 check "llm bubble label" "llm-bubble-label-v1" LlmViewer.java present
 check "llm attach" "llm-attach-v1" LlmViewer.java present
 check "llm attach picker" "PICK_IMAGE_REQUEST" MainActivity.java present
+check "llm attach plus button" "llm-attach-ui-v2: ＋ button" LlmViewer.java present
+check "llm attach preview" "送信する画像のプレビュー" LlmViewer.java present
+check "llm received image in chat" "受信した画像" LlmViewer.java present
 check "llm send error label" "送信エラー：" LlmViewer.java present
 check "llm thinking error label" "思考エラー：" LlmViewer.java present
 check "llm no thinking bubble label" "\"思考中...\"" LlmViewer.java absent

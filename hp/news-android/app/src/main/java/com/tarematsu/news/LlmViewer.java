@@ -171,6 +171,16 @@ final class LlmViewer {
     private String cachedImageId;
     private String fetchingImageId;
     private Bitmap cachedBitmap;
+    // llm-attach-ui-v2: every received image (max 4
+    // kept by the mailbox) is cached so the chat
+    // timeline can show it next to its bubble, not
+    // only the latest one in the image panel.
+    private final java.util.Map<String, Bitmap>
+            receivedImages = new java.util.HashMap<>();
+    private final java.util.Set<String>
+            fetchingImages = new java.util.HashSet<>();
+    private final java.util.Set<String>
+            failedImages = new java.util.HashSet<>();
     // llm-log-transition-v1: a home-generated image
     // cannot be fetched outside (never mirrored);
     // do not retry it every poll on the same route.
@@ -1137,6 +1147,14 @@ final class LlmViewer {
                     + "detailed";
         }
         clearAttachment();
+        // llm-attach-ui-v2: keep the attached image
+        // in RAM keyed by the job id so the chat
+        // timeline shows what was sent.
+        final String imageJobId = "llm-"
+                + UUID.randomUUID().toString();
+        if (!attach.isEmpty() && attachBmp != null) {
+            attachThumbs.put(imageJobId, attachBmp);
+        }
         String promptFinal = prompt;
         String negative = negativeInput.getText()
                 .toString().trim();
@@ -1163,8 +1181,7 @@ final class LlmViewer {
         executor.execute(() -> {
             try {
                 JSONObject body = new JSONObject();
-                body.put("id", "llm-"
-                        + UUID.randomUUID().toString());
+                body.put("id", imageJobId);
                 body.put("kind", "image");
                 body.put("imageModel", imageModel);
                 body.put("text", promptFinal);
@@ -1256,65 +1273,90 @@ final class LlmViewer {
     }
 
     private void maybeFetchImage() {
-        JSONObject latest = latestImageMessage();
-        if (latest == null) return;
-        String imageId = latest.optString("imageId", "");
-        String imageRoute = latest.optString(
-                "_route", localMode ? "local" : "cloud");
-        String imageKey = imageId + "@" + imageRoute;
-        if (imageId.isEmpty()
-                || imageId.equals(cachedImageId)
-                || imageId.equals(fetchingImageId)
-                || imageKey.equals(failedImageKey)) {
-            return;
-        }
+        // llm-attach-ui-v2: fetch every received
+        // image still missing from the RAM cache so
+        // chat rows and the image panel both render.
         String bearer = Pairing.bearer(activity);
         if (bearer.isEmpty()) return;
-        fetchingImageId = imageId;
-        executor.execute(() -> {
-            try {
-                // sync-strict-v1: fetch from the mailbox
-                // the image actually lives in; fall back
-                // to the other route only on failure.
-                byte[] bytes;
-                try {
-                    bytes = requestBytesForRoute(imageRoute,
-                            "/image?id=" + URLEncoder.encode(
-                                    imageId, "UTF-8"));
-                } catch (Exception first) {
-                    bytes = requestBytesForRoute(
-                            "local".equals(imageRoute)
-                                ? "cloud" : "local",
-                            "/image?id=" + URLEncoder.encode(
-                                    imageId, "UTF-8"));
-                }
-                Bitmap bitmap = BitmapFactory
-                        .decodeByteArray(
-                                bytes, 0, bytes.length);
-                if (bitmap == null) {
-                    throw new IllegalStateException(
-                            "decode");
-                }
-                handler.post(() -> {
-                    fetchingImageId = null;
-                    cachedImageId = imageId;
-                    cachedBitmap = bitmap;
-                    if (resultImage != null) {
-                        resultImage.setImageBitmap(bitmap);
-                        resultImage.setVisibility(
-                                View.VISIBLE);
-                    }
-                    updateImagePanel();
-                });
-            } catch (Exception e) {
-                // Keep showing the carried bitmap; retry
-                // only after a route switch / new image.
-                handler.post(() -> {
-                    fetchingImageId = null;
-                    failedImageKey = imageKey;
-                });
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject m = messages.optJSONObject(i);
+            if (m == null) continue;
+            final String imageId =
+                    m.optString("imageId", "");
+            if (imageId.isEmpty()
+                    || receivedImages.containsKey(imageId)
+                    || fetchingImages.contains(imageId)) {
+                continue;
             }
-        });
+            final String imageRoute = m.optString(
+                    "_route", localMode ? "local" : "cloud");
+            final String imageKey =
+                    imageId + "@" + imageRoute;
+            if (failedImages.contains(imageKey)) continue;
+            fetchingImages.add(imageId);
+            fetchingImageId = imageId;
+            executor.execute(() -> {
+                try {
+                    // sync-strict-v1: fetch from the
+                    // mailbox the image lives in; fall
+                    // back to the other route only on
+                    // failure.
+                    byte[] bytes;
+                    try {
+                        bytes = requestBytesForRoute(
+                                imageRoute,
+                                "/image?id=" + URLEncoder
+                                        .encode(imageId,
+                                                "UTF-8"));
+                    } catch (Exception first) {
+                        bytes = requestBytesForRoute(
+                                "local".equals(imageRoute)
+                                        ? "cloud" : "local",
+                                "/image?id=" + URLEncoder
+                                        .encode(imageId,
+                                                "UTF-8"));
+                    }
+                    Bitmap bitmap = BitmapFactory
+                            .decodeByteArray(bytes, 0,
+                                    bytes.length);
+                    if (bitmap == null) {
+                        throw new IllegalStateException(
+                                "decode");
+                    }
+                    handler.post(() -> {
+                        fetchingImages.remove(imageId);
+                        receivedImages.put(imageId, bitmap);
+                        // Latest image still drives the
+                        // image-mode panel.
+                        JSONObject latest =
+                                latestImageMessage();
+                        if (latest != null && imageId.equals(
+                                latest.optString(
+                                        "imageId", ""))) {
+                            cachedImageId = imageId;
+                            cachedBitmap = bitmap;
+                            if (resultImage != null) {
+                                resultImage.setImageBitmap(
+                                        bitmap);
+                                resultImage.setVisibility(
+                                        View.VISIBLE);
+                            }
+                        }
+                        updateImagePanel();
+                        render();
+                    });
+                } catch (Exception e) {
+                    // Keep showing what we have; retry
+                    // only after a route switch / new
+                    // image (failed key includes route).
+                    handler.post(() -> {
+                        fetchingImages.remove(imageId);
+                        failedImages.add(imageKey);
+                        failedImageKey = imageKey;
+                    });
+                }
+            });
+        }
     }
 
     private byte[] requestBytes(String url, String bearer)
@@ -1977,11 +2019,14 @@ final class LlmViewer {
 
     // ---- llm-attach-v1 helpers ----
     private TextView attachButton() {
-        TextView button = tv("画像", 13, INK, true);
+        // llm-attach-ui-v2: ＋ button (chat + image).
+        TextView button = tv("＋", 20, INK, true);
         button.setGravity(Gravity.CENTER);
         button.setBackground(rounded(BG, 18));
-        button.setPadding(dp(12), dp(10),
-                dp(12), dp(10));
+        button.setMinWidth(dp(44));
+        button.setMinHeight(dp(44));
+        button.setPadding(dp(10), dp(6),
+                dp(10), dp(6));
         button.setContentDescription("画像を添付");
         LinearLayout.LayoutParams lp =
                 new LinearLayout.LayoutParams(
@@ -2019,11 +2064,23 @@ final class LlmViewer {
                 dp(16), dp(2));
         attachThumb = new ImageView(activity);
         attachThumb.setScaleType(
-                ImageView.ScaleType.CENTER_CROP);
-        attachThumb.setContentDescription("添付画像");
+                ImageView.ScaleType.FIT_CENTER);
+        attachThumb.setAdjustViewBounds(true);
+        attachThumb.setContentDescription(
+                "送信する画像のプレビュー");
+        // llm-attach-ui-v2: tap the preview to check
+        // the exact image at a larger size.
+        attachThumb.setOnClickListener(v -> {
+            ViewGroup.LayoutParams lp =
+                    attachThumb.getLayoutParams();
+            boolean big = lp.width > dp(100);
+            lp.width = dp(big ? 96 : 200);
+            lp.height = dp(big ? 96 : 200);
+            attachThumb.setLayoutParams(lp);
+        });
         attachRow.addView(attachThumb,
                 new LinearLayout.LayoutParams(
-                        dp(48), dp(48)));
+                        dp(96), dp(96)));
         attachLabel = tv("", 13, GRAY, false);
         attachLabel.setPadding(dp(10), 0, 0, 0);
         attachRow.addView(attachLabel, weight());
@@ -2051,10 +2108,18 @@ final class LlmViewer {
             attachThumb.setImageBitmap(attachBitmap);
         }
         if (attachLabel != null) {
-            attachLabel.setText(imageMode
-                    ? "添付画像をもとに生成するよ"
-                    : "添付画像を見て答えるよ"
-                            + "（Gemma-4）");
+            // llm-attach-ui-v2: say plainly that this
+            // preview is what will be sent.
+            String size = attachBitmap == null ? ""
+                    : "（" + attachBitmap.getWidth()
+                            + "×" + attachBitmap.getHeight()
+                            + "）";
+            attachLabel.setText("送信する画像" + size
+                    + "\n" + (imageMode
+                    ? "この画像をもとに生成するよ"
+                    : "この画像を見て答えるよ"
+                            + "（Gemma-4）")
+                    + "\nタップで拡大");
         }
         if (denoiseRow != null) {
             denoiseRow.setVisibility(
@@ -2333,16 +2398,16 @@ final class LlmViewer {
         updateImagePanel();
         // llm-send-state-v1: label flip must rebuild.
         String signature = messages.toString()
-                + "|" + chatSending + "|" + chatThinking;
+                + "|" + chatSending + "|" + chatThinking
+                // llm-attach-ui-v2: rebuild when a
+                // received image lands in the cache.
+                + "|" + receivedImages.keySet();
         if (signature.equals(lastMessagesSignature)) return;
         lastMessagesSignature = signature;
         list.removeAllViews();
-        int visible = 0;
-        for (int i = 0; i < messages.length(); i++) {
-            JSONObject m = messages.optJSONObject(i);
-            if (m != null && !"image".equals(
-                    m.optString("kind", ""))) visible++;
-        }
+        // llm-attach-ui-v2: image jobs/results are
+        // part of the chat timeline too.
+        int visible = messages.length();
         if (visible == 0) {
             TextView empty = tv(
                     "まだ何もないよ。話しかけてみてね。",
@@ -2355,11 +2420,9 @@ final class LlmViewer {
         for (int i = 0; i < messages.length(); i++) {
             JSONObject m = messages.optJSONObject(i);
             if (m == null) continue;
-            // Image jobs live in the image mode panel,
-            // not as chat bubbles.
-            if ("image".equals(m.optString("kind", ""))) {
-                continue;
-            }
+            // llm-attach-ui-v2: image rows render in
+            // chat as well (prompt bubble, attached
+            // image, received image).
             String role = m.optString("role", "");
             boolean mine = "user".equals(role);
             boolean system = "system".equals(role);
@@ -2447,19 +2510,27 @@ final class LlmViewer {
                 slp.gravity = Gravity.BOTTOM;
                 row.addView(sending, slp);
             }
-            // llm-attach-v1: attached image thumbnail
-            // (RAM copy from send time) left of bubble.
+            // llm-attach-ui-v2: attached image (RAM
+            // copy from send time) and received image
+            // both show in the chat row, uncropped.
             Bitmap thumb = attachThumbs.get(
                     m.optString("id", ""));
-            if (mine && thumb != null) {
+            Bitmap received = receivedImages.get(
+                    m.optString("imageId", ""));
+            Bitmap shown = mine ? thumb : received;
+            if (shown != null) {
                 ImageView iv = new ImageView(activity);
-                iv.setImageBitmap(thumb);
+                iv.setImageBitmap(shown);
                 iv.setScaleType(
-                        ImageView.ScaleType.CENTER_CROP);
-                iv.setContentDescription("添付画像");
+                        ImageView.ScaleType.FIT_CENTER);
+                iv.setAdjustViewBounds(true);
+                iv.setContentDescription(mine
+                        ? "添付した画像" : "受信した画像");
                 LinearLayout.LayoutParams ilp =
                         new LinearLayout.LayoutParams(
-                                dp(72), dp(72));
+                                dp(mine ? 120 : 180),
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT);
                 ilp.topMargin = dp(6);
                 ilp.rightMargin = dp(6);
                 ilp.gravity = Gravity.BOTTOM;
