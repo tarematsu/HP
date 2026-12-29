@@ -106,6 +106,7 @@ final class LlmViewer {
     private static final String[][] MODELS = {
             {"qwen35", "Qwen4-35B-A3B"},
             {"gemma4", "Gemma-4-26B-A4B Plato"},
+            {"neutrino2", "Neutrino-2"},
     };
     private static final String[][] IMAGE_MODELS = {
             {"comfy", "NoobAI-XL v1.0"},
@@ -1886,6 +1887,8 @@ final class LlmViewer {
                     ? "Gemma-4-26B-A4B Plato"
                     : "qwen35".equals(m)
                     ? "Qwen4-35B-A3B"
+                    : "neutrino2".equals(m)
+                    ? "Neutrino-2"
                     : imageModelLabelFor(m);
             if (modelLabel.isEmpty()
                     && ("generating".equals(phase)

@@ -182,6 +182,7 @@ function sanitizePower(raw: unknown): LocalLlmPower {
     // through so the status can name the model.
     model: p.model === "gemma4" ? "gemma4"
       : p.model === "qwen35" ? "qwen35"
+      : p.model === "neutrino2" ? "neutrino2"
       : p.model === "comfy" ? "comfy"
       : p.model === "realistic-vision"
         ? "realistic-vision"
@@ -378,6 +379,7 @@ export async function receiveLocalLlm(
   // llm-del3-v1: deleted/unknown ids (old app) go
   // to the default Gemma-4, never a dead model.
   const model = body.model === "qwen35" ? "qwen35"
+    : body.model === "neutrino2" ? "neutrino2"
     : "gemma4";
   const label = kind === "power"
     ? action === "on" || action === "pc-on"
@@ -389,6 +391,7 @@ export async function receiveLocalLlm(
       : action === "llm-off" ? "LLMオフ"
       : action === "switch"
         ? (model === "qwen35" ? "Qwen4-35B-A3B"
+            : model === "neutrino2" ? "Neutrino-2"
             : "Gemma-4-26B-A4B Plato")
           + "に切り替え"
         : "電源状態を確認"

@@ -213,7 +213,8 @@ final class SettingsBackup {
                             .edit();
             String model = prefs.optString("llmModel");
             if ("qwen35".equals(model)
-                    || "gemma4".equals(model)) {
+                    || "gemma4".equals(model)
+                    || "neutrino2".equals(model)) {
                 le.putString("model", model);
             }
             String imageModel =
