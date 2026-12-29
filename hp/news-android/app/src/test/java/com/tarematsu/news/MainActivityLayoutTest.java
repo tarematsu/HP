@@ -562,6 +562,69 @@ public class MainActivityLayoutTest {
         layout(activity);
         assertTrue("poll render stole input focus",
                 input.hasFocus());
+        // llm-status-single-v1: exactly one status line,
+        // directly above the input bar; pending label
+        // outside the bubble, no " …" inside it.
+        java.util.List<android.widget.TextView> statuses =
+                new java.util.ArrayList<>();
+        collectStatusTexts(
+                activity.getWindow().getDecorView(),
+                statuses);
+        assertEquals("status line must be single", 1,
+                statuses.size());
+        android.view.ViewGroup rootView =
+                (android.view.ViewGroup) statuses.get(0)
+                        .getParent();
+        int statusIdx = rootView.indexOfChild(
+                statuses.get(0));
+        android.view.ViewGroup barView =
+                (android.view.ViewGroup) input.getParent();
+        assertEquals("status directly above input bar",
+                rootView.indexOfChild(barView),
+                statusIdx + 1);
+        Object viewer = getField(activity, "llmViewer");
+        assertNotNull(viewer);
+        org.json.JSONArray msgs =
+                new org.json.JSONArray();
+        msgs.put(new org.json.JSONObject()
+                .put("role", "user")
+                .put("text", "こんにちは")
+                .put("status", "pending"));
+        setField(viewer, "messages", msgs);
+        setField(viewer, "lastMessagesSignature", null);
+        java.lang.reflect.Method render =
+                viewer.getClass()
+                        .getDeclaredMethod("render");
+        render.setAccessible(true);
+        render.invoke(viewer);
+        shadowOf(Looper.getMainLooper()).idle();
+        layout(activity);
+        assertNotNull("sending label outside bubble",
+                findText(activity, "送信中..."));
+        assertNotNull("bubble text unchanged",
+                findText(activity, "こんにちは"));
+        assertNull("no ellipsis inside bubble",
+                findText(activity, "こんにちは …"));
+    }
+
+    private void collectStatusTexts(
+            android.view.View v,
+            java.util.List<android.widget.TextView> out) {
+        if (v instanceof android.widget.TextView) {
+            CharSequence cs =
+                    ((android.widget.TextView) v).getText();
+            if (cs != null && cs.toString()
+                    .startsWith("● ")) {
+                out.add((android.widget.TextView) v);
+            }
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g =
+                    (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                collectStatusTexts(g.getChildAt(i), out);
+            }
+        }
     }
 
     @Test

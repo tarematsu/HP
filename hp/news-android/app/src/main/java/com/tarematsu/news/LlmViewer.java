@@ -136,10 +136,6 @@ final class LlmViewer {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
 
-        // Status top-left (switching/starting/thinking).
-        statusLine = tv("● 確認中…", 13, GRAY, true);
-        statusLine.setPadding(dp(16), dp(12), dp(16), 0);
-        root.addView(statusLine);
         LinearLayout header = new LinearLayout(activity);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -150,10 +146,6 @@ final class LlmViewer {
         powerLine = tv("PC … / LLM …", 12, GRAY, false);
         header.addView(powerLine);
         root.addView(header);
-        statusLine = tv("● 確認中…", 13, GRAY, true);
-        statusLine.setPadding(dp(16), 0, dp(16), dp(8));
-        root.addView(statusLine);
-
         LinearLayout powerRow = new LinearLayout(activity);
         powerRow.setOrientation(LinearLayout.HORIZONTAL);
         powerRow.setPadding(dp(16), 0, dp(16), dp(8));
@@ -188,6 +180,12 @@ final class LlmViewer {
         scroll.addView(list);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // llm-status-single-v1: exactly one status line,
+        // directly above the input bar.
+        statusLine = tv("● 確認中…", 13, GRAY, true);
+        statusLine.setPadding(dp(16), dp(6), dp(16), dp(2));
+        root.addView(statusLine);
 
         LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -592,10 +590,8 @@ final class LlmViewer {
             row.setGravity(system ? Gravity.CENTER
                     : mine ? Gravity.END : Gravity.START);
             String text = m.optString("text", "");
-            if (mine && "pending".equals(
-                    m.optString("status", ""))) {
-                text += " …";
-            }
+            boolean pending = mine && "pending".equals(
+                    m.optString("status", ""));
             TextView bubble = tv(text, system ? 12 : 15,
                     system ? GRAY : INK, false);
             bubble.setBackground(rounded(
@@ -616,6 +612,21 @@ final class LlmViewer {
             lp.topMargin = dp(6);
             if (mine) lp.leftMargin = dp(48);
             else if (!system) lp.rightMargin = dp(48);
+            if (pending) {
+                // Outside the bubble frame, left of it.
+                TextView sending = tv("送信中...", 11,
+                        GRAY, false);
+                LinearLayout.LayoutParams slp =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT,
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT);
+                slp.topMargin = dp(6);
+                slp.rightMargin = dp(6);
+                slp.gravity = Gravity.BOTTOM;
+                row.addView(sending, slp);
+            }
             row.addView(bubble, lp);
             list.addView(row);
         }
