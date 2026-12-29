@@ -10,6 +10,12 @@ import type { Env } from "./sources";
 // tailnet, and posts answers + PC power status back.
 // Nothing here calls an external AI; the text only ever
 // travels phone -> cloud R2 -> tablet bridge -> local PC.
+// llm-log-transition-v1: the bridge LAN state is
+// the canonical session log; cloud-origin rows are
+// mirrored down into it, home rows never come up
+// here. A clear on the LAN side clears this mailbox
+// too via a content-free clearExceptId sentinel
+// (unknown id = clear all + session bump).
 // llm-session-log-v2: the mailbox holds the session
 // log only while the LLM / image generation runs.
 // It is cleared on restart (LLM on, model switch,

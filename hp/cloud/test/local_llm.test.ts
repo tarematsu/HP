@@ -228,6 +228,38 @@ describe("local llm mailbox", () => {
       expect(await texts()).toEqual([]);
     });
 
+  // llm-log-transition-v1: the bridge clears the
+  // cloud mailbox when the LAN session clears, using
+  // a sentinel id that matches no row.
+  it("sentinel clearExceptId clears all + bumps session",
+    async () => {
+      const env = makeEnv();
+      await receiveLocalLlm(post({
+        id: "c1", kind: "chat", text: "外の質問",
+      }), env);
+      await receiveLocalLlmJob(post({
+        id: "c1", answer: "外の答え",
+      }), env);
+      const before = await (await readLocalLlm(
+        new Request(
+          "https://example.test/v1/local-llm?after=0"),
+        env)).json() as {
+          session: number;
+          messages: Array<{ text: string }> };
+      expect(before.messages).toHaveLength(2);
+      await receiveLocalLlmJob(post({
+        clearExceptId: "__llm-clear__",
+      }), env);
+      const after = await (await readLocalLlm(
+        new Request(
+          "https://example.test/v1/local-llm?after=0"),
+        env)).json() as {
+          session: number;
+          messages: Array<{ text: string }> };
+      expect(after.messages).toEqual([]);
+      expect(after.session).toBe(before.session + 1);
+    });
+
   it("job context ends at the pending prompt",
     async () => {
       const env = makeEnv();

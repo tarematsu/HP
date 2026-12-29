@@ -48,6 +48,10 @@ import java.util.function.Supplier;
  * generation runs (reopening the tab re-reads it) and
  * is cleared on restart / power off. Nothing is
  * persisted on device. No notifications, no read-aloud.
+ * llm-log-transition-v1: the display log survives
+ * local<->cloud transitions (merged by id, carried
+ * in process RAM across tab close/reopen, no disk);
+ * home text is still never mirrored to the cloud.
  */
 final class LlmViewer {
     static final String SOURCE = "LLM";
@@ -107,7 +111,19 @@ final class LlmViewer {
             {"chroma", "Chroma1-HD Q4"},
     };
     private TextView modelSelector;
-    private long session = -1;
+    // llm-log-transition-v1: session counters are
+    // per mailbox; a bump on either route (restart /
+    // power off clears both) drops the carried log.
+    private long sessionLocal = -1;
+    private long sessionCloud = -1;
+    // Process-RAM carry across tab close/reopen and
+    // route switches. Never written to disk; dropped
+    // with the app process.
+    private static JSONArray carryMessages;
+    private static long carrySessionLocal = -1;
+    private static long carrySessionCloud = -1;
+    private static String carryImageId;
+    private static Bitmap carryBitmap;
     // llm-image-gen-v1: image generation mode state
     // (in-memory only; dropped with the tab).
     private boolean imageMode;
@@ -132,10 +148,13 @@ final class LlmViewer {
     // mailbox. Same JSON shape on both routes.
     private volatile boolean localMode;
     private volatile long localRetryAt;
-    private boolean renderedLocal;
     private String cachedImageId;
     private String fetchingImageId;
     private Bitmap cachedBitmap;
+    // llm-log-transition-v1: a home-generated image
+    // cannot be fetched outside (never mirrored);
+    // do not retry it every poll on the same route.
+    private String failedImageKey;
 
     // Realtime status only while this tab is open:
     // poll 1.5s + watch heartbeat 15s, both stop in
@@ -186,6 +205,17 @@ final class LlmViewer {
         open = true;
         lastBusy = null;
         lastMessagesSignature = null;
+        // llm-log-transition-v1: restore the carried
+        // display log; the first fetch drops it if
+        // either mailbox session moved (restart/off).
+        if (messages.length() == 0
+                && carryMessages != null) {
+            messages = carryMessages;
+            sessionLocal = carrySessionLocal;
+            sessionCloud = carrySessionCloud;
+            cachedImageId = carryImageId;
+            cachedBitmap = carryBitmap;
+        }
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
@@ -333,15 +363,25 @@ final class LlmViewer {
         polling = false;
         handler.removeCallbacks(poll);
         handler.removeCallbacks(watch);
-        // No on-device history: drop the in-memory copy;
-        // the session log is re-read on reopen while the
-        // LLM / image generation is still running.
+        // llm-log-transition-v1: no on-device history,
+        // but the display log is carried in process
+        // RAM so reopening (home or outside) keeps it
+        // while the session runs. The mailbox re-read
+        // on reopen merges in and a session bump on
+        // either route drops the carried copy.
+        carryMessages = messages;
+        carrySessionLocal = sessionLocal;
+        carrySessionCloud = sessionCloud;
+        carryImageId = cachedImageId;
+        carryBitmap = cachedBitmap;
         messages = new JSONArray();
         seq = 0;
-        session = -1;
+        sessionLocal = -1;
+        sessionCloud = -1;
         cachedImageId = null;
         fetchingImageId = null;
         cachedBitmap = null;
+        failedImageKey = null;
     }
 
     private LinearLayout.LayoutParams weight() {
@@ -546,8 +586,17 @@ final class LlmViewer {
                 || "stopping".equals(phase)) return true;
         for (int i = 0; i < messages.length(); i++) {
             JSONObject m = messages.optJSONObject(i);
+            // llm-log-transition-v1: a pending row from
+            // the other route completes in that mailbox
+            // only; it must not block sending here. It
+            // flips to done when that route is read.
             if (m != null && "pending".equals(
-                    m.optString("status", ""))) return true;
+                    m.optString("status", ""))
+                    && (localMode ? "local" : "cloud")
+                        .equals(m.optString(
+                            "_route", "cloud"))) {
+                return true;
+            }
         }
         return false;
     }
@@ -913,9 +962,12 @@ final class LlmViewer {
         JSONObject latest = latestImageMessage();
         if (latest == null) return;
         String imageId = latest.optString("imageId", "");
+        String imageKey = imageId + "@"
+                + (localMode ? "local" : "cloud");
         if (imageId.isEmpty()
                 || imageId.equals(cachedImageId)
-                || imageId.equals(fetchingImageId)) {
+                || imageId.equals(fetchingImageId)
+                || imageKey.equals(failedImageKey)) {
             return;
         }
         String bearer = Pairing.bearer(activity);
@@ -945,7 +997,12 @@ final class LlmViewer {
                     updateImagePanel();
                 });
             } catch (Exception e) {
-                handler.post(() -> fetchingImageId = null);
+                // Keep showing the carried bitmap; retry
+                // only after a route switch / new image.
+                handler.post(() -> {
+                    fetchingImageId = null;
+                    failedImageKey = imageKey;
+                });
             }
         });
     }
@@ -976,7 +1033,8 @@ final class LlmViewer {
         }
     }
 
-    private void mergeMessages(JSONArray fresh) {
+    private void mergeMessages(JSONArray fresh,
+                               String route) {
         java.util.Map<String, JSONObject> byId =
                 new java.util.LinkedHashMap<>();
         for (int i = 0; i < messages.length(); i++) {
@@ -988,13 +1046,24 @@ final class LlmViewer {
         for (int i = 0; i < fresh.length(); i++) {
             JSONObject m = fresh.optJSONObject(i);
             if (m != null) {
+                // llm-log-transition-v1: remember which
+                // mailbox this row came from (RAM only).
+                try {
+                    m.put("_route", route);
+                } catch (Exception ignored) {
+                }
                 byId.put(m.optString("id", ""), m);
             }
         }
         java.util.List<JSONObject> merged =
                 new java.util.ArrayList<>(byId.values());
-        merged.sort(java.util.Comparator.comparingLong(
-                m -> m.optLong("seq", 0)));
+        // seq namespaces differ per mailbox; ts is the
+        // shared clock, seq only breaks ties.
+        merged.sort(java.util.Comparator
+                .comparingLong(
+                    (JSONObject m) -> m.optLong("ts", 0))
+                .thenComparingLong(
+                    m -> m.optLong("seq", 0)));
         JSONArray next = new JSONArray();
         for (JSONObject m : merged) next.put(m);
         messages = next;
@@ -1034,8 +1103,10 @@ final class LlmViewer {
                 if (!action.isEmpty()) {
                     body.put("action", action);
                 }
-                request("POST", Routes.localLlmUrl(), bearer,
-                        body.toString());
+                // llm-log-transition-v1: chat/power go
+                // through the same route as fetch (home
+                // = LAN only, never the cloud mailbox).
+                requestRouted("POST", "", body.toString());
                 handler.post(this::fetch);
             } catch (Exception e) {
                 handler.post(() -> Toast.makeText(activity,
@@ -1062,35 +1133,38 @@ final class LlmViewer {
                 JSONObject result = new JSONObject(json);
                 JSONArray fresh =
                         result.optJSONArray("messages");
-                // llm-session-log-v2: merge into the
-                // in-memory copy (tab-open only). A
-                // session bump means the log was cleared
-                // on restart / power off: drop local copy.
+                // llm-log-transition-v1: merge into the
+                // carried display log; switching route
+                // no longer drops it. Session counters
+                // are per mailbox, and a clear on either
+                // route clears both mailboxes, so a bump
+                // on the route just read (restart / power
+                // off) drops the carried copy.
+                boolean viaLocal = localMode;
+                long known = viaLocal
+                        ? sessionLocal : sessionCloud;
                 long freshSession =
-                        result.optLong("session", session);
-                // llm-local-direct-v1: switching route
-                // switches mailbox; drop the other
-                // route's in-memory log before merging.
-                if (localMode != renderedLocal) {
-                    renderedLocal = localMode;
+                        result.optLong("session", known);
+                if (known >= 0
+                        && freshSession != known) {
                     messages = new JSONArray();
                     lastMessagesSignature = null;
                     cachedImageId = null;
                     fetchingImageId = null;
                     cachedBitmap = null;
-                    session = freshSession;
+                    failedImageKey = null;
+                    carryMessages = null;
+                    carryBitmap = null;
+                    carryImageId = null;
                 }
-                if (session >= 0
-                        && freshSession != session) {
-                    messages = new JSONArray();
-                    lastMessagesSignature = null;
-                    cachedImageId = null;
-                    fetchingImageId = null;
-                    cachedBitmap = null;
+                if (viaLocal) {
+                    sessionLocal = freshSession;
+                } else {
+                    sessionCloud = freshSession;
                 }
-                session = freshSession;
                 if (fresh != null) {
-                    mergeMessages(fresh);
+                    mergeMessages(fresh,
+                            viaLocal ? "local" : "cloud");
                 }
                 seq = Math.max(seq, result.optLong("seq", seq));
                 JSONObject p = result.optJSONObject("power");
@@ -1099,7 +1173,10 @@ final class LlmViewer {
                 for (int i = 0; i < messages.length(); i++) {
                     JSONObject m = messages.optJSONObject(i);
                     if (m != null && "pending".equals(
-                            m.optString("status", ""))) {
+                            m.optString("status", ""))
+                            && (viaLocal ? "local" : "cloud")
+                                .equals(m.optString(
+                                    "_route", "cloud"))) {
                         anyPending = true;
                     }
                 }
