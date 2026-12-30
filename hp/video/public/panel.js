@@ -320,7 +320,7 @@ function drawRoomChart(canvas, points, now = Date.now()) {
     ctx.stroke();
     const d = new Date(t);
     const label = i === 3 ? '現在'
-      : `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}時`;
+      : `${d.getMonth() + 1}/${d.getDate()}`; /* panel-readable-v2 */
     ctx.textAlign = i === 0 ? 'left' : i === 3 ? 'right' : 'center';
     ctx.fillText(label, gx, height - 12);
   }

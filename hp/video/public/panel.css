@@ -511,3 +511,12 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   column-gap: .45rem; row-gap: 0;
 }
 .plugs { white-space: nowrap; overflow: hidden; font-size: .88rem; letter-spacing: -.03em; padding-right: 0; } /* panel-readable-v1 */
+
+/* panel-readable-v2: legend on its own line (was clipping
+   humidity), plugs line kept inside the card. */
+#roomCard .big { display: block; }
+#roomCard .roomLegend {
+  display: flex; margin: .15rem 0 0; gap: .6rem;
+  font-size: 1.02rem; white-space: nowrap;
+}
+.plugs { font-size: .84rem; margin-top: .2rem; line-height: 1.25; }
