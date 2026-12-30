@@ -55,6 +55,18 @@ check "irodori-only no clip download" "downloadAudio" FelisInbox.java absent
 check "irodori-only no clip play" "playAudio" FelisInbox.java absent
 check "irodori-only no audio_b64" "audio_b64" FelisInbox.java absent
 check "irodori-only plain prompt" "plainPrompt" IrodoriTts.java present
+# irodori-cpu-apk-v1: manual publish pipeline must pack
+# jniLibs and gate the signed APK, or the engine silently
+# never reaches the device again.
+for needle in 'lib/arm64-v8a/libirodori.so' 'ZIP_STORED' \
+    'jniLibs' 'apk gate: libirodori.so'; do
+  if grep -qF "$needle" publish-update.sh; then
+    echo "ok   irodori apk pack: $needle"
+  else
+    echo "FAIL irodori apk pack: $needle missing in publish-update.sh"
+    fail=1
+  fi
+done
 check "no platform tts import" "android.speech.tts" FelisInbox.java absent
 check "no platform tts class" "TextToSpeech" FelisInbox.java absent
 check "no platform tts queue" "QUEUE_FLUSH|QUEUE_ADD" FelisInbox.java absent

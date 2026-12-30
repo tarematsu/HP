@@ -2950,12 +2950,15 @@ public class MainActivity extends Activity {
             } else if (IrodoriTts.available(this)) {
                 message = "Irodori読み上げテストを合成するよ"
                         + "（初回は少し待ってね）";
+            } else if (!IrodoriTts.enginePresent(this)) {
+                message = "Irodoriエンジンが未同梱だよ"
+                        + "（アプリ更新で直るよ）";
             } else if (IrodoriTts.enabled(this)
                     && !IrodoriTts.modelReady(this)) {
-                message = "Irodoriモデル未取得なので"
-                        + "従来の声でテストするよ";
+                message = "Irodoriモデル未取得だよ"
+                        + "（下の取得ボタンから入れてね）";
             } else {
-                message = "読み上げテストを再生するよ";
+                message = "Irodori読み上げはOFFだよ";
             }
             Toast.makeText(this, message,
                     Toast.LENGTH_LONG).show();

@@ -115,14 +115,36 @@ for component in $(grep -oP 'android:name="\.\K[A-Za-z0-9_]+' \
 done
 echo "dex guard: all manifest components present"
 
-python3 - "$WORK/base.apk" "$WORK/dex/classes.dex" "$WORK/unsigned.apk" <<'PY'
-import shutil, sys, zipfile
+# jniLibs must be packed by hand too: the manual pipeline
+# has no Gradle packaging step, and dropping it shipped an
+# APK with no libirodori.so at all (irodori-cpu-apk-v1,
+# 2026-12-31 silent Irodori). Native libs go in STORED so
+# zipalign can page-align them and the installer extracts
+# the engine to nativeLibraryDir (extractNativeLibs=true)
+# where the app execs it as the irodori-cpu worker.
+python3 - "$WORK/base.apk" "$WORK/dex/classes.dex" "$WORK/unsigned.apk" \
+    app/src/main/jniLibs <<'PY'
+import os, shutil, sys, zipfile
 shutil.copy(sys.argv[1], sys.argv[3])
-with zipfile.ZipFile(sys.argv[3], "a", zipfile.ZIP_DEFLATED) as z:
-    z.write(sys.argv[2], "classes.dex")
+libs = []
+for root, _dirs, files in os.walk(sys.argv[4]):
+    for name in sorted(files):
+        if name.endswith(".so"):
+            full = os.path.join(root, name)
+            arc = "lib/" + os.path.relpath(full, sys.argv[4])
+            libs.append((full, arc))
+if "lib/arm64-v8a/libirodori.so" not in [a for _f, a in libs]:
+    sys.exit("publish aborted: lib/arm64-v8a/libirodori.so "
+             "missing from jniLibs (Irodori would be silent)")
+with zipfile.ZipFile(sys.argv[3], "a") as z:
+    z.write(sys.argv[2], "classes.dex",
+            compress_type=zipfile.ZIP_DEFLATED)
+    for full, arc in libs:
+        z.write(full, arc, compress_type=zipfile.ZIP_STORED)
+print("packed native libs:", ", ".join(a for _f, a in libs))
 PY
 
-"$BT/zipalign" -f 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
+"$BT/zipalign" -f -P 16 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 mkdir -p dist
 # Sign with v1+v2+v3 for maximum installer compatibility:
 # the v3-only build failed to install on AQUOS R7 (A202SH)
@@ -137,6 +159,23 @@ mkdir -p dist
   --v4-signing-enabled false \
   --out dist/News.apk "$WORK/aligned.apk"
 "$BT/apksigner" verify dist/News.apk
+# Gate the signed APK itself, not the source tree: the
+# engine and the bundled reference voice must be inside,
+# the engine STORED (page-aligned by zipalign above).
+python3 - dist/News.apk <<'PY'
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+names = {i.filename: i for i in z.infolist()}
+engine = names.get("lib/arm64-v8a/libirodori.so")
+if engine is None or engine.file_size < 100_000:
+    sys.exit("publish aborted: libirodori.so missing/small in APK")
+if engine.compress_type != zipfile.ZIP_STORED:
+    sys.exit("publish aborted: libirodori.so not STORED in APK")
+if "assets/irodori/felis-ref.wav" not in names:
+    sys.exit("publish aborted: felis-ref.wav missing in APK")
+print("apk gate: libirodori.so stored",
+      engine.file_size, "bytes; felis-ref.wav present")
+PY
 
 SHA256=$(sha256sum dist/News.apk | cut -d' ' -f1)
 cat > "$WORK/update-manifest.json" <<JSON

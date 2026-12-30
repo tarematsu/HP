@@ -306,6 +306,10 @@ final class IrodoriTts {
 
     /** Settings line; never contains the URL. */
     static String statusText(Context context) {
+        if (!enginePresent(context)) {
+            return "Irodoriエンジン: 未同梱"
+                    + "（アプリ更新で直るよ）";
+        }
         switch (modelState(context)) {
             case READY: {
                 String error = lastErrorText(context);
@@ -803,7 +807,19 @@ final class IrodoriTts {
     static File synthesize(Context context, Prompt prompt,
             long deadlineMs) {
         Context app = context.getApplicationContext();
-        if (prompt == null || !available(app)) return null;
+        if (prompt == null) return null;
+        if (!available(app)) {
+            // Record which gate closed so settings can
+            // say why instead of silent (engine missing
+            // shipped once via the manual APK pipeline).
+            recordError(app, "unavailable",
+                    new IllegalStateException(
+                            !enabled(app) ? "toggle off"
+                            : !enginePresent(app)
+                                    ? "engine missing"
+                                    : "model missing"));
+            return null;
+        }
         long budget = Math.min(deadlineMs,
                 System.currentTimeMillis()
                         + timeoutMs(prompt.taggedText.length())

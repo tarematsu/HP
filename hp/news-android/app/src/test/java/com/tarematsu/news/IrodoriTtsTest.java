@@ -161,8 +161,12 @@ public class IrodoriTtsTest {
         assertFalse(IrodoriTts.available(context));
         assertEquals(IrodoriTts.ModelState.MISSING,
                 IrodoriTts.modelState(context));
+        // No engine in the test sandbox either: status
+        // names the missing engine (irodori-cpu-apk-v1)
+        // instead of only the missing model.
+        assertFalse(IrodoriTts.enginePresent(context));
         assertTrue(IrodoriTts.statusText(context)
-                .contains("未取得"));
+                .contains("未同梱"));
         // Status never leaks a URL.
         assertFalse(IrodoriTts.statusText(context)
                 .contains("http"));
