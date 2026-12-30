@@ -28,7 +28,7 @@
      matches the room/CO2 card, which was 22rem wide
      (right column cap) by one grid row tall. */
   --card-w: 22rem;
-  --card-h: 15.6rem; /* panel-compact-v1 */
+  --card-h: 16.8rem; /* panel-compact-v1 */
   /* Dialogue bar height: two lines at 1.28rem/1.65 plus
      its vertical padding and border; #panel reserves
      this much room at the bottom for the fixed bar. */
@@ -498,3 +498,16 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 }
 
 /* panel-simplify-v1: Felis figure CSS removed. */
+
+/* panel-compact-v2: headline/legend and energy summary on
+   one line each so both charts get the freed height. */
+#roomCard .big { display: inline-block; vertical-align: baseline; }
+#roomCard .roomLegend {
+  display: inline-flex; margin: 0 0 0 .7rem; gap: .45rem;
+  font-size: .88rem; vertical-align: baseline;
+}
+.energySummary > div {
+  display: flex; flex-wrap: wrap; align-items: baseline;
+  column-gap: .45rem; row-gap: 0;
+}
+.plugs { white-space: nowrap; overflow: hidden; font-size: .88rem; padding-right: 0; }
