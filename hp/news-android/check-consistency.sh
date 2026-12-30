@@ -33,6 +33,10 @@ check "lan home gate" "homeWifi" LanDirect.java present
 check "lan update route" "/v1/home/update/manifest" AppUpdater.java present
 check "home panel" "homeControlPanel" MainActivity.java present
 check "home confirm dialog" "confirmHomeAction" MainActivity.java present
+# myhome-v1: read-only LAN and paired cloud home status.
+check "myhome tab" "MyHomeViewer.SOURCE" MainActivity.java present
+check "myhome cloud route" '"/v1/myhome"' MyHomeViewer.java present
+check "myhome polling stops" "myhome-poll-stop-v1" MyHomeViewer.java present
 check "rooted voice player" "static MediaPlayer currentPlayer" FelisInbox.java present
 check "voice watchdog" "postDelayed(done" FelisInbox.java present
 # Read-aloud volume = device media volume (2026-12-25):

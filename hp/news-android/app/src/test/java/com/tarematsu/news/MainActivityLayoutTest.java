@@ -559,11 +559,13 @@ public class MainActivityLayoutTest {
         assertTrue("note tab removed", findText(activity, "note") == null);
         assertTrue("はてブ tab removed",
                 findText(activity, "はてブ") == null);
-        // XXX is the rightmost bottom tab, LLM just left.
+        // XXX is the rightmost bottom tab, マイホーム before it.
         assertEquals("XXX",
                 MainActivity.SOURCES[MainActivity.SOURCES.length - 1]);
-        assertEquals("LLM",
+        assertEquals("マイホーム",
                 MainActivity.SOURCES[MainActivity.SOURCES.length - 2]);
+        assertEquals("LLM",
+                MainActivity.SOURCES[MainActivity.SOURCES.length - 3]);
         assertNotNull("bottom nav LLM missing",
                 findText(activity, "LLM"));
         assertNotNull("bottom nav カクヨム missing",
@@ -1639,7 +1641,7 @@ public class MainActivityLayoutTest {
         MainActivity activity =
                 Robolectric.buildActivity(MainActivity.class).create().get();
         assertEquals("ニュース", MainActivity.SOURCES[2]);
-        assertEquals(7, MainActivity.SOURCES.length);
+        assertEquals(8, MainActivity.SOURCES.length);
         assertEquals("[Yahoo!]", java.util.Arrays.toString(
                 MainActivity.NEWS_SERVICES));
         for (int i = 0; i < 100; i++) {
@@ -3101,8 +3103,9 @@ public class MainActivityLayoutTest {
         assertEquals("メール", MainActivity.SOURCES[3]);
         assertEquals("カクヨム", MainActivity.SOURCES[4]);
         assertEquals("LLM", MainActivity.SOURCES[5]);
-        assertEquals("XXX", MainActivity.SOURCES[6]);
-        assertEquals(7, MainActivity.SOURCES.length);
+        assertEquals("マイホーム", MainActivity.SOURCES[6]);
+        assertEquals("XXX", MainActivity.SOURCES[7]);
+        assertEquals(8, MainActivity.SOURCES.length);
         // 睡眠 system removed: no tab, no auto-refresh key.
         assertFalse(NewsStore.allAutoRefreshKeys()
                 .contains("睡眠"));

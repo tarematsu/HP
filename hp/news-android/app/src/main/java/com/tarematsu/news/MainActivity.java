@@ -129,7 +129,7 @@ public class MainActivity extends Activity {
     // Original tab order.
 
     private enum Screen { LIST, DETAIL, SETTINGS, XXX, KAKUYOMU,
-            AI_SEARCH, LLM }
+            AI_SEARCH, LLM, MYHOME }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private JSONArray articles = new JSONArray();
@@ -398,7 +398,7 @@ public class MainActivity extends Activity {
         "資産", "天気", NEWS_SOURCE,
         "メール",
         KakuyomuViewer.SOURCE, LlmViewer.SOURCE,
-        XXX_SOURCE,
+        MyHomeViewer.SOURCE, XXX_SOURCE,
     };
     // ニュース is Yahoo! only (2026-12-28): no service row,
     // no category row.
@@ -473,6 +473,7 @@ public class MainActivity extends Activity {
                     .BRIGHTNESS_OVERRIDE_NONE;
     private KakuyomuViewer kakuyomuViewer;
     private LlmViewer llmViewer;
+    private MyHomeViewer myHomeViewer;
     // Google AI Mode (AI検索) in an in-app WebView, entered
     // from the ニュース header button or an article. The
     // conversation WebView is kept while in ニュース so
@@ -853,7 +854,8 @@ public class MainActivity extends Activity {
         String source = inXxx ? sourceBeforeXxx : selectedSource;
         if (!isKnownSource(source)
                 || XXX_SOURCE.equals(source)
-                || LlmViewer.SOURCE.equals(source)) {
+                || LlmViewer.SOURCE.equals(source)
+                || MyHomeViewer.SOURCE.equals(source)) {
             source = DEFAULT_SOURCE;
         }
         out.putString("source", source);
@@ -1055,6 +1057,9 @@ public class MainActivity extends Activity {
         // (2026-12-26 report).
         TrustedWifi.ensureSsidTracking(this);
         TrustedWifi.wifiSsids(this);
+        if (screen == Screen.MYHOME && myHomeViewer != null) {
+            myHomeViewer.show();
+        }
         if (FelisNotificationActivity.consumePending(
                 this, System.currentTimeMillis())) {
             openMuseApp();
@@ -1085,6 +1090,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (myHomeViewer != null) myHomeViewer.close();
         if (screen == Screen.XXX && xxxPlayer != null) {
             NewsStore.notePrivateTrafficEnd(this);
             xxxPlayer.onPause();
@@ -3537,6 +3543,7 @@ public class MainActivity extends Activity {
             R.drawable.ic_tab_weather, R.drawable.ic_tab_news,
             R.drawable.ic_tab_mail,
             R.drawable.ic_tab_book, R.drawable.ic_tab_llm,
+            R.drawable.ic_tab_home,
             0,
         };
         for (int i = 0; i < SOURCES.length; i++) {
@@ -3643,6 +3650,20 @@ public class MainActivity extends Activity {
         if (!LlmViewer.SOURCE.equals(source)
                 && llmViewer != null) {
             llmViewer.close();
+        }
+        if (!MyHomeViewer.SOURCE.equals(source)
+                && myHomeViewer != null) {
+            myHomeViewer.close();
+        }
+        if (MyHomeViewer.SOURCE.equals(source)) {
+            if (screen == Screen.XXX) exitXxx();
+            selectedSource = source;
+            screen = Screen.MYHOME;
+            if (myHomeViewer == null) {
+                myHomeViewer = new MyHomeViewer(this, this::bottomNav);
+            }
+            myHomeViewer.show();
+            return;
         }
         if (LlmViewer.SOURCE.equals(source)) {
             if (screen == Screen.XXX) exitXxx();
