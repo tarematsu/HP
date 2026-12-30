@@ -158,15 +158,15 @@ final class LlmViewer {
     // selector, prompt = chat input/send.
     private LinearLayout imageControls;
     private EditText negativeInput;
-    private TextView[] sizeChips;
-    private TextView[] stepsChips;
+    // llm-uimerge-v1: one merged resolution/steps
+    // chip (was two chips in their own row).
+    private TextView imageParamsChip;
     private String imageModel = "moss-image";
     private String selectedSize = "1024x1024";
     private int selectedSteps = 30;
     // llm-image-preset-v1: size/steps options
     // and defaults are the MOSS-Image preset
     // (llm-moss-only-v1).
-    private LinearLayout sizeRow;
     private String[] imageSizeValues =
             {"1024x1024", "832x1216", "1216x832"};
     private int[] imageStepValues = {24, 30, 36};
@@ -212,7 +212,6 @@ final class LlmViewer {
     private Bitmap charRefBitmap;
     private String charRefBase64 = "";
     private TextView charRefToggle;
-    private TextView charRefPick;
     private ImageView charRefThumb;
     private Bitmap attachBitmap;
     private String attachBase64 = "";
@@ -358,9 +357,11 @@ final class LlmViewer {
         clip.setColor(BG2);
         avatar.setBackground(clip);
         avatar.setClipToOutline(true);
+        // llm-uimerge-v1: avatar icon 1.5x
+        // (72dp -> 108dp).
         android.widget.FrameLayout.LayoutParams alp =
                 new android.widget.FrameLayout.LayoutParams(
-                        dp(72), dp(72),
+                        dp(108), dp(108),
                         Gravity.CENTER);
         avatarBox.addView(avatar, alp);
         android.animation.ObjectAnimator breathe =
@@ -379,7 +380,7 @@ final class LlmViewer {
         center.setGravity(Gravity.CENTER_HORIZONTAL);
         center.addView(avatarBox,
                 new LinearLayout.LayoutParams(
-                        dp(72), dp(72)));
+                        dp(108), dp(108)));
         TextView name = tv("フェリス", 16, INK, true);
         name.setGravity(Gravity.CENTER);
         center.addView(name);
@@ -1041,11 +1042,10 @@ final class LlmViewer {
             charRefThumb.setImageBitmap(
                     charRefBitmap);
         }
-        if (charRefPick != null) {
-            charRefPick.setText(charRefCustom
-                    ? "参照画像を選ぶ（保存済み）"
-                    : "参照画像を選ぶ（フェリス）");
-        }
+        // llm-uimerge-v1: no pick button; tapping
+        // the thumbnail re-picks the reference
+        // (the thumbnail itself shows which image
+        // is current, saved or the default avatar).
     }
 
 
@@ -1185,27 +1185,12 @@ final class LlmViewer {
     }
 
     private void rebuildImageChips() {
-        if (sizeRow == null) {
-            return;
-        }
-        // llm-imgparams-v1: both buttons open the
-        // free resolution/steps dialog.
-        // llm-imgrow-v1: resolution and steps share
-        // one row, equal halves with a spacer.
-        sizeRow.removeAllViews();
-        sizeChips = new TextView[1];
-        sizeChips[0] = optionChip("", () ->
-                showImageParamsDialog());
-        sizeChips[0].setContentDescription(
-                "解像度を選ぶ");
-        sizeRow.addView(sizeChips[0], weight());
-        sizeRow.addView(spacer());
-        stepsChips = new TextView[1];
-        stepsChips[0] = optionChip("", () ->
-                showImageParamsDialog());
-        stepsChips[0].setContentDescription(
-                "ステップを選ぶ");
-        sizeRow.addView(stepsChips[0], weight());
+        // llm-imgparams-v1: free resolution/steps
+        // dialog, saved per model/mode.
+        // llm-uimerge-v1: the single merged chip is
+        // built in the CharRef row (see
+        // buildImageControls); rebuilding is just
+        // re-rendering its label.
         renderImageChips();
     }
 
@@ -1472,21 +1457,20 @@ final class LlmViewer {
                 LinearLayout.VERTICAL);
         imageControls.setPadding(dp(16), 0,
                 dp(16), dp(8));
-        // llm-imgrow-v1: resolution + steps in
-        // this single row (see rebuildImageChips).
-        sizeRow = new LinearLayout(activity);
-        sizeRow.setOrientation(
-                LinearLayout.HORIZONTAL);
-        imageControls.addView(sizeRow);
-        // llm-charref-v1: toggle + reference picker
-        // directly under resolution/steps.
+        // llm-imgrow-v1 superseded by
+        // llm-uimerge-v1: no separate resolution/
+        // steps row; the merged chip sits in the
+        // CharRef row below.
+        // llm-charref-v1: thumbnail (tap to
+        // re-pick) + ON/OFF toggle + merged
+        // resolution/steps chip, one row.
         loadCharRefState();
         LinearLayout charRefRow = new LinearLayout(
                 activity);
         charRefRow.setOrientation(
                 LinearLayout.HORIZONTAL);
         charRefRow.setGravity(Gravity.CENTER_VERTICAL);
-        charRefRow.setPadding(0, dp(8), 0, 0);
+        charRefRow.setPadding(0, 0, 0, 0);
         charRefThumb = new ImageView(activity);
         charRefThumb.setScaleType(
                 ImageView.ScaleType.CENTER_CROP);
@@ -1504,11 +1488,13 @@ final class LlmViewer {
                 "キャラ参照のオンオフ");
         charRefRow.addView(charRefToggle, weight());
         charRefRow.addView(spacer());
-        charRefPick = optionChip("参照画像を選ぶ",
-                () -> pickCharRefImage());
-        charRefPick.setContentDescription(
-                "キャラ参照の画像を選ぶ");
-        charRefRow.addView(charRefPick, weight());
+        // llm-uimerge-v1: merged resolution/steps
+        // chip where the reference pick button
+        // was; tap opens the free dialog.
+        imageParamsChip = optionChip(
+                "解像度・ステップ ▾", () ->
+                        showImageParamsDialog());
+        charRefRow.addView(imageParamsChip, weight());
         imageControls.addView(charRefRow);
         renderCharRefRow();
         // llm-attach-v1: img2img change strength,
@@ -1568,22 +1554,18 @@ final class LlmViewer {
     }
 
     private void renderImageChips() {
-        // llm-imgparams-v1: buttons show the current
-        // free choice; tap opens the dialog.
-        if (sizeChips != null && sizeChips.length > 0
-                && sizeChips[0] != null) {
-            sizeChips[0].setText("解像度 "
+        // llm-imgparams-v1: tap opens the free
+        // dialog; llm-uimerge-v1: one merged chip,
+        // current values in the description.
+        if (imageParamsChip != null) {
+            imageParamsChip.setText(
+                    "解像度・ステップ ▾");
+            imageParamsChip.setContentDescription(
+                    "解像度・ステップを選ぶ（"
                     + selectedSize.replace("x", "×")
-                    + " ▾");
-            sizeChips[0].setBackground(
-                    rounded(BG2, 14));
-        }
-        if (stepsChips != null
-                && stepsChips.length > 0
-                && stepsChips[0] != null) {
-            stepsChips[0].setText("ステップ "
-                    + selectedSteps + " ▾");
-            stepsChips[0].setBackground(
+                    + "、ステップ" + selectedSteps
+                    + "）");
+            imageParamsChip.setBackground(
                     rounded(BG2, 14));
         }
     }
@@ -3046,30 +3028,20 @@ final class LlmViewer {
                 v.setAlpha(maint ? 0.45f : 1f);
             }
         }
-        if (sizeChips != null) {
-            for (TextView v : sizeChips) {
-                if (v != null) {
-                    v.setEnabled(!maint);
-                    v.setAlpha(maint ? 0.45f : 1f);
-                }
-            }
-        }
-        if (stepsChips != null) {
-            for (TextView v : stepsChips) {
-                if (v != null) {
-                    v.setEnabled(!maint);
-                    v.setAlpha(maint ? 0.45f : 1f);
-                }
-            }
-        }
-        // llm-charref-v1: lockout covers the
-        // reference toggle / picker too.
+        // llm-charref-v1 + llm-uimerge-v1: lockout
+        // covers the toggle, the merged params
+        // chip and the reference thumbnail (now
+        // the only re-pick route).
         for (TextView v : new TextView[]{
-                charRefToggle, charRefPick}) {
+                charRefToggle, imageParamsChip}) {
             if (v != null) {
                 v.setEnabled(!maint);
                 v.setAlpha(maint ? 0.45f : 1f);
             }
+        }
+        if (charRefThumb != null) {
+            charRefThumb.setEnabled(!maint);
+            charRefThumb.setAlpha(maint ? 0.45f : 1f);
         }
         // llm-send-state-v1: hint follows 送信中 -> 思考中.
         String busyState = maint

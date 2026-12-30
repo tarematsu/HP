@@ -352,6 +352,15 @@ check "llm img space reserve" "llm-imgspace-v1" LlmViewer.java present
 check "llm img carry cache" "carryReceivedImages" LlmViewer.java present
 check "llm img fullscreen" "llm-imgfull-v1" LlmViewer.java present
 check "llm imgparams dialog" "llm-imgparams-v1" LlmViewer.java present
+check "llm uimerge" "llm-uimerge-v1" LlmViewer.java present
+check "llm uimerge avatar 108" "dp(108), dp(108)" LlmViewer.java present
+check "llm uimerge merged chip" "解像度・ステップ ▾" LlmViewer.java present
+check "llm uimerge no pick button" "参照画像を選ぶ" LlmViewer.java absent
+check "llm uimerge no charRefPick" "charRefPick" LlmViewer.java absent
+check "llm uimerge no size chips" "sizeChips" LlmViewer.java absent
+check "llm uimerge no steps chips" "stepsChips" LlmViewer.java absent
+check "llm uimerge no size row" "sizeRow" LlmViewer.java absent
+check "llm uimerge thumb picker" "charRefThumb.setOnClickListener" LlmViewer.java present
 check "llm img one row" "llm-imgrow-v1" LlmViewer.java present
 check "llm img no steps row" "stepsRow" LlmViewer.java absent
 check "llm img one row" "llm-imgrow-v1" LlmViewer.java present

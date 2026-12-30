@@ -666,6 +666,21 @@ public class MainActivityLayoutTest {
                 statuses.size());
         assertNotNull("avatar name missing",
                 findText(activity, "フェリス"));
+        // llm-uimerge-v1: avatar icon 1.5x
+        // (72dp -> 108dp), gear + status intact.
+        android.view.View avatarIcon =
+                findByDescription(activity, "フェリス");
+        assertNotNull("avatar icon missing",
+                avatarIcon);
+        int avatarDp = Math.round(108f * activity
+                .getResources().getDisplayMetrics()
+                .density);
+        assertEquals("avatar width 108dp", avatarDp,
+                avatarIcon.getLayoutParams().width);
+        assertEquals("avatar height 108dp", avatarDp,
+                avatarIcon.getLayoutParams().height);
+        assertNotNull("settings gear missing",
+                findByDescription(activity, "設定"));
         // llm-seamless-v1: no mode button.
         assertNull("mode button must be gone",
                 findText(activity, "●チャット"));
@@ -1066,25 +1081,88 @@ public class MainActivityLayoutTest {
         assertNotNull("negative field missing",
                 findByDescription(
                         activity, "画像生成ネガティブ"));
-        android.view.View sizeBtn = findByDescription(
-                activity, "解像度を選ぶ");
-        assertNotNull("size chip missing", sizeBtn);
-        android.view.View stepsBtn =
-                findText(activity, "ステップ 30 ▾");
-        assertNotNull("steps chip missing", stepsBtn);
-        // llm-imgrow-v1: resolution and steps in
-        // one row, equal halves.
-        assertTrue("size/steps must share one row",
-                sizeBtn.getParent()
-                        == stepsBtn.getParent());
-        assertEquals("size/steps weights must match",
+        // llm-uimerge-v1: ONE merged chip where
+        // the reference pick button was (same row
+        // as thumbnail + CharRef toggle).
+        String paramsDesc =
+                "解像度・ステップを選ぶ（1024×1024"
+                + "、ステップ30）";
+        android.view.View paramsBtn =
+                findByDescription(activity, paramsDesc);
+        assertNotNull("merged params chip missing",
+                paramsBtn);
+        assertEquals("exactly one merged chip", 1,
+                countByDescription(activity,
+                        paramsDesc));
+        assertEquals("解像度・ステップ ▾",
+                ((TextView) paramsBtn).getText()
+                        .toString());
+        assertNull("old size chip must be gone",
+                findText(activity,
+                        "解像度 1024×1024 ▾"));
+        assertNull("old steps chip must be gone",
+                findText(activity, "ステップ 30 ▾"));
+        assertNull("old pick button must be gone",
+                findByDescription(activity,
+                        "キャラ参照の画像を選ぶ"));
+        assertNull("old pick label must be gone",
+                findContaining(activity,
+                        "参照画像を選ぶ"));
+        android.view.View charRefToggle =
+                findByDescription(activity,
+                        "キャラ参照のオンオフ");
+        assertNotNull("charref toggle missing",
+                charRefToggle);
+        android.view.View charRefThumb =
+                findByDescription(activity,
+                        "キャラ参照の参照画像");
+        assertNotNull("charref thumb missing",
+                charRefThumb);
+        assertTrue("merged chip in charref row",
+                paramsBtn.getParent()
+                        == charRefToggle.getParent()
+                        && charRefToggle.getParent()
+                                == charRefThumb
+                                        .getParent());
+        assertEquals("toggle/params weights match",
                 ((android.widget.LinearLayout
-                        .LayoutParams) sizeBtn
+                        .LayoutParams) charRefToggle
                         .getLayoutParams()).weight,
                 ((android.widget.LinearLayout
-                        .LayoutParams) stepsBtn
+                        .LayoutParams) paramsBtn
                         .getLayoutParams()).weight,
                 0.01f);
+        // Tap opens the free resolution/steps
+        // dialog (llm-imgparams-v1).
+        paramsBtn.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        android.app.AlertDialog paramsDialog =
+                org.robolectric.shadows
+                        .ShadowAlertDialog
+                        .getLatestAlertDialog();
+        assertNotNull("params dialog missing",
+                paramsDialog);
+        assertEquals("解像度・ステップ",
+                String.valueOf(shadowOf(paramsDialog)
+                        .getTitle()));
+        paramsDialog.dismiss();
+        shadowOf(Looper.getMainLooper()).idle();
+        // Thumbnail tap re-picks the reference
+        // image (CharRef route kept).
+        charRefThumb.performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        org.robolectric.shadows.ShadowActivity
+                .IntentForResult pickResult =
+                shadowOf(activity)
+                        .getNextStartedActivityForResult();
+        assertNotNull("thumb tap must open picker",
+                pickResult);
+        assertEquals(4207, pickResult.requestCode);
+        assertEquals(android.content.Intent
+                        .ACTION_GET_CONTENT,
+                pickResult.intent.getAction());
+        assertEquals("image/*",
+                pickResult.intent.getType());
         assertNull("generate button must be gone",
                 findText(activity, "生成する"));
         assertNotNull("send button missing",
@@ -1164,13 +1242,16 @@ public class MainActivityLayoutTest {
                         + selector.getText(),
                 selector.getText().toString()
                         .contains("MOSS-Image"));
-        // llm-image-preset-v1: MOSS preset chips
-        // (24/30/36 steps, square 1024x1024).
-        assertNotNull("moss steps preset",
-                findText(activity, "ステップ 30 ▾"));
-        assertNotNull("moss size preset",
+        // llm-image-preset-v1 + llm-uimerge-v1:
+        // MOSS preset (1024x1024 / 30 steps) on
+        // the single merged chip.
+        assertNotNull("moss merged preset",
+                findByDescription(activity,
+                        "解像度・ステップを選ぶ"
+                        + "（1024×1024、ステップ30）"));
+        assertNotNull("moss merged label",
                 findText(activity,
-                        "解像度 1024×1024 ▾"));
+                        "解像度・ステップ ▾"));
         assertEquals("choice saved on device",
                 "moss-image",
                 activity.getSharedPreferences("llm-tab",
