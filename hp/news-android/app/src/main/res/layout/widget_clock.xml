@@ -23,8 +23,12 @@
 
         <TextClock
             android:id="@+id/widget_clock_date"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:autoSizeMaxTextSize="19sp"
+            android:autoSizeMinTextSize="11sp"
+            android:autoSizeStepGranularity="1sp"
+            android:autoSizeTextType="uniform"
             android:format24Hour="M月d日(E)"
             android:includeFontPadding="false"
             android:shadowColor="#CC000000"
@@ -36,8 +40,12 @@
 
         <TextClock
             android:id="@+id/widget_clock_hour"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:autoSizeMaxTextSize="74sp"
+            android:autoSizeMinTextSize="24sp"
+            android:autoSizeStepGranularity="2sp"
+            android:autoSizeTextType="uniform"
             android:format24Hour="HH"
             android:includeFontPadding="false"
             android:shadowColor="#CC000000"
@@ -49,8 +57,12 @@
 
         <TextClock
             android:id="@+id/widget_clock_minute"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:autoSizeMaxTextSize="74sp"
+            android:autoSizeMinTextSize="24sp"
+            android:autoSizeStepGranularity="2sp"
+            android:autoSizeTextType="uniform"
             android:format24Hour="mm"
             android:includeFontPadding="false"
             android:shadowColor="#CC000000"
@@ -68,6 +80,7 @@
         android:layout_marginStart="8dp"
         android:layout_weight="1"
         android:contentDescription="フェリス"
-        android:scaleType="centerCrop"
+        android:adjustViewBounds="true"
+        android:scaleType="fitCenter"
         android:src="@drawable/felis_avatar_tall" />
 </LinearLayout>

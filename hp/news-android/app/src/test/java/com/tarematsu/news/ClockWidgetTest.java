@@ -39,6 +39,8 @@ public class ClockWidgetTest {
                 R.id.widget_clock_avatar);
         assertNotNull(avatar);
         assertNotNull(avatar.getDrawable());
+        assertEquals(ImageView.ScaleType.FIT_CENTER,
+                avatar.getScaleType());
         assertNotNull(root.findViewById(
                 R.id.widget_clock_side));
     }
