@@ -42,15 +42,13 @@ const ttsWorkerJs = await readFile(
   new URL('../public/felis-tts-worker.js', import.meta.url), 'utf8');
 
 test('felis shell is wired into the panel under the strict CSP', () => {
-  assert.match(html, /id="felis"/);
-  assert.match(html, /<img src="\/felis\/felis-avatar.webp"/);
+  // panel-simplify-v1 (2026-12-30): 2D figure removed;
+  // felis.js stays for bridge/chatter/voice, headless.
+  assert.doesNotMatch(html, /id="felis"|felis-avatar\.webp/);
   assert.match(html, /<script type="module" src="\/felis\.js"><\/script>/);
   assert.doesNotMatch(html, /<style(?:\s|>)/i);
-  // Blink / mouth overlays exist and motion stays subtle.
-  assert.match(css, /\.felisLid/);
-  assert.match(css, /#felis\.blinking \.felisLid/);
-  assert.match(css, /\.felisMouth/);
-  assert.match(css, /prefers-reduced-motion/);
+  assert.doesNotMatch(css, /#felis \{|\.felisLid|\.felisMouth/);
+  assert.match(felisJs, /panel-simplify-v1/);
 });
 
 test('avatar asset stays light for the 4GB kiosk', async () => {
@@ -92,9 +90,9 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   assert.match(css, /#panelSettingsButton \{[^}]*position: fixed;[^}]*left: [^;]+;[^}]*top: /s);
   assert.doesNotMatch(html, /data-figure=/);
   assert.doesNotMatch(felisJs, /indexedDB/);
-  assert.match(html, /id="felis" class="figure-loading"/);
+  assert.doesNotMatch(html, /id="felis"/);
   assert.doesNotMatch(html, /modulepreload" href="\/felis3d\.js"/);
-  assert.match(html, /rel="preload" as="image" href="\/felis\/felis-avatar\.webp"/);
+  assert.doesNotMatch(html, /felis-avatar\.webp/);
   assert.match(felisJs, /export const FELIS_USE_3D = false;/);
   // 3D dress model removed 2026-12-24 (archived on the
   // gaming PC); outfit layer/bar/random change stay off
@@ -106,7 +104,6 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
   // generated-3D comparison and Iki code retained, off.
   assert.match(felisJs, /export const FELIS_GEN3D_COMPARE = false;/);
   assert.match(felisJs, /export const FELIS_STATIC_AVATAR = true;/);
-  assert.match(css, /#felis\.modeavatar \.felisStage/);
   assert.doesNotMatch(felisJs, /felis-dress/);
   assert.match(css, /#felis\.mode3d\.mode2d \.felisCanvas3d/);
   assert.match(css, /#felis\.mode3d\.mode2d \.felisCanvas2d/);
@@ -129,8 +126,6 @@ test('fixed phrase voice is gone; conversation is free-form', () => {
     assert.ok(spot.scale > (viewH * 0.97) / height,
       'upper body should be larger than the full-body fit');
   }
-  assert.match(css, /body:has\(#felis\.mode2d\) #outfitBar \{ display: none; \}/);
-  assert.match(css, /#felis\.figure-loading \.felisStage \{ visibility: hidden; \}/);
   assert.match(felisJs, /classList\.remove\('figure-loading'\)/);
   assert.doesNotMatch(felisJs, /fetch\(/);
   // Bust: enlarged on the base body, morph back to the

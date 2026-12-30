@@ -7,8 +7,6 @@ import {
   estimateYen,
   jstDateKey,
   latestEnvironment,
-  mainChatMessages,
-  mergeMainChat,
   roomHistory72,
   weatherSymbol,
   yen,
@@ -24,19 +22,17 @@ test('panel shell keeps the strict CSP contract', () => {
   assert.match(html, /<script type="module" src="\/panel\.js"><\/script>/);
 });
 
-test('pairing form sits in a corner above the centre Felis', () => {
+test('pairing form sits in a corner', () => {
   // Felis is a fixed centre overlay (z-index 10) even before
   // pairing; a centred form ends up under her and untappable.
   const pairing = css.match(/#pairing \{([^}]*)\}/)[1];
   assert.match(pairing, /position: fixed/);
   assert.match(pairing, /left: /);
   assert.match(pairing, /bottom: /);
-  const z = Number(pairing.match(/z-index: (\d+)/)[1]);
-  const felisZ = Number(css.match(/#felis \{[^}]*z-index: (\d+)/)[1]);
-  assert.ok(z > felisZ, `pairing z ${z} must clear felis z ${felisZ}`);
+  assert.match(pairing, /z-index: 40/);
 });
 
-test('reload button sits in a corner above the centre Felis', async () => {
+test('reload button sits in a corner', async () => {
   // Remote reload over SSH proved unreliable on the kiosk,
   // so the page carries its own tap-to-reload button.
   assert.match(html, /id="panelReloadButton"/);
@@ -44,9 +40,7 @@ test('reload button sits in a corner above the centre Felis', async () => {
   assert.match(button, /position: fixed/);
   assert.match(button, /right: /);
   assert.match(button, /top: /);
-  const z = Number(button.match(/z-index: (\d+)/)[1]);
-  const felisZ = Number(css.match(/#felis \{[^}]*z-index: (\d+)/)[1]);
-  assert.ok(z > felisZ, `reload z ${z} must clear felis z ${felisZ}`);
+  assert.match(button, /z-index: 30/);
   const js = await readFile(new URL('../public/panel.js', import.meta.url), 'utf8');
   assert.match(js, /panelReloadButton/);
   assert.match(js, /location\.replace\(url\)/);
@@ -90,8 +84,8 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   // (the daily graph card remains). Card interiors are
   // styled in panel.css, or they collapse into a
   // scrolling vertical list.
-  for (const id of ['weatherCard', 'roomCard', 'energyCard', 'mainChatCard',
-    'clock', 'dateLine', 'dateClock', 'tokenCard',
+  for (const id of ['weatherCard', 'roomCard', 'energyCard',
+    'clock', 'dateLine', 'dateClock',
     'panelSettingsButton']) {
     assert.match(html, new RegExp(`id="${id}"`), id);
   }
@@ -101,8 +95,14 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
     assert.doesNotMatch(html, new RegExp(gone), gone);
     assert.doesNotMatch(css, new RegExp(gone), gone);
   }
-  assert.match(css, /"energy mainchat room"/);
-  assert.match(css, /"token mainchat weather"/);
+  assert.match(css, /"energy \. room"/);
+  assert.match(css, /"\. \. weather"/);
+  // panel-simplify-v1: main chat, token graph, Felis figure gone.
+  for (const gone of ['mainChatCard', 'tokenCard', 'id="felis"',
+    'felis-avatar.webp']) {
+    assert.doesNotMatch(html, new RegExp(gone), gone);
+  }
+  assert.doesNotMatch(css, /#mainChatCard|#tokenCard|#felis \{/);
   assert.match(css, /--card-w: 22rem;/);
   assert.match(css, /grid-template-columns: var\(--card-w\) 1fr var\(--card-w\);/);
   assert.doesNotMatch(html, /chatNamePlate/);
@@ -113,9 +113,7 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   assert.match(css, /header \{[^}]*grid-template-columns: 1fr auto 1fr/s);
   assert.match(css, /#dateClock \{ text-align: center; \}/);
   assert.doesNotMatch(html, /id="tokenUsage"/);
-  // Unified chat (2026-12-28): no bottom dialogue bar;
-  // chatter mixes into the main-chat card.
-  assert.match(html, /chatCard-unified-removed/);
+  assert.match(html, /panel-simplify-v1/);
   // Every panel is white translucent; the background
   // tint only washes a faint cast into the white.
   assert.match(css, /--panel-tint:/);
@@ -127,17 +125,14 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   }
   const js = await readFile(new URL('../public/panel.js', import.meta.url), 'utf8');
   assert.doesNotMatch(js, /youtube-nocookie|initMedia|tver|stationhead|syndication/i);
-  assert.match(js, /\/v1\/token-usage/);
-  // Today's bar grows hourly and is highlighted
-  // (2026-12-26); past days stay frozen upstream.
-  assert.match(js, /tokenBarToday/);
-  assert.match(css, /\.tokenBarToday \.tokenBarFill/);
+  assert.doesNotMatch(js, /\/v1\/token-usage|tokenBar/);
+  assert.doesNotMatch(js, /felis-inbox\/history|mainChat/);
   const felisJs = await readFile(
     new URL('../public/felis.js', import.meta.url), 'utf8');
-  // Felis's lines stack in the dialogue tab (earlier
-  // ones slide up and fade), and the user's speech is
-  // not rendered there.
-  assert.match(felisJs, /__felisPanelChat/);
+  // Headless felis.js: bridge/chatter keep running with
+  // no figure element on the panel.
+  assert.match(felisJs, /panel-simplify-v1/);
+  assert.match(felisJs, /createElement\('div'\)/);
   assert.match(felisJs, /function showUserChat\(\) \{ \/\* user lines/);
 });
 
@@ -209,31 +204,3 @@ test('room history keeps the last 72 hours, sorted', () => {
   assert.equal(points[1].temperature, 21);
 });
 
-test('main chat card shows recent main-chat exchange only', () => {
-  assert.match(html, /id="mainChatCard"/);
-  assert.match(css, /#mainChatCard \{[^}]*grid-area: mainchat/s);
-  const messages = mainChatMessages({ messages: [
-    { role: 'user', id: 'u1', text: 'おにぎり食べる', ts: 1 },
-    { role: 'sakura', id: 's1', text: '出さない', ts: 2 },
-    { role: 'workers', id: 'w1', text: '出さない', ts: 3 },
-    { role: 'felis', id: 'f1', ts: 4,
-      text: 'いいね [画像](sandbox://workspace/x.png) sandbox://workspace/y.png' },
-    { role: 'felis', id: 'f1', text: 'いいね、ゆっくりね', ts: 4 },
-  ] });
-  assert.deepEqual(messages.map((m) => m.text),
-    ['おにぎり食べる', 'いいね、ゆっくりね']);
-});
-
-test('unified chat mixes live chatter into main chat, deduped', () => {
-  const history = [
-    { role: 'user', text: 'ご飯食べるよ', ts: 1 },
-    { role: 'felis', text: 'いいね', ts: 2 },
-  ];
-  const live = [
-    { role: 'felis', text: 'いいね', ts: 3 },
-    { role: 'felis', text: '今日は冷えるね', ts: 4 },
-  ];
-  assert.deepEqual(
-    mergeMainChat(history, live).map((m) => m.text),
-    ['ご飯食べるよ', 'いいね', '今日は冷えるね']);
-});

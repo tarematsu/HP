@@ -7,7 +7,6 @@
   <meta name="theme-color" content="#0b111d">
   <meta name="robots" content="noindex, nofollow, noarchive">
   <link rel="stylesheet" href="/panel.css">
-  <link rel="preload" as="image" href="/felis/felis-avatar.webp">
   <title>HomePanel</title>
 </head>
 <!-- bgcolor: solid cover so a reload never flashes
@@ -76,42 +75,12 @@
       <section class="card" id="weatherCard" aria-label="天気"></section>
       <section class="card" id="roomCard" aria-label="室内"></section>
       <section class="card" id="energyCard" aria-label="電気"></section>
-      <section class="card" id="tokenCard" aria-label="トークン使用量" hidden></section>
-      <section class="card" id="mainChatCard" aria-label="メインチャット">
-        <h2>メインチャット<span id="chatState" role="status" hidden></span></h2>
-        <div id="mainChatLog" role="log" aria-live="off"></div>
-      </section>
     </div>
   </main>
 
 
-  <!-- Sakura (2026-12-26 user request): Felis's friend,
-       standing LEFT of Felis (Sakura faces right, Felis
-       faces left, so they face each other). Static image
-       only -- no depth parallax, no breathing recomposite;
-       a speaking highlight is the only motion, keeping
-       Chromium CPU where the single-figure panel was. -->
-  <!-- Sakura temporarily removed (2026-12-28). -->
-  <div id="sakura" aria-label="サクラ" hidden>
-    <img src="/felis/sakura-avatar.webp" alt=""
-         width="1200" height="1200" draggable="false">
-  </div>
-  <div id="felis" class="figure-loading" aria-label="フェリス">
-    <button class="felisFigure" type="button" aria-label="フェリスに話しかける">
-      <span class="felisFlip">
-        <span class="felisStage">
-          <canvas class="felisCanvasDepth" width="512" height="512" aria-hidden="true"></canvas>
-          <img src="/felis/felis-avatar.webp" alt="" width="1200" height="1200" draggable="false">
-          <span class="felisLid lidLeft" aria-hidden="true"></span>
-          <span class="felisLid lidRight" aria-hidden="true"></span>
-          <span class="felisMouth" aria-hidden="true"></span>
-        </span>
-      </span>
-    </button>
-  </div>
-  <!-- chatCard-unified-removed (2026-12-28): bottom dialogue
-       bar merged into the main-chat card; irregular chatter
-       mixes into that log. -->
+  <!-- panel-simplify-v1 (2026-12-30): main chat, Felis 2D
+       figure and token graph removed from the tablet. -->
   <script type="module" src="/panel.js"></script>
   <script type="module" src="/felis.js"></script>
 </body>

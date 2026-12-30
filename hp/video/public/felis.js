@@ -684,8 +684,11 @@ export function gazeTargetForPoint(
 }
 
 function initFelis() {
-  const root = document.getElementById('felis');
-  if (!root) return;
+  // panel-simplify-v1 (2026-12-30): the 2D figure is gone
+  // from the panel; bridge/chatter/voice keep running on a
+  // detached root so nothing visual is created.
+  const root = document.getElementById('felis')
+    ?? document.createElement('div');
   const figure = root.querySelector('.felisFigure');
   const chatState = document.getElementById('chatState');
   const settingsButton = document.getElementById('panelSettingsButton');
@@ -1419,10 +1422,9 @@ function initFelis() {
     step();
   }
 
-  // Unified chat (2026-12-28): no bottom dialogue bar;
-  // her live lines (chatter/pet/streaming) go into the
-  // main-chat card log via panel.js, mixed with the
-  // main-chat exchange.
+  // panel-simplify-v1: no chat surface on the tablet;
+  // live lines still go to the phone via the bridge, the
+  // panelChat hook is absent and this no-ops.
   function setChatSpeaker() { /* single surface, no plate */ }
   function showFelisChat(text, final, speaker = 'felis') {
     if (speaker === 'sakura' && !SAKURA_ENABLED) return;
