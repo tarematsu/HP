@@ -105,6 +105,8 @@ final class SettingsBackup {
                 inbox.getBoolean("enabled", true));
         prefs.put("inboxVoice",
                 inbox.getBoolean("voice", true));
+        prefs.put("inboxVoiceVolumeOffset",
+                FelisInbox.voiceVolumeOffset(context));
         SharedPreferences llm = context.getSharedPreferences(
                 "llm-tab", Context.MODE_PRIVATE);
         prefs.put("llmModel", llm.getString("model", ""));
@@ -197,16 +199,23 @@ final class SettingsBackup {
                 ue.putString("trustedWifiSsids", ssids);
             }
             ue.apply();
-            context.getSharedPreferences(
-                    "felis-inbox", Context.MODE_PRIVATE)
+            SharedPreferences.Editor inboxEdit = context
+                    .getSharedPreferences(
+                            "felis-inbox", Context.MODE_PRIVATE)
                     .edit()
                     .putBoolean("enabled",
                             prefs.optBoolean(
                                     "inboxEnabled", true))
                     .putBoolean("voice",
                             prefs.optBoolean(
-                                    "inboxVoice", true))
-                    .apply();
+                                    "inboxVoice", true));
+            if (prefs.has("inboxVoiceVolumeOffset")) {
+                inboxEdit.putInt("voiceVolumeOffset",
+                        FelisInbox.clampVoiceVolumeOffset(
+                                prefs.optInt(
+                                        "inboxVoiceVolumeOffset")));
+            }
+            inboxEdit.apply();
             SharedPreferences.Editor le =
                     context.getSharedPreferences(
                             "llm-tab", Context.MODE_PRIVATE)

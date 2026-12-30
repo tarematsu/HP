@@ -42,12 +42,16 @@ check "rooted voice player" "static MediaPlayer currentPlayer" FelisInbox.java p
 check "voice watchdog" "postDelayed(done" FelisInbox.java present
 # Read-aloud volume = device media volume (2026-12-25):
 # always USAGE_MEDIA, no notification/alarm reroute when
-# media is muted, no app-side setVolume override.
+# media is muted; a configured relative offset may adjust
+# player gain without changing the media stream itself.
 check "voice media usage" "USAGE_MEDIA" FelisInbox.java present
 check "no audible reroute" "audibleUsage" FelisInbox.java absent
 check "no notification usage voice" "USAGE_NOTIFICATION" FelisInbox.java absent
 check "no alarm usage voice" "USAGE_ALARM" FelisInbox.java absent
-check "no voice setVolume" "\.setVolume(" FelisInbox.java absent
+check "voice offset volume control" \
+  "player.setVolume(voiceOffsetGain(offset)" FelisInbox.java present
+check "voice loudness enhancement" \
+  "new LoudnessEnhancer(" FelisInbox.java present
 # Latest-wins voice (2026-12-25): new message abandons
 # the playing clip instead of queueing behind it.
 check "voice interrupt" "interruptVoice" FelisInbox.java present

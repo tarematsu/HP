@@ -574,6 +574,24 @@ public class FelisPathsTest {
     }
 
     @Test
+    public void voiceVolumeOffsetMathAndPersistence() {
+        assertEquals(-10, FelisInbox.clampVoiceVolumeOffset(-99));
+        assertEquals(10, FelisInbox.clampVoiceVolumeOffset(99));
+        assertEquals(0.0, FelisInbox.voiceOffsetDb(0), 0.0001);
+        assertEquals(2.0, FelisInbox.voiceOffsetDb(1), 0.0001);
+        assertEquals(-2.0, FelisInbox.voiceOffsetDb(-1), 0.0001);
+        assertEquals(1f, FelisInbox.voiceOffsetGain(0), 0.0001f);
+        assertTrue(FelisInbox.voiceOffsetGain(-1) < 1f);
+        assertTrue(FelisInbox.voiceOffsetGain(-2)
+                < FelisInbox.voiceOffsetGain(-1));
+        FelisInbox.setVoiceVolumeOffset(context(), 50);
+        assertEquals(10, FelisInbox.voiceVolumeOffset(context()));
+        FelisInbox.setVoiceVolumeOffset(context(), -50);
+        assertEquals(-10, FelisInbox.voiceVolumeOffset(context()));
+        FelisInbox.setVoiceVolumeOffset(context(), 0);
+    }
+
+    @Test
     public void pollWaitSecondsHalvesWifiWakeups() {
         // load-reduction-v1: Wi-Fi 50s hold, cellular 25s.
         assertEquals(50, FelisInbox.pollWaitSeconds(false));

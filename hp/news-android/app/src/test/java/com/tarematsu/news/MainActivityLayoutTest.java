@@ -5150,6 +5150,15 @@ public class MainActivityLayoutTest {
             Thread.sleep(50);
         }
         assertNotNull("usage stats missing", usage);
+        assertNotNull("voice volume row missing",
+                findContaining(activity, "読み上げ音量"));
+        View volumeUp = findByDescription(activity,
+                "読み上げ音量を上げる");
+        assertNotNull("voice volume increase button missing",
+                volumeUp);
+        volumeUp.performClick();
+        assertNotNull("voice volume did not update",
+                findText(activity, "+1"));
         assertTrue("article counts shown",
                 findContaining(activity, "件・コメント") != null);
         assertNotNull("update button missing",

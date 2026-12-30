@@ -2941,6 +2941,47 @@ public class MainActivity extends Activity {
             refreshVoice.run();
         });
         panel.addView(voice);
+        LinearLayout volumeRow = row();
+        volumeRow.setPadding(0, dp(6), 0, 0);
+        TextView volumeLabel = tv("読み上げ音量", 14, INK, false);
+        volumeRow.addView(volumeLabel, weight(1f));
+        TextView decrease = tv("−", 18, BLUE, true);
+        decrease.setGravity(Gravity.CENTER);
+        decrease.setPadding(dp(12), dp(4), dp(12), dp(4));
+        decrease.setBackground(outline(BORDER, 18));
+        decrease.setContentDescription("読み上げ音量を下げる");
+        TextView volumeValue = tv("", 14, INK, true);
+        volumeValue.setGravity(Gravity.CENTER);
+        volumeValue.setMinWidth(dp(48));
+        TextView increase = tv("＋", 18, BLUE, true);
+        increase.setGravity(Gravity.CENTER);
+        increase.setPadding(dp(12), dp(4), dp(12), dp(4));
+        increase.setBackground(outline(BORDER, 18));
+        increase.setContentDescription("読み上げ音量を上げる");
+        Runnable refreshOffset = () -> {
+            int value = FelisInbox.voiceVolumeOffset(this);
+            volumeValue.setText(value > 0 ? "+" + value
+                    : String.valueOf(value));
+            decrease.setEnabled(value > FelisInbox
+                    .VOICE_VOLUME_OFFSET_MIN);
+            increase.setEnabled(value < FelisInbox
+                    .VOICE_VOLUME_OFFSET_MAX);
+        };
+        refreshOffset.run();
+        decrease.setOnClickListener(v -> {
+            FelisInbox.setVoiceVolumeOffset(this,
+                    FelisInbox.voiceVolumeOffset(this) - 1);
+            refreshOffset.run();
+        });
+        increase.setOnClickListener(v -> {
+            FelisInbox.setVoiceVolumeOffset(this,
+                    FelisInbox.voiceVolumeOffset(this) + 1);
+            refreshOffset.run();
+        });
+        volumeRow.addView(decrease, wrap());
+        volumeRow.addView(volumeValue, wrap());
+        volumeRow.addView(increase, wrap());
+        panel.addView(volumeRow);
         // Voice test: synthesize a fixed sentence with
         // on-device Irodori (irodori-only-v1) so a silent
         // phone is diagnosable from settings.

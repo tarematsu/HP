@@ -13,6 +13,7 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.media.audiofx.LoudnessEnhancer;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -41,6 +42,10 @@ final class FelisInbox {
     private static final String KEY_LAST_SEQ = "lastSeq";
     static final String KEY_ENABLED = "enabled";
     static final String KEY_VOICE = "voice";
+    private static final String KEY_VOICE_VOLUME_OFFSET =
+            "voiceVolumeOffset";
+    static final int VOICE_VOLUME_OFFSET_MIN = -10;
+    static final int VOICE_VOLUME_OFFSET_MAX = 10;
     private static final String KEY_LAST_VOICE_SEQ =
             "lastVoiceSeq";
     // local-inbox-env-v1: LAN mailbox cursors are a
@@ -177,6 +182,40 @@ final class FelisInbox {
     static void setVoiceEnabled(Context context, boolean value) {
         prefs(context).edit().putBoolean(KEY_VOICE, value)
                 .apply();
+    }
+
+    static int clampVoiceVolumeOffset(int value) {
+        return Math.max(VOICE_VOLUME_OFFSET_MIN,
+                Math.min(VOICE_VOLUME_OFFSET_MAX, value));
+    }
+
+    static double voiceOffsetDb(int offset) {
+        return clampVoiceVolumeOffset(offset) * 2.0;
+    }
+
+    static float voiceOffsetGain(int offset) {
+        return (float) Math.pow(10.0,
+                voiceOffsetDb(offset) / 20.0);
+    }
+
+    static int voiceVolumeOffset(Context context) {
+        return clampVoiceVolumeOffset(prefs(context).getInt(
+                KEY_VOICE_VOLUME_OFFSET, 0));
+    }
+
+    static void setVoiceVolumeOffset(Context context, int value) {
+        int offset = clampVoiceVolumeOffset(value);
+        prefs(context).edit().putInt(KEY_VOICE_VOLUME_OFFSET,
+                offset).apply();
+        Runnable apply = () -> {
+            MediaPlayer player = currentPlayer;
+            if (player != null) applyVoiceVolume(player, offset);
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            apply.run();
+        } else {
+            MAIN.post(apply);
+        }
     }
 
     /** Poll loop; run on its own thread from the resident
@@ -891,6 +930,7 @@ final class FelisInbox {
     // stayed true forever, and every later clip (voice
     // test included) queued behind the wedge in silence.
     private static MediaPlayer currentPlayer;
+    private static LoudnessEnhancer currentEnhancer;
     // Cleanup of the clip now playing (main thread only),
     // so a new message can abandon it mid-playback.
     private static Runnable currentDone;
@@ -1298,7 +1338,8 @@ final class FelisInbox {
             // volume (2026-12-25 user request): always
             // USAGE_MEDIA, never reroute to the
             // notification/alarm stream when media is
-            // muted, and never override the volume.
+            // muted. The optional relative offset defaults
+            // to zero and never changes the media stream.
             // Media volume 0 = silent read-aloud, by
             // design, same as any media playback.
             AudioAttributes attrs = voiceAttributes();
@@ -1319,6 +1360,7 @@ final class FelisInbox {
             MediaPlayer player = new MediaPlayer();
             playerRef = player;
             currentPlayer = player;
+            releaseCurrentEnhancer();
             player.setAudioAttributes(attrs);
             player.setDataSource(file.getAbsolutePath());
             AudioFocusRequest held = focus;
@@ -1335,6 +1377,7 @@ final class FelisInbox {
                 activeDone.remove(thisDone[0]);
                 if (currentPlayer == player) {
                     currentPlayer = null;
+                    releaseCurrentEnhancer();
                 }
                 if (currentDone == thisDone[0]) {
                     currentDone = null;
@@ -1363,6 +1406,10 @@ final class FelisInbox {
                 return true;
             });
             player.prepare();
+            // Apply after prepare: getAudioSessionId() is
+            // 0 before prepare, and LoudnessEnhancer(0)
+            // would attach to the global output mix.
+            applyVoiceVolume(player, voiceVolumeOffset(context));
             if (player.getDuration() <= 0) {
                 done.run();
                 return;
@@ -1387,6 +1434,7 @@ final class FelisInbox {
             if (doneRef != null) activeDone.remove(doneRef);
             if (currentPlayer == playerRef) {
                 currentPlayer = null;
+                releaseCurrentEnhancer();
             }
             if (currentDone == doneRef) currentDone = null;
             file.delete();
@@ -1433,11 +1481,53 @@ final class FelisInbox {
         });
     }
 
+    private static void applyVoiceVolume(MediaPlayer player,
+            int rawOffset) {
+        int offset = clampVoiceVolumeOffset(rawOffset);
+        releaseCurrentEnhancer();
+        try {
+            player.setVolume(1f, 1f);
+            if (offset < 0) {
+                player.setVolume(voiceOffsetGain(offset),
+                        voiceOffsetGain(offset));
+            } else if (offset > 0
+                    && player.getAudioSessionId() != 0) {
+                LoudnessEnhancer enhancer =
+                        new LoudnessEnhancer(
+                                player.getAudioSessionId());
+                try {
+                    enhancer.setTargetGain(offset * 200);
+                    enhancer.setEnabled(true);
+                    currentEnhancer = enhancer;
+                } catch (Exception e) {
+                    try { enhancer.release(); }
+                    catch (Exception ignored) {}
+                    throw e;
+                }
+            } else {
+                player.setVolume(1f, 1f);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "voice volume offset apply failed: " + e);
+        }
+    }
+
+    private static void releaseCurrentEnhancer() {
+        LoudnessEnhancer enhancer = currentEnhancer;
+        currentEnhancer = null;
+        if (enhancer != null) {
+            try { enhancer.setEnabled(false); }
+            catch (Exception ignored) {}
+            try { enhancer.release(); }
+            catch (Exception ignored) {}
+        }
+    }
+
     /** Read-aloud attributes: USAGE_MEDIA speech, so
      *  the Irodori clip follows the device media volume
      *  exactly
      *  (2026-12-25 user request). No notification/alarm
-     *  reroute and no app-side volume override. */
+     *  reroute; relative offset defaults to zero. */
     static AudioAttributes voiceAttributes() {
         return new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
