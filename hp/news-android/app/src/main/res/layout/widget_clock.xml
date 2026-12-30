@@ -75,10 +75,13 @@
             android:textSize="104sp" />
     </LinearLayout>
 
-    <!-- Animated Felis (2026-12-30 request: body/head
-         sway + blink). A GIF cannot play in RemoteViews,
+    <!-- Animated Felis (2026-12-30: blink + minimal
+         whole-body sway only; head sway/tilt removed
+         as unnecessary, body kept minimal, and the
+         flip sped up 160->100ms as it felt too slow).
+         A GIF cannot play in RemoteViews,
          so this is a ViewFlipper flipbook: 24 frames at
-         160ms (3.84s loop, one blink), hard cuts with
+         100ms (2.4s loop, one blink), hard cuts with
          NO in/out animation: a full-interval alpha
          cross-fade pulsed the whole avatar's opacity
          every frame and read as severe flicker on the
@@ -95,7 +98,7 @@
         android:layout_marginStart="16dp"
         android:layout_weight="1.1"
         android:autoStart="true"
-        android:flipInterval="160">
+        android:flipInterval="100">
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
