@@ -10,7 +10,7 @@
     android:layout_height="match_parent"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="4dp">
+    android:padding="0dp">
 
     <LinearLayout
         android:id="@+id/widget_clock_side"
@@ -25,7 +25,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="end"
-            android:autoSizeMaxTextSize="19sp"
+            android:autoSizeMaxTextSize="23sp"
             android:autoSizeMinTextSize="11sp"
             android:autoSizeStepGranularity="1sp"
             android:autoSizeTextType="uniform"
@@ -36,14 +36,14 @@
             android:shadowDy="1"
             android:shadowRadius="3"
             android:textColor="#FFFFFF"
-            android:textSize="19sp" />
+            android:textSize="23sp" />
 
         <TextClock
             android:id="@+id/widget_clock_hour"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="end"
-            android:autoSizeMaxTextSize="74sp"
+            android:autoSizeMaxTextSize="104sp"
             android:autoSizeMinTextSize="24sp"
             android:autoSizeStepGranularity="2sp"
             android:autoSizeTextType="uniform"
@@ -54,14 +54,14 @@
             android:shadowDy="2"
             android:shadowRadius="4"
             android:textColor="#FFFFFF"
-            android:textSize="74sp" />
+            android:textSize="104sp" />
 
         <TextClock
             android:id="@+id/widget_clock_minute"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="end"
-            android:autoSizeMaxTextSize="74sp"
+            android:autoSizeMaxTextSize="104sp"
             android:autoSizeMinTextSize="24sp"
             android:autoSizeStepGranularity="2sp"
             android:autoSizeTextType="uniform"
@@ -72,15 +72,15 @@
             android:shadowDy="2"
             android:shadowRadius="4"
             android:textColor="#DCE9F7"
-            android:textSize="74sp" />
+            android:textSize="104sp" />
     </LinearLayout>
 
     <ImageView
         android:id="@+id/widget_clock_avatar"
         android:layout_width="0dp"
-        android:layout_height="wrap_content"
+        android:layout_height="match_parent"
         android:layout_gravity="center_vertical"
-        android:layout_marginStart="6dp"
+        android:layout_marginStart="16dp"
         android:layout_weight="1.1"
         android:contentDescription="フェリス"
         android:adjustViewBounds="true"

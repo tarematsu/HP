@@ -52,7 +52,7 @@ public class ClockWidgetTest {
         // avatar left a wide empty band between them.
         // Digits now hug the right edge of the clock
         // side and the avatar hugs its left edge, so
-        // the gap is just the 6dp margin.
+        // the gap is a modest 16dp margin (6dp was too tight).
         Context context =
                 RuntimeEnvironment.getApplication();
         View root = View.inflate(
@@ -72,7 +72,9 @@ public class ClockWidgetTest {
         assertEquals(side.getRight(),
                 side.getLeft() + minute.getRight());
         int gap = avatar.getLeft() - side.getRight();
-        assertTrue("gap=" + gap, gap >= 0 && gap <= 32);
+        assertTrue("gap=" + gap, gap >= 8 && gap <= 48);
+        assertTrue("avatar h=" + avatar.getHeight(),
+                avatar.getHeight() >= 500);
     }
 
     @Test
