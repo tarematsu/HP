@@ -143,6 +143,12 @@ final class LlmViewer {
     private static long carrySessionCloud = -1;
     private static String carryImageId;
     private static Bitmap carryBitmap;
+    // llm-imgspace-v1: past generated images are
+    // carried in process RAM too; a fresh viewer
+    // used to refetch every one on each tab open,
+    // growing rows one by one (flicker).
+    private static java.util.Map<String, Bitmap>
+            carryReceivedImages;
     // llm-image-gen-v1: image generation mode state
     // (in-memory only; dropped with the tab).
     private boolean imageMode;
@@ -300,6 +306,17 @@ final class LlmViewer {
             sessionCloud = carrySessionCloud;
             cachedImageId = carryImageId;
             cachedBitmap = carryBitmap;
+            // llm-imgspace-v1: restore past images
+            // so reopening shows them at once.
+            if (carryReceivedImages != null) {
+                receivedImages.putAll(
+                        carryReceivedImages);
+            }
+            if (cachedBitmap != null
+                    && cachedImageId != null) {
+                receivedImages.put(cachedImageId,
+                        cachedBitmap);
+            }
         }
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -570,6 +587,10 @@ final class LlmViewer {
         carrySessionCloud = sessionCloud;
         carryImageId = cachedImageId;
         carryBitmap = cachedBitmap;
+        // llm-imgspace-v1
+        carryReceivedImages =
+                new java.util.LinkedHashMap<>(
+                        receivedImages);
         messages = new JSONArray();
         seq = 0;
         sessionLocal = -1;
@@ -1768,6 +1789,72 @@ final class LlmViewer {
     }
 
 
+    // llm-imgspace-v1: reserve the exact image
+    // box before the bitmap lands. Aspect ratios
+    // (dimensions only, id hashed) persist in
+    // prefs; unknown images fall back to the
+    // selected generation size, then square.
+    private float[] imageAspect(String imageId) {
+        try {
+            String saved = activity
+                    .getSharedPreferences("llm-tab",
+                        android.content.Context
+                                .MODE_PRIVATE)
+                    .getString("imgAspect:"
+                            + Integer.toHexString(
+                                imageId.hashCode()), "");
+            String[] p = saved.split("x");
+            if (p.length == 2) {
+                float w = Float.parseFloat(p[0]);
+                float h = Float.parseFloat(p[1]);
+                if (w > 0 && h > 0) {
+                    return new float[]{w, h};
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            String[] p = selectedSize.split("x");
+            float w = Float.parseFloat(p[0]);
+            float h = Float.parseFloat(p[1]);
+            if (w > 0 && h > 0) {
+                return new float[]{w, h};
+            }
+        } catch (Exception ignored) {
+        }
+        return new float[]{1f, 1f};
+    }
+
+    private void rememberImageAspect(String imageId,
+                                     Bitmap bitmap) {
+        try {
+            activity.getSharedPreferences("llm-tab",
+                    android.content.Context
+                            .MODE_PRIVATE)
+                    .edit()
+                    .putString("imgAspect:"
+                            + Integer.toHexString(
+                                imageId.hashCode()),
+                            bitmap.getWidth() + "x"
+                                    + bitmap.getHeight())
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private int imageBoxWidth(boolean mine) {
+        return mine ? dp(120) : Math.max(dp(240),
+                activity.getResources()
+                        .getDisplayMetrics().widthPixels
+                        - dp(96));
+    }
+
+    private int imageBoxHeight(int width, float aw,
+                               float ah) {
+        return Math.max(dp(48),
+                Math.round(width * ah / aw));
+    }
+
     private void maybeFetchImage() {
         // llm-attach-ui-v2: fetch every received
         // image still missing from the RAM cache so
@@ -1828,6 +1915,9 @@ final class LlmViewer {
                         fetchingImages.remove(imageId);
                         failedImageRetryAt.remove(imageKey);
                         receivedImages.put(imageId, bitmap);
+                        // llm-imgspace-v1
+                        rememberImageAspect(imageId,
+                                bitmap);
                         // llm-imgfix-v1: cap bitmap RAM.
                         while (receivedImages.size() > 6) {
                             String eldest = receivedImages
@@ -3034,6 +3124,21 @@ final class LlmViewer {
                 + "|" + failedImageRetryAt.keySet();
         if (signature.equals(lastMessagesSignature)) return;
         lastMessagesSignature = signature;
+        // llm-imgspace-v1: start at the bottom and
+        // stay pinned there while past images land;
+        // if the user scrolled up to read history,
+        // preserve the position instead of yanking.
+        final boolean firstRender =
+                list.getChildCount() == 0;
+        final int prevScrollY = scroll == null
+                ? 0 : scroll.getScrollY();
+        final boolean stickBottom = firstRender
+                || scroll == null
+                || scroll.getChildCount() == 0
+                || scroll.getChildAt(0).getHeight()
+                        - (prevScrollY
+                                + scroll.getHeight())
+                        <= dp(96);
         list.removeAllViews();
         // llm-attach-ui-v2: image jobs/results are
         // part of the chat timeline too.
@@ -3179,15 +3284,15 @@ final class LlmViewer {
                 // llm-imgfull-v1: generated image
                 // fills most of the chat width (gen
                 // time label tight beside it).
-                int imgW = mine ? dp(120) : Math.max(
-                        dp(240), activity.getResources()
-                                .getDisplayMetrics()
-                                .widthPixels - dp(96));
+                // llm-imgspace-v1: exact height from
+                // the bitmap aspect, same box the
+                // placeholder reserved.
+                int imgW = imageBoxWidth(mine);
                 LinearLayout.LayoutParams ilp =
                         new LinearLayout.LayoutParams(
-                                imgW,
-                                ViewGroup.LayoutParams
-                                        .WRAP_CONTENT);
+                                imgW, imageBoxHeight(imgW,
+                                        shown.getWidth(),
+                                        shown.getHeight()));
                 ilp.topMargin = dp(6);
                 // llm-imgfix-v1: gen time sits right
                 // against the image.
@@ -3213,7 +3318,21 @@ final class LlmViewer {
                                 + "（タップで再試行）"
                         : "画像を読み込み中…",
                         12, GRAY, false);
-                loading.setPadding(0, dp(6), 0, 0);
+                // llm-imgspace-v1: reserve the full
+                // image space up front so the row
+                // never grows when the bitmap lands.
+                float[] aspect = imageAspect(
+                        m.optString("imageId", ""));
+                int boxW = imageBoxWidth(false);
+                loading.setGravity(Gravity.CENTER);
+                loading.setBackground(rounded(BG2, 16));
+                LinearLayout.LayoutParams blp =
+                        new LinearLayout.LayoutParams(
+                                boxW, imageBoxHeight(boxW,
+                                        aspect[0],
+                                        aspect[1]));
+                blp.topMargin = dp(6);
+                loading.setLayoutParams(blp);
                 loading.setOnClickListener(v -> {
                     failedImageRetryAt.keySet()
                             .removeIf(k -> k.startsWith(
@@ -3274,10 +3393,17 @@ final class LlmViewer {
         // Never fullScroll(FOCUS_DOWN): it hands focus
         // to the bottommost bubble, stealing it from the
         // input and restarting the IME (alphabetic flip).
+        // llm-imgspace-v1: first render starts at
+        // the very bottom (reserved image boxes make
+        // the height final before fetches land);
+        // later rebuilds stay pinned only if the
+        // user was at the bottom.
         scroll.post(() -> {
             if (scroll.getChildCount() > 0) {
-                scroll.scrollTo(0,
-                        scroll.getChildAt(0).getHeight());
+                scroll.scrollTo(0, stickBottom
+                        ? scroll.getChildAt(0)
+                                .getHeight()
+                        : prevScrollY);
             }
         });
     }

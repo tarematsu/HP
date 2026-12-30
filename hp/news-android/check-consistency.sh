@@ -347,6 +347,8 @@ check "qwen old name gone" "Qwen4-35B (Strata)" LlmViewer.java absent
 check "llm speed bubble" "llm-speed-bubble-v1" LlmViewer.java present
 check "llm image nobubble" "llm-image-nobubble-v1" LlmViewer.java present
 check "llm imgfix retry" "llm-imgfix-v1" LlmViewer.java present
+check "llm img space reserve" "llm-imgspace-v1" LlmViewer.java present
+check "llm img carry cache" "carryReceivedImages" LlmViewer.java present
 check "llm img fullscreen" "llm-imgfull-v1" LlmViewer.java present
 check "llm imgparams dialog" "llm-imgparams-v1" LlmViewer.java present
 check "llm img one row" "llm-imgrow-v1" LlmViewer.java present
