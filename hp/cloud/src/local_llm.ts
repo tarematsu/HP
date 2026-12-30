@@ -99,6 +99,9 @@ export interface LocalLlmMessage {
   attachId?: string;
   hasAttach?: boolean;
   denoise?: number;
+  // llm-charref-v1: attachment is the character
+  // reference image, not an img2img init.
+  charRef?: boolean;
   // llm-speed-bubble-v1: generation wall time /
   // completion tokens for the bubble-side label.
   genMs?: number;
@@ -493,7 +496,10 @@ export async function receiveLocalLlm(
       } : {}),
       ...(attBytes ? {
         attachId: id, hasAttach: true,
-        ...(kind === "image" ? { denoise } : {}),
+        // llm-charref-v1: flag only; bytes ride
+        // the same attach object and die with it.
+        ...(kind === "image" && body.charRef === true
+          ? { charRef: true } : { denoise }),
       } : {}),
     });
   });

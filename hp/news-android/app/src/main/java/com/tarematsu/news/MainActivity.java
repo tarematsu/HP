@@ -1001,6 +1001,14 @@ public class MainActivity extends Activity {
                     resultCode == RESULT_OK && data != null
                             ? data.getData() : null);
         }
+        // llm-charref-v1: reference image picker.
+        if (requestCode
+                == LlmViewer.PICK_CHARREF_REQUEST
+                && llmViewer != null) {
+            llmViewer.onCharRefPicked(
+                    resultCode == RESULT_OK && data != null
+                            ? data.getData() : null);
+        }
         if (requestCode == 4205
                 && aiSearchFileCallback != null) {
             aiSearchFileCallback.onReceiveValue(

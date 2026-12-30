@@ -199,6 +199,15 @@ final class LlmViewer {
     // chat (Gemma-4 vision) and image generation
     // (img2img init). RAM only, downscaled JPEG.
     static final int PICK_IMAGE_REQUEST = 4206;
+    // llm-charref-v1: reference image picker.
+    static final int PICK_CHARREF_REQUEST = 4207;
+    private boolean charRefOn;
+    private boolean charRefCustom;
+    private Bitmap charRefBitmap;
+    private String charRefBase64 = "";
+    private TextView charRefToggle;
+    private TextView charRefPick;
+    private ImageView charRefThumb;
     private Bitmap attachBitmap;
     private String attachBase64 = "";
     private LinearLayout attachRow;
@@ -807,11 +816,217 @@ final class LlmViewer {
                 selectedSteps = 30;
                 break;
         }
+        // llm-charref-v1: guided CharRef defaults
+        // are the LoRA author's ~0.6MP / 50 steps.
+        if (charRefOn) {
+            selectedSize = "672x896";
+            selectedSteps = 50;
+        }
         // llm-imgparams-v1: saved free choice wins
         // over the preset, across launches.
         loadImageParams();
         rebuildImageChips();
     }
+
+    // ---- llm-charref-v1: MOSS CharRef ----
+    // Character-reference LoRA on the PC: the
+    // reference image (default: bundled Felis
+    // avatar = current Muse avatar) plus a scene
+    // prompt redraws the same character. The
+    // on/off choice lives in prefs and the picked
+    // image in app-private storage (cache), so
+    // both survive relaunch. The reference rides
+    // the attachment channel with a charRef flag;
+    // img2img attach is not combined with it.
+    private java.io.File charRefFile() {
+        return new java.io.File(
+                activity.getFilesDir(),
+                "charref-ref.jpg");
+    }
+
+    private void loadCharRefState() {
+        android.content.SharedPreferences prefs =
+                activity.getSharedPreferences(
+                        "llm-tab",
+                        android.content.Context
+                                .MODE_PRIVATE);
+        charRefOn = prefs.getBoolean(
+                "charRefOn", false);
+        charRefCustom = prefs.getBoolean(
+                "charRefCustom", false);
+        executor.execute(() -> {
+            try {
+                Bitmap bmp = null;
+                java.io.File cached = charRefFile();
+                if (charRefCustom && cached.exists()) {
+                    bmp = BitmapFactory.decodeFile(
+                            cached.getAbsolutePath());
+                }
+                if (bmp == null) {
+                    charRefCustom = false;
+                    bmp = BitmapFactory.decodeResource(
+                            activity.getResources(),
+                            R.drawable.felis_avatar);
+                }
+                if (bmp == null) return;
+                Bitmap flat = flattenOnWhite(bmp);
+                String b64 = encodeJpegBase64(flat);
+                handler.post(() -> {
+                    charRefBitmap = flat;
+                    charRefBase64 = b64;
+                    renderCharRefRow();
+                });
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private Bitmap flattenOnWhite(Bitmap bmp) {
+        int max = Math.max(bmp.getWidth(),
+                bmp.getHeight());
+        if (max > 1024) {
+            float s = 1024f / max;
+            bmp = Bitmap.createScaledBitmap(bmp,
+                    Math.max(1, Math.round(
+                            bmp.getWidth() * s)),
+                    Math.max(1, Math.round(
+                            bmp.getHeight() * s)),
+                    true);
+        }
+        Bitmap flat = Bitmap.createBitmap(
+                bmp.getWidth(), bmp.getHeight(),
+                Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas =
+                new android.graphics.Canvas(flat);
+        canvas.drawColor(Color.WHITE);
+        canvas.drawBitmap(bmp, 0, 0, null);
+        return flat;
+    }
+
+    private String encodeJpegBase64(Bitmap flat) {
+        java.io.ByteArrayOutputStream out =
+                new java.io.ByteArrayOutputStream();
+        flat.compress(Bitmap.CompressFormat.JPEG,
+                90, out);
+        return android.util.Base64.encodeToString(
+                out.toByteArray(),
+                android.util.Base64.NO_WRAP);
+    }
+
+    private void setCharRefOn(boolean on) {
+        if (on == charRefOn) return;
+        // Each mode keeps its own saved size/steps.
+        saveImageParams();
+        charRefOn = on;
+        activity.getSharedPreferences("llm-tab",
+                android.content.Context.MODE_PRIVATE)
+                .edit().putBoolean("charRefOn", on)
+                .apply();
+        if (on) {
+            // Reference replaces img2img attach.
+            clearAttachment();
+            selectedSize = "672x896";
+            selectedSteps = 50;
+        } else {
+            selectedSize = "1024x1024";
+            selectedSteps = 30;
+        }
+        loadImageParams();
+        rebuildImageChips();
+        renderCharRefRow();
+        renderAttachRow();
+    }
+
+    private void pickCharRefImage() {
+        if (busy()) return;
+        android.content.Intent intent =
+                new android.content.Intent(
+                        android.content.Intent
+                                .ACTION_GET_CONTENT);
+        intent.setType("image/*");
+        intent.addCategory(android.content.Intent
+                .CATEGORY_OPENABLE);
+        try {
+            activity.startActivityForResult(intent,
+                    PICK_CHARREF_REQUEST);
+        } catch (Exception e) {
+            Toast.makeText(activity,
+                    "画像を選べなかったよ",
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    void onCharRefPicked(android.net.Uri uri) {
+        if (uri == null) return;
+        executor.execute(() -> {
+            try {
+                Bitmap bmp;
+                try (InputStream in = activity
+                        .getContentResolver()
+                        .openInputStream(uri)) {
+                    bmp = BitmapFactory.decodeStream(in);
+                }
+                if (bmp == null) {
+                    throw new IllegalStateException(
+                            "decode");
+                }
+                Bitmap flat = flattenOnWhite(bmp);
+                // App cache: private file, reused on
+                // every launch until replaced.
+                try (java.io.FileOutputStream fos =
+                        new java.io.FileOutputStream(
+                                charRefFile())) {
+                    flat.compress(
+                            Bitmap.CompressFormat.JPEG,
+                            90, fos);
+                }
+                String b64 = encodeJpegBase64(flat);
+                handler.post(() -> {
+                    charRefBitmap = flat;
+                    charRefBase64 = b64;
+                    charRefCustom = true;
+                    activity.getSharedPreferences(
+                            "llm-tab",
+                            android.content.Context
+                                    .MODE_PRIVATE)
+                            .edit()
+                            .putBoolean(
+                                    "charRefCustom",
+                                    true)
+                            .apply();
+                    renderCharRefRow();
+                    Toast.makeText(activity,
+                            "参照画像を保存したよ",
+                            Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception e) {
+                handler.post(() -> Toast.makeText(
+                        activity,
+                        "画像を読み込めなかったよ",
+                        Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void renderCharRefRow() {
+        if (charRefToggle != null) {
+            charRefToggle.setText("キャラ参照 "
+                    + (charRefOn ? "ON" : "OFF"));
+            charRefToggle.setBackground(rounded(
+                    charRefOn ? BLUE_DARK : BG2, 14));
+        }
+        if (charRefThumb != null
+                && charRefBitmap != null) {
+            charRefThumb.setImageBitmap(
+                    charRefBitmap);
+        }
+        if (charRefPick != null) {
+            charRefPick.setText(charRefCustom
+                    ? "参照画像を選ぶ（保存済み）"
+                    : "参照画像を選ぶ（フェリス）");
+        }
+    }
+
 
     // llm-imgparams-v1: free resolution / steps
     // dialog; saved per image model and reused on
@@ -820,9 +1035,13 @@ final class LlmViewer {
         activity.getSharedPreferences("llm-tab",
                 android.content.Context.MODE_PRIVATE)
                 .edit()
-                .putString("imgSize_" + imageModel,
+                // llm-charref-v1: charref keeps its
+                // own saved size/steps preset.
+                .putString("imgSize_" + imageModel
+                        + (charRefOn ? "_charref" : ""),
                         selectedSize)
-                .putInt("imgSteps_" + imageModel,
+                .putInt("imgSteps_" + imageModel
+                        + (charRefOn ? "_charref" : ""),
                         selectedSteps)
                 .apply();
     }
@@ -834,13 +1053,17 @@ final class LlmViewer {
                         android.content.Context
                                 .MODE_PRIVATE);
         String size = prefs.getString(
-                "imgSize_" + imageModel, "");
+                "imgSize_" + imageModel
+                        + (charRefOn ? "_charref" : ""),
+                "");
         if (size != null && size.matches(
                 "\\d+x\\d+")) {
             selectedSize = size;
         }
         int steps = prefs.getInt(
-                "imgSteps_" + imageModel, 0);
+                "imgSteps_" + imageModel
+                        + (charRefOn ? "_charref" : ""),
+                0);
         if (steps >= 1 && steps <= 100) {
             selectedSteps = steps;
         }
@@ -1234,6 +1457,39 @@ final class LlmViewer {
         sizeRow.setOrientation(
                 LinearLayout.HORIZONTAL);
         imageControls.addView(sizeRow);
+        // llm-charref-v1: toggle + reference picker
+        // directly under resolution/steps.
+        loadCharRefState();
+        LinearLayout charRefRow = new LinearLayout(
+                activity);
+        charRefRow.setOrientation(
+                LinearLayout.HORIZONTAL);
+        charRefRow.setGravity(Gravity.CENTER_VERTICAL);
+        charRefRow.setPadding(0, dp(8), 0, 0);
+        charRefThumb = new ImageView(activity);
+        charRefThumb.setScaleType(
+                ImageView.ScaleType.CENTER_CROP);
+        charRefThumb.setContentDescription(
+                "キャラ参照の参照画像");
+        charRefThumb.setOnClickListener(
+                v -> pickCharRefImage());
+        charRefRow.addView(charRefThumb,
+                new LinearLayout.LayoutParams(
+                        dp(44), dp(44)));
+        charRefRow.addView(spacer());
+        charRefToggle = optionChip("キャラ参照 OFF",
+                () -> setCharRefOn(!charRefOn));
+        charRefToggle.setContentDescription(
+                "キャラ参照のオンオフ");
+        charRefRow.addView(charRefToggle, weight());
+        charRefRow.addView(spacer());
+        charRefPick = optionChip("参照画像を選ぶ",
+                () -> pickCharRefImage());
+        charRefPick.setContentDescription(
+                "キャラ参照の画像を選ぶ");
+        charRefRow.addView(charRefPick, weight());
+        imageControls.addView(charRefRow);
+        renderCharRefRow();
         // llm-attach-v1: img2img change strength,
         // shown only while an image is attached.
         denoiseRow = new LinearLayout(activity);
@@ -1336,15 +1592,30 @@ final class LlmViewer {
         if (busy()) return;
         String prompt = input.getText().toString()
                 .trim();
-        String attach = attachBase64;
-        Bitmap attachBmp = attachBitmap;
+        // llm-charref-v1: ON sends the cached
+        // reference image as the attachment with
+        // the charRef flag; img2img is not mixed.
+        boolean useCharRef = charRefOn
+                && !charRefBase64.isEmpty();
+        if (charRefOn && !useCharRef) {
+            Toast.makeText(activity,
+                    "参照画像を読み込み中だよ",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String attach = useCharRef
+                ? charRefBase64 : attachBase64;
+        Bitmap attachBmp = useCharRef
+                ? charRefBitmap : attachBitmap;
         if (prompt.isEmpty() && attach.isEmpty()) return;
         if (prompt.isEmpty()) {
             prompt = "same subject, high quality, "
                     + "detailed";
         }
         input.setText("");
-        clearAttachment();
+        // llm-charref-v1: the cached reference is
+        // kept for the next generation.
+        if (!useCharRef) clearAttachment();
         // llm-attach-ui-v2: keep the attached image
         // in RAM keyed by the job id so the chat
         // timeline shows what was sent.
@@ -1393,12 +1664,19 @@ final class LlmViewer {
                         Integer.parseInt(wh[1]));
                 body.put("steps", selectedSteps);
                 // llm-attach-v1: img2img init image.
+                // llm-charref-v1: same channel carries
+                // the character reference when ON.
                 if (!attach.isEmpty()) {
                     JSONObject att = new JSONObject();
                     att.put("dataBase64", attach);
                     att.put("contentType", "image/jpeg");
                     body.put("attachment", att);
-                    body.put("denoise", selectedDenoise);
+                    if (useCharRef) {
+                        body.put("charRef", true);
+                    } else {
+                        body.put("denoise",
+                                selectedDenoise);
+                    }
                 }
                 requestRouted("POST", "", body.toString());
                 handler.post(this::fetch);
@@ -1407,7 +1685,10 @@ final class LlmViewer {
                     localPending = false;
                     rollback.run();
                     // llm-attach-v1: restore for retry.
-                    if (!attach.isEmpty()
+                    // llm-charref-v1: reference stays
+                    // cached, nothing to restore.
+                    if (!useCharRef
+                            && !attach.isEmpty()
                             && attachBase64.isEmpty()) {
                         attachBase64 = attach;
                         attachBitmap = attachBmp;
@@ -2486,8 +2767,10 @@ final class LlmViewer {
                     + "\nタップで拡大");
         }
         if (denoiseRow != null) {
+            // llm-charref-v1: no img2img strength
+            // while character reference is on.
             denoiseRow.setVisibility(
-                    has && imageMode
+                    has && imageMode && !charRefOn
                             ? View.VISIBLE
                             : View.GONE);
         }
@@ -2687,6 +2970,15 @@ final class LlmViewer {
                     v.setEnabled(!maint);
                     v.setAlpha(maint ? 0.45f : 1f);
                 }
+            }
+        }
+        // llm-charref-v1: lockout covers the
+        // reference toggle / picker too.
+        for (TextView v : new TextView[]{
+                charRefToggle, charRefPick}) {
+            if (v != null) {
+                v.setEnabled(!maint);
+                v.setAlpha(maint ? 0.45f : 1f);
             }
         }
         // llm-send-state-v1: hint follows 送信中 -> 思考中.

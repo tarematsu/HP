@@ -533,6 +533,35 @@ describe("local llm image generation mailbox", () => {
         .toBe(true);
     });
 
+  it("charRef flag rides the attachment channel", async () => {
+    // llm-charref-v1
+    const { env, store } = makeImageEnv();
+    const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xd9])
+      .toString("base64");
+    const res = await receiveLocalLlm(post({
+      id: "c1", kind: "image", text: "cafe, sitting",
+      charRef: true,
+      attachment: { dataBase64: jpg,
+        contentType: "image/jpeg" },
+    }), env);
+    expect(res.status).toBe(200);
+    const job = await (await readLocalLlmJob(env))
+      .json() as any;
+    expect(job.pending[0].charRef).toBe(true);
+    expect(job.pending[0].attachment.dataBase64)
+      .toBe(jpg);
+    const phone = await (await readLocalLlm(
+      new Request("https://x/?after=0"), env))
+      .json() as any;
+    expect(JSON.stringify(phone)).not.toContain(jpg);
+    await receiveLocalLlmJob(post({
+      id: "c1", answer: "", image: {
+        dataBase64: jpg, contentType: "image/jpeg" },
+    }), env);
+    expect(store.has("local-llm/attach/c1"))
+      .toBe(false);
+  });
+
   it("attachment rides job read only, dies on complete",
     async () => {
       // llm-attach-v1

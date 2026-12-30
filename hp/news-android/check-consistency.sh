@@ -328,6 +328,9 @@ check "llm pull refresh force" "forceRefreshStatus" LlmViewer.java present
 check "llm image preset" "llm-image-preset-v1" LlmViewer.java present
 check "llm moss image" "llm-moss-image-v1" LlmViewer.java present
 check "moss only image" "llm-moss-only-v1" LlmViewer.java present
+check "llm charref" "llm-charref-v1" LlmViewer.java present
+check "llm charref picker" "PICK_CHARREF_REQUEST" LlmViewer.java present
+check "llm charref cache" "charref-ref.jpg" LlmViewer.java present
 check "noobai deleted" "NoobAI" LlmViewer.java absent
 check "realistic deleted" "realistic-vision" LlmViewer.java absent
 check "cyberrealistic deleted" "cyberrealistic" LlmViewer.java absent
