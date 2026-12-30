@@ -343,6 +343,9 @@ check "llm status no model" "imageModelLabelFor" LlmViewer.java absent
 check "load reduction long poll" "load-reduction-v1" FelisInbox.java present
 check "load reduction sync flex" "load-reduction-v1" MainActivity.java present
 check "tts stale drop" "tts-stale-drop-v1" FelisInbox.java present
+check "notif fresh drop" "notif-fresh-drop-v1" FelisInbox.java present
+check "notif fresh gate" "notificationFresh" FelisInbox.java present
+check "notif fresh window" "NOTIF_FRESH_MS = 180_000" FelisInbox.java present
 check "tts voice fresh gate" "voiceFresh" FelisInbox.java present
 check "qwen old name gone" "Qwen4-35B (Strata)" LlmViewer.java absent
 check "llm speed bubble" "llm-speed-bubble-v1" LlmViewer.java present

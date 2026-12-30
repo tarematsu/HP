@@ -575,10 +575,31 @@ public class FelisPathsTest {
                 now - FelisInbox.VOICE_FRESH_MS - 1, now));
         assertFalse(FelisInbox.voiceFresh(
                 now - 15 * 60_000L, now));
-        assertTrue(FelisInbox.voiceFresh(0, now));
+        // notif-fresh-drop-v1: missing ts cannot
+        // prove freshness and is abandoned.
+        assertFalse(FelisInbox.voiceFresh(0, now));
         assertTrue(FelisInbox.voiceFresh(now + 10_000, now));
         assertFalse(FelisInbox.voiceFresh(
                 now + 60_000, now));
+    }
+
+    @Test
+    public void notificationFreshDiscardsLateArrivals() {
+        // notif-fresh-drop-v1: realtime only; a clogged
+        // batch landing minutes late is abandoned, not
+        // notified. Missing ts is abandoned too.
+        long now = 10_000_000L;
+        assertTrue(FelisInbox.notificationFresh(
+                now - 5_000, now));
+        assertTrue(FelisInbox.notificationFresh(
+                now - FelisInbox.NOTIF_FRESH_MS, now));
+        assertFalse(FelisInbox.notificationFresh(
+                now - FelisInbox.NOTIF_FRESH_MS - 1, now));
+        assertFalse(FelisInbox.notificationFresh(
+                now - 15 * 60_000L, now));
+        assertFalse(FelisInbox.notificationFresh(0, now));
+        assertTrue(FelisInbox.notificationFresh(
+                now + 10_000, now));
     }
 
     @Test

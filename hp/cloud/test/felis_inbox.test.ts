@@ -57,6 +57,52 @@ describe("felis inbox", () => {
     expect(newer.messages.map(m => m.id)).toEqual(["m2"]);
   });
 
+  it("abandons stale backlog but advances seq (notif-fresh-drop)", async () => {
+    const env = makeEnv();
+    const now = Date.now();
+    await receiveFelisInbox(post({
+      id: "old1", text: "古い", ts: now - 15 * 60_000,
+    }), env);
+    await receiveFelisInbox(post({
+      id: "new1", text: "新しい", ts: now,
+    }), env);
+    const all = await (await readFelisInbox(get(0), env))
+      .json() as {
+        seq: number;
+        messages: Array<{ id: string }>;
+      };
+    // Tip advances past the abandoned row; only the
+    // realtime row is delivered.
+    expect(all.seq).toBe(2);
+    expect(all.messages.map(m => m.id)).toEqual(["new1"]);
+    // A stale-only read returns immediately (no hold),
+    // still carrying the tip.
+    const env2 = makeEnv();
+    await receiveFelisInbox(post({
+      id: "old2", text: "古い", ts: now - 15 * 60_000,
+    }), env2);
+    const started = Date.now();
+    const staleOnly = await (await readFelisInbox(
+      new Request(
+        "https://example.test/v1/felis-inbox"
+        + "?after=0&wait=5"), env2)).json() as {
+        seq: number; messages: unknown[];
+      };
+    expect(staleOnly.seq).toBe(1);
+    expect(staleOnly.messages).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(2000);
+    // Continuation refreshes ts: a final segment
+    // landing now is delivered even when the first
+    // segment is old.
+    await receiveFelisInbox(post({
+      id: "old2", text: "古い続きの最終文です",
+      ts: Date.now(),
+    }), env2);
+    const cont = await (await readFelisInbox(get(0), env2))
+      .json() as { messages: Array<{ id: string }> };
+    expect(cont.messages.map(m => m.id)).toEqual(["old2"]);
+  });
+
   it("stores and serves synthesized audio", async () => {
     const env = makeEnv();
     const wav = btoa("RIFF-fake-wav");

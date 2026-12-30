@@ -77,6 +77,20 @@ const REPLY_KEY = "felis-inbox/replies.json";
 const BRIDGE_KEY = "felis-inbox/bridge.json";
 const ATTACH_INDEX_KEY = "felis-inbox/attachments.json";
 const MAX_MESSAGES = 200;
+// notif-fresh-drop-v1 (2026-12-30 user request):
+// the realtime inbox read abandons anything that
+// did not arrive in realtime instead of returning
+// a clogged backlog that bursts on the phone.
+// seq/voiceSeq still carry the tip so cursors
+// advance past abandoned rows in one poll.
+// History and the chat-log archive are untouched.
+const NOTIF_FRESH_MS = 180_000;
+const VOICE_FRESH_MS = 90_000;
+function realtimeFresh(
+  ts: number, now: number, windowMs: number,
+): boolean {
+  return ts > 0 && now - ts <= windowMs;
+}
 // Full-log archive (2026-12-29 user request): every
 // message on both sides is also kept forever under
 // chat-log/<side>/<UTC day>/batch-*.json, flushed 100
@@ -871,6 +885,10 @@ export async function receiveFelisInbox(
       existing.audioSeq = existing.seq;
     }
     existing.text = mergedText;
+    // notif-fresh-drop-v1: continuation carries the
+    // latest segment's ts, not the first segment's,
+    // so a long reply's final is judged fresh.
+    existing.ts = Math.max(existing.ts || 0, ts);
     state.seq += 1;
     existing.seq = state.seq;
     existing.renotify = true;
@@ -968,15 +986,24 @@ export async function readFelisInbox(
     // Seq gate before filtering (2026-12-29): a held
     // poll wakes ~83 times; scanning 200 messages on
     // every tick when nothing changed is pure CPU.
+    const now = Date.now();
     const messages = Number.isFinite(after)
         && state.seq <= after ? []
       : state.messages.filter(
-          m => !Number.isFinite(after) || m.seq > after);
+          m => (!Number.isFinite(after) || m.seq > after)
+            && realtimeFresh(m.ts, now, NOTIF_FRESH_MS));
     const chunks = !hasVafter ? []
       : Number.isFinite(vafter) && voice.seq <= vafter ? []
       : voice.chunks.filter(
-          c => !Number.isFinite(vafter) || c.vseq > vafter);
+          c => (!Number.isFinite(vafter) || c.vseq > vafter)
+            && realtimeFresh(c.ts, now, VOICE_FRESH_MS));
+    // A stale-only backlog returns the tip at once:
+    // the client advances its cursor past abandoned
+    // rows instead of holding, then bursting.
     if (messages.length > 0 || chunks.length > 0
+        || (Number.isFinite(after) && state.seq > after)
+        || (hasVafter && Number.isFinite(vafter)
+            && voice.seq > vafter)
         || Date.now() >= deadline) {
       return json({ seq: state.seq, messages,
         voiceSeq: voice.seq, voice: chunks });

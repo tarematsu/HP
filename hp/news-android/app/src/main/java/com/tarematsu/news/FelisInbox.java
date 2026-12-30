@@ -247,8 +247,25 @@ final class FelisInbox {
     // small future skew (tablet/server clock) plays too.
     static final long VOICE_FRESH_MS = 90_000;
 
+    // notif-fresh-drop-v1 (2026-12-30 user request):
+    // notifications clogged, then arrived all at
+    // once. Anything that did not arrive in realtime
+    // is abandoned entirely -- no notification, no
+    // voice -- instead of bursting late. The cursor
+    // still advances and the id is marked delivered,
+    // so neither route can resurrect it. History /
+    // archive keep the text; only the realtime alert
+    // is dropped. Missing ts cannot prove freshness
+    // and is abandoned too (every current producer
+    // stamps ts; continuation updates it).
+    static final long NOTIF_FRESH_MS = 180_000;
+
+    static boolean notificationFresh(long ts, long now) {
+        return ts > 0 && now - ts <= NOTIF_FRESH_MS;
+    }
+
     static boolean voiceFresh(long ts, long now) {
-        if (ts <= 0) return true;
+        if (ts <= 0) return false;
         long age = now - ts;
         return age <= VOICE_FRESH_MS && age >= -30_000;
     }
@@ -454,6 +471,39 @@ final class FelisInbox {
                 }
             }
         }
+        // notif-fresh-drop-v1: a recovered batch
+        // alerts at most once. Earlier fresh rows
+        // update the shade silently (stamp/image
+        // pairing state still processed); only the
+        // last alertable row alerts.
+        int lastAlertable = -1;
+        if (messages != null) {
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject m = messages.optJSONObject(i);
+                if (m == null
+                        || m.optString("text", "").isEmpty()
+                        || "sakura".equals(
+                                m.optString("speaker"))
+                        || "alt-sakura".equals(
+                                m.optString("speaker"))
+                        || !notificationFresh(
+                                m.optLong("ts", 0), now)) {
+                    continue;
+                }
+                boolean renotify = m.optBoolean(
+                        "renotify", false);
+                String mid = m.optString("id", "");
+                if (!renotify && !mid.isEmpty()
+                        && seenDelivered(context, mid)) {
+                    continue;
+                }
+                if (renotify && seenDelivered(context, mid)) {
+                    continue;  // silent re-post, no alert
+                }
+                lastAlertable = i;
+            }
+        }
         if (messages != null) {
             for (int i = 0; i < messages.length(); i++) {
                 JSONObject message =
@@ -462,7 +512,17 @@ final class FelisInbox {
                 maxSeq = Math.max(maxSeq,
                         message.optLong("seq", 0));
                 String text = message.optString("text", "");
-                if (!text.isEmpty()) {
+                if (!text.isEmpty()
+                        && !notificationFresh(
+                                message.optLong("ts", 0),
+                                System.currentTimeMillis())) {
+                    // notif-fresh-drop-v1: abandoned.
+                    // Mark delivered so the other route
+                    // (LAN/cloud) cannot resurrect it;
+                    // maxSeq above advances the cursor.
+                    markDelivered(context,
+                            message.optString("id", ""));
+                } else if (!text.isEmpty()) {
                     boolean hasAudio =
                             message.optBoolean("audio", false)
                                     || message.optInt(
@@ -521,7 +581,8 @@ final class FelisInbox {
                                             message.optString(
                                                     "speaker")),
                                     local, speak,
-                                    message.optLong("ts", 0));
+                                    message.optLong("ts", 0),
+                                    i >= lastAlertable);
                             markDelivered(context, mid);
                         }
                     }
@@ -605,10 +666,21 @@ final class FelisInbox {
             String rawText, long audioSeq, int voiceChunks,
             String route, boolean localAudio, boolean speak,
             long ts) {
+        deliver(context, id, rawText, audioSeq, voiceChunks,
+                route, localAudio, speak, ts, true);
+    }
+
+    private static void deliver(Context context, String id,
+            String rawText, long audioSeq, int voiceChunks,
+            String route, boolean localAudio, boolean speak,
+            long ts, boolean alert) {
         if (isAudioOnly(rawText)) return;
         String text = displayText(rawText);
         if (text.isEmpty()) text = "新しいメッセージ";
-        notifyMessage(context, rawText, route, false, id);
+        // notif-fresh-drop-v1: superseded rows in a
+        // recovered batch update silently; only the
+        // last alertable row alerts (updateOnly).
+        notifyMessage(context, rawText, route, !alert, id);
         // A stream that started fresh keeps playing even
         // if its final lands late; merge before the stale
         // gate. Stale/superseded otherwise: notification
