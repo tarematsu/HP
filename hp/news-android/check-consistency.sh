@@ -317,7 +317,7 @@ check "llm settings gear" "showSettingsFromLlm" MainActivity.java present
 check "xxx rename old vertical" "旧縦" XxxPlayer.java present
 check "xxx no past vertical label" "過去縦" XxxPlayer.java absent
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
-check "manga clean inject" "MANGA_CLEAN_JS" XxxPlayer.java present
+check "manga no intervention" "MANGA_CLEAN_JS|MANGA_INJECT_JS|MANGA2_GUARD_JS|hp-manga-clean|hp-manga-style" XxxPlayer.java absent
 check "xxx black watchdog" "probePlayerReady" XxxPlayer.java present
 check "xxx black load error" "onReceivedError" XxxPlayer.java present
 check "xxx black recovery" "reloadPlayerManually" XxxPlayer.java present
@@ -368,7 +368,7 @@ check "llm img one row" "llm-imgrow-v1" LlmViewer.java present
 check "llm img no steps row" "stepsRow" LlmViewer.java absent
 check "llm img one row" "llm-imgrow-v1" LlmViewer.java present
 check "llm img no steps row" "stepsRow" LlmViewer.java absent
-check "manga clean inject" "MANGA_CLEAN_JS" XxxPlayer.java present
+check "manga no intervention" "MANGA_CLEAN_JS|MANGA_INJECT_JS|MANGA2_GUARD_JS|hp-manga-clean|hp-manga-style" XxxPlayer.java absent
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
 check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present

@@ -8158,22 +8158,19 @@ public class MainActivityLayoutTest {
         assertEquals(42, stub.optInt("commentCount", 0));
         assertEquals("long", article.optString("body"));
 
-        // XXX manga2 guard: differential (addedNodes),
-        // coalesced, no full rescan in observer.
-        assertTrue(XxxPlayer.MANGA2_GUARD_JS
-                .contains("addedNodes"));
-        assertTrue(XxxPlayer.MANGA2_GUARD_JS
-                .contains("requestAnimationFrame"));
-        assertFalse(XxxPlayer.MANGA2_GUARD_JS
-                .contains("MutationObserver(sweep)"));
-        // 漫1-4 cleanup: clutter + blank lines, all tabs,
-        // differential sweep like the guard.
-        assertTrue(XxxPlayer.MANGA_CLEAN_JS
-                .contains("hp-manga-clean"));
-        assertTrue(XxxPlayer.MANGA_CLEAN_JS
-                .contains("addedNodes"));
-        assertTrue(XxxPlayer.MANGA_CLEAN_JS
-                .contains("header,footer,nav,aside"));
+        // 漫1-4: no page intervention (2026-12-30).
+        // The injected-JS constants must stay deleted.
+        for (String field : new String[] {
+                "MANGA_CLEAN_JS", "MANGA_INJECT_JS",
+                "MANGA2_GUARD_JS", "mangaGuardArmed"}) {
+            boolean present = true;
+            try {
+                XxxPlayer.class.getDeclaredField(field);
+            } catch (NoSuchFieldException e) {
+                present = false;
+            }
+            assertFalse(field, present);
+        }
     }
 
     @Test
