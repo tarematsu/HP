@@ -221,7 +221,8 @@ function sanitizePower(raw: unknown): LocalLlmPower {
     // sanitize to "".
     model: p.model === "gemma4" ? "gemma4"
       : p.model === "moss-image" ? "moss-image"
-      : p.model === "anima" ? "anima" : "",
+      : p.model === "anima" ? "anima"
+      : p.model === "anima-orig" ? "anima-orig" : "",
   };
 }
 
@@ -267,7 +268,8 @@ async function load(env: Env): Promise<{
       // falls back to moss-image.
       selectedImageModel:
         parsed.selectedImageModel === "anima"
-          ? "anima" : "moss-image",
+          ? "anima" : parsed.selectedImageModel === "anima-orig"
+            ? "anima-orig" : "moss-image",
     },
     etag: typeof object.etag === "string"
       ? object.etag : null,
@@ -437,11 +439,12 @@ export async function receiveLocalLlm(
     Math.round(Number(body.steps) || 28)));
   const negative = typeof body.negative === "string"
     ? body.negative.trim().slice(0, 2000) : "";
-  // llm-anima-v1: accept MOSS-Image or Anima;
+  // llm-anima-orig-v1: accept MOSS-Image and both Anima models;
   // deleted/unknown image ids go to moss-image.
   const requestedImageModel = body.imageModel ?? body.selectedImageModel;
   const imageModel = requestedImageModel === "anima"
-    ? "anima" : "moss-image";
+    ? "anima" : requestedImageModel === "anima-orig"
+      ? "anima-orig" : "moss-image";
   if (kind === "power"
       && !["on", "off", "status", "switch",
           // llm-power-toggle-v1: PC and LLM separate.
@@ -701,7 +704,8 @@ export async function receiveLocalLlmJob(
     }
     if (typeof body.selectedImageModel === "string") {
       state.selectedImageModel = body.selectedImageModel === "anima"
-        ? "anima" : "moss-image";
+        ? "anima" : body.selectedImageModel === "anima-orig"
+          ? "anima-orig" : "moss-image";
     }
     // llm-keep-log-v1: clear sentinel ignored.
     if (!id) return { ok: true };

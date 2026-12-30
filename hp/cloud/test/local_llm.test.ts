@@ -427,8 +427,9 @@ describe("local llm image generation mailbox", () => {
     expect(job.context).toEqual([]);
   });
 
-  it("imageModel accepts Anima and falls back for deleted ids",
+  it("imageModel accepts Anima models and falls back for deleted ids",
     async () => {
+      // llm-anima-orig-v1: original Anima is accepted.
       // llm-moss-only-v1: deleted image ids from
       // an old app all land on moss-image, steps
       // and negative intact.
@@ -439,6 +440,7 @@ describe("local llm image generation mailbox", () => {
         ["l3", "chroma"],
         ["l4", "moss-image"], // llm-moss-image-v1
         ["l5", "anima"],
+        ["l6", "anima-orig"],
       ] as const) {
         await receiveLocalLlm(post({
           id, kind: "image", text: "cat",
@@ -450,7 +452,7 @@ describe("local llm image generation mailbox", () => {
           string, unknown>> };
       expect(job.pending.map((j) => j.imageModel))
         .toEqual(["moss-image", "moss-image",
-          "moss-image", "moss-image", "anima"]);
+          "moss-image", "moss-image", "anima", "anima-orig"]);
       for (const j of job.pending) {
         expect(j).toMatchObject({
           negative: "lowres", steps: 28,

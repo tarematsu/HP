@@ -118,13 +118,13 @@ final class LlmViewer {
     private static final String[][] MODELS = {
             {"gemma4", "Gemma-4-26B-A4B Plato"},
     };
-    // llm-anima-v1 + llm-moss-only-v1: MOSS-Image
-    // and Anima are available.
+    // llm-anima-orig-v1: four image picker rows.
     // Unknown/deleted ids fall back to MOSS-Image.
     private static final String[][] IMAGE_MODELS = {
             // llm-moss-image-v1: MOSS-Image SFT
             {"moss-image", "MOSS-Image"},
-            {"anima", "Anima"},
+            {"anima", "anima-cpu"},
+            {"anima-orig", "Anima"},
     };
     private TextView modelSelector;
     // llm-log-transition-v1: session counters are
@@ -811,7 +811,7 @@ final class LlmViewer {
         return IMAGE_MODELS[0][1];
     }
 
-    // llm-anima-v1 + llm-image-preset-v1:
+    // llm-anima-orig-v1 + llm-image-preset-v1:
     // per-model image presets.
     private void applyImagePreset() {
         switch (imageModel) {
@@ -822,6 +822,14 @@ final class LlmViewer {
                 imageStepValues = new int[]{4, 6, 8};
                 selectedSize = "832x1216";
                 selectedSteps = 4;
+                break;
+            case "anima-orig":
+                imageSizeValues = new String[]{
+                        "832x1216", "1024x1024",
+                        "1216x832"};
+                imageStepValues = new int[]{8, 10, 12};
+                selectedSize = "832x1216";
+                selectedSteps = 8;
                 break;
             case "moss-image":
                 // llm-moss-speed-v1: DMD turbo
@@ -847,9 +855,11 @@ final class LlmViewer {
         // llm-charref-v1 + llm-anima-v1:
         // per-model guided reference defaults.
         if (charRefOn) {
-            if ("anima".equals(imageModel)) {
+            if ("anima".equals(imageModel)
+                    || "anima-orig".equals(imageModel)) {
                 selectedSize = "832x1216";
-                selectedSteps = 4;
+                selectedSteps = "anima-orig".equals(imageModel)
+                        ? 8 : 4;
             } else {
                 selectedSize = "672x896";
                 selectedSteps = 25;
@@ -958,16 +968,20 @@ final class LlmViewer {
         if (on) {
             // Reference replaces img2img attach.
             clearAttachment();
-            if ("anima".equals(imageModel)) {
+            if ("anima".equals(imageModel)
+                    || "anima-orig".equals(imageModel)) {
                 selectedSize = "832x1216";
-                selectedSteps = 4;
+                selectedSteps = "anima-orig".equals(imageModel)
+                        ? 8 : 4;
             } else {
                 selectedSize = "672x896";
                 selectedSteps = 25;
             }
-        } else if ("anima".equals(imageModel)) {
+        } else if ("anima".equals(imageModel)
+                || "anima-orig".equals(imageModel)) {
             selectedSize = "832x1216";
-            selectedSteps = 4;
+            selectedSteps = "anima-orig".equals(imageModel)
+                    ? 8 : 4;
         } else {
             selectedSize = "1024x1024";
             selectedSteps = 8;
@@ -2267,7 +2281,7 @@ final class LlmViewer {
                 }
                 String selImg = result.optString(
                         "selectedImageModel", "");
-                // llm-anima-v1: accept known mailbox image ids.
+                // llm-anima-orig-v1: accept known mailbox image ids.
                 if (!busy()) {
                     boolean knownImageModel = false;
                     for (String[] knownImg : IMAGE_MODELS) {

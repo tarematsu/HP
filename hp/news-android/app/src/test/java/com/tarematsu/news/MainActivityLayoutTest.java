@@ -1116,7 +1116,7 @@ public class MainActivityLayoutTest {
                         .ShadowAlertDialog
                         .getLatestAlertDialog()
                         .getListView();
-        assertEquals("gemma + moss + anima", 3,
+        assertEquals("gemma + moss + anima models", 4,
                 pickerList.getCount());
         pickerList.getOnItemClickListener()
                 .onItemClick(pickerList, null, 1, 1);
@@ -1277,15 +1277,17 @@ public class MainActivityLayoutTest {
                         .ShadowAlertDialog
                         .getLatestAlertDialog()
                         .getListView();
-        assertEquals("gemma + moss + anima", 3,
+        assertEquals("gemma + moss + anima models", 4,
                 list.getCount());
         assertTrue(list.getAdapter().getItem(1)
                 .toString()
                 .contains("MOSS-Image"));
         // llm-anima-v1: Anima is the third picker row.
+        // llm-anima-orig-v1 picker order.
         assertTrue(list.getAdapter().getItem(2)
-                .toString()
-                .contains("Anima"));
+                .toString().contains("anima-cpu"));
+        assertTrue(list.getAdapter().getItem(3)
+                .toString().contains("Anima"));
         // llm-seamless-v1: no confirm, immediate.
         list.getOnItemClickListener().onItemClick(
                 list, null, 1, 1);
