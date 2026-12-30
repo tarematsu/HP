@@ -53,7 +53,7 @@ function boundedOptional(
   return parsed >= minimum && parsed <= maximum ? parsed : undefined;
 }
 
-function normalizeSample(value: unknown, now: number): TelemetrySample | null {
+export function normalizeSample(value: unknown, now: number): TelemetrySample | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const input = value as Record<string, unknown>;
   if (typeof input.sequence !== "number" || !Number.isSafeInteger(input.sequence) ||
@@ -68,11 +68,27 @@ function normalizeSample(value: unknown, now: number): TelemetrySample | null {
   const co2 = boundedOptional(input.co2, 250, 10_000);
   const temperature = boundedOptional(input.temperature, -40, 85);
   const humidity = boundedOptional(input.humidity, 0, 100);
-  const temperatureCorrected = boundedOptional(input.temperatureCorrected, -80, 120);
-  const humidityCorrected = boundedOptional(input.humidityCorrected, 0, 100);
+  let temperatureCorrected = boundedOptional(input.temperatureCorrected, -80, 120);
+  let humidityCorrected = boundedOptional(input.humidityCorrected, 0, 100);
   if (co2 === undefined || temperature === undefined || humidity === undefined ||
       temperatureCorrected === undefined || humidityCorrected === undefined) {
     return null;
+  }
+
+  // UD-CO2S self-heating makes raw temperature about 4.5 C high. Apply the
+  // native path's Magnus/absolute-humidity conversion at this shared ingress
+  // point, while preserving already corrected fields to prevent double correction.
+  if (temperatureCorrected === null && temperature !== null) {
+    temperatureCorrected = temperature - 4.5;
+  }
+  if (humidityCorrected === null && temperature !== null && humidity !== null &&
+      temperatureCorrected !== null) {
+    const absoluteHumidity = 216.7 * (humidity / 100 * 6.112 *
+      Math.exp((17.62 * temperature) / (243.12 + temperature))) / (273.15 + temperature);
+    humidityCorrected = Math.max(0, Math.min(100, absoluteHumidity *
+      (273.15 + temperatureCorrected) /
+      (216.7 * 6.112 * Math.exp((17.62 * temperatureCorrected) /
+        (243.12 + temperatureCorrected))) * 100));
   }
 
   const normalized: TelemetrySample = {
