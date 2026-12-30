@@ -742,9 +742,9 @@ public class MainActivityLayoutTest {
                 .put("status", "pending"));
         setField(viewer, "messages", msgs);
         setField(viewer, "lastMessagesSignature", null);
-        // llm-send-state-v1: POST in flight -> 送信中...
+        // llm-waiting-state-v1: POST in flight -> 送信中...
         setField(viewer, "chatSending", true);
-        setField(viewer, "chatThinking", false);
+        setField(viewer, "chatWaiting", false);
         setField(viewer, "chatSendingId",
                 "llm-send-state-test");
         java.lang.reflect.Method render =
@@ -758,10 +758,19 @@ public class MainActivityLayoutTest {
                 findText(activity, "送信中..."));
         assertNull("not thinking while sending",
                 findText(activity, "思考中..."));
-        // llm-bubble-label-v1: delivered （思考中） ->
+        assertTrue("sending status", ((TextView) getField(
+                viewer, "statusLine")).getText().toString()
+                .contains("送信中"));
+        // llm-waiting-state-v1: accepted + idle is waiting,
+        // not bridge-confirmed thinking; pill and hint agree.
+        // llm-bubble-label-v1: delivered -> no bubble label.
         // no bubble-side label at all.
         setField(viewer, "chatSending", false);
-        setField(viewer, "chatThinking", true);
+        setField(viewer, "chatWaiting", true);
+        setField(viewer, "power", new org.json.JSONObject()
+                .put("pc", "on").put("llm", "on")
+                .put("phase", "idle")
+                .put("ts", System.currentTimeMillis()));
         setField(viewer, "lastMessagesSignature", null);
         render.invoke(viewer);
         shadowOf(Looper.getMainLooper()).idle();
@@ -770,6 +779,46 @@ public class MainActivityLayoutTest {
                 findText(activity, "思考中..."));
         assertNull("not sending once delivered",
                 findText(activity, "送信中..."));
+        String idleStatus = ((TextView) getField(viewer,
+                "statusLine")).getText().toString();
+        assertTrue("delivered-idle wait label",
+                idleStatus.contains("送信済み・応答待ち"));
+        assertFalse("delivered-idle is not thinking",
+                idleStatus.contains("● 思考中"));
+        assertEquals("input hint agrees while waiting",
+                "送信済み・応答待ち",
+                ((android.widget.EditText) getField(viewer,
+                        "input")).getHint().toString());
+        // Checking shares the same waiting label in the pill and hint.
+        setField(viewer, "power", new org.json.JSONObject()
+                .put("pc", "on").put("llm", "on")
+                .put("phase", "checking")
+                .put("ts", System.currentTimeMillis()));
+        setField(viewer, "lastBusyState", null);
+        render.invoke(viewer);
+        assertTrue("checking pill stays on waiting",
+                ((TextView) getField(viewer, "statusLine"))
+                        .getText().toString()
+                        .contains("送信済み・応答待ち"));
+        assertEquals("checking hint agrees while waiting",
+                "送信済み・応答待ち",
+                ((android.widget.EditText) getField(viewer,
+                        "input")).getHint().toString());
+        // llm-waiting-state-v1: only bridge responding means thinking.
+        setField(viewer, "power", new org.json.JSONObject()
+                .put("pc", "on").put("llm", "on")
+                .put("phase", "responding")
+                .put("ts", System.currentTimeMillis()));
+        setField(viewer, "lastBusyState", null);
+        setField(viewer, "lastMessagesSignature", null);
+        render.invoke(viewer);
+        shadowOf(Looper.getMainLooper()).idle();
+        String respondingStatus = ((TextView) getField(viewer,
+                "statusLine")).getText().toString();
+        assertTrue("delivered-responding thinking label",
+                respondingStatus.contains("思考中"));
+        assertFalse("responding replaces waiting",
+                respondingStatus.contains("送信済み・応答待ち"));
         // PC-side chat failure reads 思考エラー.
         msgs.put(new org.json.JSONObject()
                 .put("id", "llm-err-test")
@@ -900,7 +949,7 @@ public class MainActivityLayoutTest {
         }
         // llm-stabilize-v1: a stale maintenance label
         // (bridge dead/stuck) must not lock the app.
-        setField(viewer, "chatThinking", false);
+        setField(viewer, "chatWaiting", false);
         setField(viewer, "localPending", false);
         setField(viewer, "power",
                 new org.json.JSONObject()
@@ -923,7 +972,7 @@ public class MainActivityLayoutTest {
                         "modelSelector")).isEnabled());
         // llm-stabilize-v1: a stale maintenance label
         // (bridge dead/stuck) must not lock the app.
-        setField(viewer, "chatThinking", false);
+        setField(viewer, "chatWaiting", false);
         setField(viewer, "localPending", false);
         setField(viewer, "power",
                 new org.json.JSONObject()
@@ -946,7 +995,7 @@ public class MainActivityLayoutTest {
                         "modelSelector")).isEnabled());
         assertTrue("gen time label on screen",
                 genLabel.getWidth() > 0);
-        setField(viewer, "chatThinking", false);
+        setField(viewer, "chatWaiting", false);
         assertNotNull("bubble text unchanged",
                 findText(activity, "こんにちは"));
         assertNull("no ellipsis inside bubble",

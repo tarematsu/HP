@@ -350,7 +350,13 @@ check "gemma only models" "llm-gemma-only-v1" LlmViewer.java present
 check "qwen deleted" "qwen35" LlmViewer.java absent
 check "neutrino deleted" "neutrino2" LlmViewer.java absent
 check "llm thinking label plain" "思考中…" LlmViewer.java absent
-check "llm send state split" "llm-send-state-v1" LlmViewer.java present
+check "llm waiting state" "llm-waiting-state-v1" LlmViewer.java present
+check "llm delivered waiting label" "送信済み・応答待ち" LlmViewer.java present
+if grep -qF "delivered-idle wait label"     app/src/test/java/com/tarematsu/news/MainActivityLayoutTest.java; then
+  echo "ok   llm waiting Robolectric coverage"
+else
+  echo "FAIL llm waiting Robolectric coverage"; fail=1
+fi
 # llm-voice-home-v1: only LAN LLM replies enter Irodori.
 check "llm local voice inbox" "speakLocalLlm" FelisInbox.java present
 check "llm local voice viewer" "speakLocalLlm" LlmViewer.java present

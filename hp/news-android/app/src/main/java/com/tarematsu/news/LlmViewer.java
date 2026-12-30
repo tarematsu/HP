@@ -95,11 +95,10 @@ final class LlmViewer {
     private TextView statusLine;
     private TextView sendButton;
     private boolean localPending;
-    // llm-send-state-v1: 送信中 = POST still in flight;
-    // 思考中 = delivered, answer not back yet. Kept apart
-    // so the UI never calls a sending message 思考中.
+    // llm-waiting-state-v1: delivery is known, but the
+    // bridge has not confirmed its responding phase yet.
     private boolean chatSending;
-    private boolean chatThinking;
+    private boolean chatWaiting;
     private String chatSendingId = "";
     private String lastBusyState;
     private EditText input;
@@ -1265,7 +1264,7 @@ final class LlmViewer {
     // and a send in flight.
     private boolean lockout() {
         if (maintenance() || localPending
-                || chatSending || chatThinking) {
+                || chatSending || chatWaiting) {
             return true;
         }
         String phase = effectivePhase();
@@ -1300,9 +1299,14 @@ final class LlmViewer {
         }
         if ("responding".equals(phase)) return "思考中";
         if ("generating".equals(phase)) return "生成中";
-        if ("checking".equals(phase)) return "確認中";
+        if ("checking".equals(phase)) {
+            if (chatSending) return "送信中";
+            if (chatWaiting) return "送信済み・応答待ち";
+            return "確認中";
+        }
+        if ("error".equals(phase)) return "PC側エラー";
         if (chatSending) return "送信中";
-        if (chatThinking) return "思考中";
+        if (chatWaiting) return "送信済み・応答待ち";
         return "";
     }
 
@@ -1392,12 +1396,12 @@ final class LlmViewer {
             IrodoriTts.maybeWarmUp(activity);
         }
         localPending = true;
-        // llm-send-state-v1: show the bubble at once as
+        // llm-waiting-state-v1: show the bubble at once as
         // 送信中...; the same job id dedups it in
         // mergeMessages once the mailbox row arrives,
-        // and the label flips to 思考中... on delivery.
+        // and the label flips to 送信済み・応答待ち on delivery.
         chatSending = true;
-        chatThinking = false;
+        chatWaiting = false;
         chatSendingId = "llm-" + UUID.randomUUID();
         try {
             JSONObject mine = new JSONObject();
@@ -2078,10 +2082,10 @@ final class LlmViewer {
         String bearer = Pairing.bearer(activity);
         if (bearer.isEmpty()) {
             if ("chat".equals(kind)) {
-                // llm-send-state-v1: never sent; drop
+                // llm-waiting-state-v1: never sent; drop
                 // the optimistic bubble.
                 chatSending = false;
-                chatThinking = false;
+                chatWaiting = false;
                 dropOptimisticChat();
             }
             localPending = false;
@@ -2130,10 +2134,10 @@ final class LlmViewer {
                 requestRouted("POST", "", body.toString());
                 handler.post(() -> {
                     if ("chat".equals(kind)) {
-                        // llm-send-state-v1: delivered ->
-                        // 送信中 ends, 思考中 begins.
+                        // llm-waiting-state-v1: accepted by
+                        // the POST; wait for bridge responding.
                         chatSending = false;
-                        chatThinking = true;
+                        chatWaiting = true;
                         render();
                     }
                     fetch();
@@ -2142,7 +2146,7 @@ final class LlmViewer {
                 handler.post(() -> {
                     if ("chat".equals(kind)) {
                         chatSending = false;
-                        chatThinking = false;
+                        chatWaiting = false;
                         dropOptimisticChat();
                     }
                     // sync-strict-v1: never wedge busy;
@@ -2328,9 +2332,8 @@ final class LlmViewer {
                         anyPending = true;
                     }
                 }
-                // llm-send-state-v1: our row in the
-                // mailbox means delivered even if the
-                // POST response was lost.
+                // llm-waiting-state-v1: our pending row
+                // means accepted even if POST response was lost.
                 for (int i = 0; i < messages.length(); i++) {
                     JSONObject m = messages.optJSONObject(i);
                     if (m != null && chatSendingId.equals(
@@ -2338,7 +2341,7 @@ final class LlmViewer {
                             && "pending".equals(m.optString(
                                     "status", ""))) {
                         chatSending = false;
-                        chatThinking = true;
+                        chatWaiting = true;
                     }
                 }
                 if (!anyPending && !"responding".equals(
@@ -2348,7 +2351,7 @@ final class LlmViewer {
                         && !"generating".equals(
                         power.optString("phase", ""))) {
                     localPending = false;
-                    if (!chatSending) chatThinking = false;
+                    if (!chatSending) chatWaiting = false;
                 }
                 handler.post(() -> {
                     if (open) {
@@ -3028,18 +3031,17 @@ final class LlmViewer {
                 default:
                     label = "確認中…"; color = GRAY; break;
             }
-            // llm-send-state-v1: 送信中/思考中 outrank
-            // the idle/checking labels (bridge has not
-            // picked the job up yet); starting/
-            // generating/responding keep their own.
+            // llm-waiting-state-v1: sent-but-unconfirmed
+            // outranks idle/checking/off/empty only;
+            // bridge scene labels retain precedence.
             if (chatSending) {
                 label = "送信中"; color = BLUE;
-            } else if (chatThinking
+            } else if (chatWaiting
                     && ("idle".equals(phase)
                         || "checking".equals(phase)
                         || "off".equals(phase)
                         || phase.isEmpty())) {
-                label = "思考中"; color = BLUE;
+                label = "送信済み・応答待ち"; color = BLUE;
             }
             // llm-status-simple-v1: no model name
             // in the status line; phase only.
@@ -3099,7 +3101,7 @@ final class LlmViewer {
             charRefThumb.setEnabled(!maint);
             charRefThumb.setAlpha(maint ? 0.45f : 1f);
         }
-        // llm-send-state-v1: hint follows 送信中 -> 思考中.
+        // llm-waiting-state-v1: input hint follows delivery state.
         String busyState = maint
                 ? "lockout:" + lockoutLabel()
                 : !busy ? "idle"
@@ -3117,6 +3119,14 @@ final class LlmViewer {
                         && !lockoutLabel().isEmpty()
                         ? lockoutLabel()
                         : chatSending ? "送信中"
+                        : chatWaiting && ("idle".equals(
+                                effectivePhase())
+                                || "checking".equals(
+                                        effectivePhase())
+                                || "off".equals(
+                                        effectivePhase())
+                                || effectivePhase().isEmpty())
+                            ? "送信済み・応答待ち"
                         : busy ? "思考中"
                         : imageMode
                             ? "プロンプト（英語タグ推奨）"
@@ -3140,9 +3150,9 @@ final class LlmViewer {
         // Rebuild bubbles only when messages actually
         // change; rebuilding every poll also recreated
         // focusable selectable views under the IME.
-        // llm-send-state-v1: label flip must rebuild.
+        // llm-waiting-state-v1: label flip must rebuild.
         String signature = messages.toString()
-                + "|" + chatSending + "|" + chatThinking
+                + "|" + chatSending + "|" + chatWaiting
                 // llm-attach-ui-v2: rebuild when a
                 // received image lands in the cache.
                 // llm-imgfix-v1: and when its fetch
