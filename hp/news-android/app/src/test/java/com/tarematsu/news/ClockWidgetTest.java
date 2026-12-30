@@ -42,6 +42,9 @@ public class ClockWidgetTest {
         // 24-frame sway/blink flipbook, launcher-run.
         assertEquals(24, avatar.getChildCount());
         assertEquals(160, avatar.getFlipInterval());
+        // Flicker regression: no alpha cross-fade.
+        assertEquals(null, avatar.getInAnimation());
+        assertEquals(null, avatar.getOutAnimation());
         ImageView first = (ImageView) avatar.getChildAt(0);
         assertNotNull(first.getDrawable());
         assertEquals(ImageView.ScaleType.FIT_START,

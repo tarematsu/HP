@@ -78,7 +78,12 @@
     <!-- Animated Felis (2026-12-30 request: body/head
          sway + blink). A GIF cannot play in RemoteViews,
          so this is a ViewFlipper flipbook: 24 frames at
-         160ms (3.84s loop, one blink), cross-faded, run
+         160ms (3.84s loop, one blink), hard cuts with
+         NO in/out animation: a full-interval alpha
+         cross-fade pulsed the whole avatar's opacity
+         every frame and read as severe flicker on the
+         home screen (2026-12-30). Per-frame motion is
+         only a few px, so hard cuts stay smooth. Run
          by the launcher itself with autoStart. No app
          wakeups, no periodic update; if a launcher does
          not flip, frame 0 shows as a still. -->
@@ -90,9 +95,7 @@
         android:layout_marginStart="16dp"
         android:layout_weight="1.1"
         android:autoStart="true"
-        android:flipInterval="160"
-        android:inAnimation="@anim/widget_fade_in"
-        android:outAnimation="@anim/widget_fade_out">
+        android:flipInterval="160">
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
