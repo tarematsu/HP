@@ -372,26 +372,24 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 }
 #freshness.stale { color: #9a6200; }
 
-/* Layout (2026-12-22): the three dashboard cards stack
-   on the right, the conversation sits bottom-left as a
-   game-style dialogue tab showing only Felis's latest
-   message, and Felis keeps the centre. */
+/* Layout (panel-bottom-row-v1, 2026-12-30): one bottom
+   row of three cards — energy | weather | room/CO2 —
+   with the weather forecast two card widths wide in the
+   centre. The empty 1fr row above keeps the background
+   visible; the cluster is centred with fixed gaps so
+   weather stays exactly two panels wide. */
 #grid {
   flex: 1;
   min-height: 0;
   display: grid;
-  /* Common card size (2026-12-24): all four info cards
-     are the room/CO2 card's size (--card-w x --card-h);
-     the centre column stays empty for Felis and the two
-     rows spread over the leftover height above the
-     full-width dialogue bar. */
-  grid-template-columns: var(--card-w) 1fr var(--card-w);
-  grid-template-rows: repeat(2, var(--card-h));
+  grid-template-columns: repeat(4, var(--card-w));
+  grid-template-rows: 1fr var(--card-h);
   grid-template-areas:
-    "energy . room"
-    ". . weather";
+    ". . . ."
+    "energy weather weather room";
   gap: 1rem;
-  align-content: space-between;
+  justify-content: center;
+  align-content: end;
 }
 .card {
   display: flex;
