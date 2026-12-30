@@ -20,6 +20,8 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Date;
+import java.util.Locale;
 import java.util.function.Supplier;
 
 /** myhome-v1: read-only realtime LAN + SwitchBot status. */
@@ -138,6 +140,8 @@ final class MyHomeViewer {
         row("LLM", state(local.optString("llm", "unknown")));
         row("ドア", remote.optBoolean("doorOpen") ? "開" : remote.has("doorOpen") ? "閉" : "不明");
         row("動体", remote.has("motion") ? (remote.optBoolean("motion") ? "検知" : "なし") : "不明");
+        // myhome-motion-last-v1: combine LAN seconds and cloud milliseconds.
+        row("人感最終検出", lastMotion(local, remote));
         JSONArray devices = remote.optJSONArray("devices");
         if (devices != null) for (int i = 0; i < devices.length(); i++) {
             JSONObject d = devices.optJSONObject(i); if (d == null) continue;
@@ -183,6 +187,15 @@ final class MyHomeViewer {
     private String window(JSONObject w, String start, String end) {
         if (w == null) return "不明";
         return w.optInt("start", -1) + ":00〜" + w.optInt("end", -1) + ":00 " + (w.optBoolean("active") ? "有効" : "無効");
+    }
+    private static String lastMotion(JSONObject local, JSONObject remote) {
+        long localSeconds = local.optLong("lastMotionAt", 0), remoteMillis = remote.optLong("lastMotionDetectedAt", 0);
+        long millis = Math.max(localSeconds > 0 ? localSeconds * 1000 : 0, Math.max(0, remoteMillis));
+        if (millis <= 0) return "不明";
+        long ageMinutes = Math.max(0, (System.currentTimeMillis() - millis) / 60000);
+        String age = ageMinutes < 1 ? "たった今" : ageMinutes < 60 ? ageMinutes + "分前"
+                : ageMinutes < 1440 ? (ageMinutes / 60) + "時間前" : (ageMinutes / 1440) + "日前";
+        return new java.text.SimpleDateFormat("M/d H:mm", Locale.JAPAN).format(new Date(millis)) + "（" + age + "）";
     }
     private static String presence(String v) { return "home".equals(v) ? "在宅" : "away".equals(v) ? "外出" : "checking".equals(v) ? "確認中" : "不明"; }
     private static String state(String v) { return "on".equalsIgnoreCase(v) ? "オン" : "off".equalsIgnoreCase(v) ? "オフ" : v.isEmpty() || "unknown".equals(v) ? "不明" : v; }
