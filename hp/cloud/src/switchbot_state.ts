@@ -28,6 +28,19 @@ export function deriveSwitchBotState(
 
   let presence = previous?.presence ?? "unknown";
   let lastActivityAt = previous?.lastActivityAt ?? 0;
+  // Entrance-motion timestamp for the tablet's away check
+  // (motion + 10 min -> phone Wi-Fi probe). Only a fresh
+  // DETECTED webhook or a newly observed motion=true device
+  // advances it; re-deriving from stale devices must not.
+  let lastMotionDetectedAt = previous?.lastMotionDetectedAt ?? 0;
+  const freshMotionAt = Math.max(0, ...motionSensors
+    .filter(device => device.motion === true)
+    .map(device => device.observedAt || 0));
+  if (event?.detectionState === "DETECTED") {
+    lastMotionDetectedAt = Math.max(lastMotionDetectedAt, now);
+  } else if (freshMotionAt > lastMotionDetectedAt) {
+    lastMotionDetectedAt = freshMotionAt;
+  }
   let motionInactiveSince = previous?.motionInactiveSince ?? 0;
   let awayCandidateAt = previous?.awayCandidateAt ?? 0;
   const eventDoorMode = event?.doorMode ?? "";
@@ -63,6 +76,7 @@ export function deriveSwitchBotState(
     motionReliable: true,
     brightness,
     lastActivityAt,
+    lastMotionDetectedAt,
     motionInactiveSince,
     awayCandidateAt,
     lastPowerPollAt: previous?.lastPowerPollAt ?? 0,
@@ -91,6 +105,7 @@ export function failSafeSwitchBotState(
     motionReliable: false,
     brightness,
     lastActivityAt: previous?.lastActivityAt ?? now,
+    lastMotionDetectedAt: previous?.lastMotionDetectedAt ?? 0,
     motionInactiveSince: previous?.motionInactiveSince ?? now,
     awayCandidateAt: 0,
     lastPowerPollAt: previous?.lastPowerPollAt ?? 0,

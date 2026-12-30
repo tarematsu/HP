@@ -18,7 +18,10 @@ import { queueSchedulerWake } from "./scheduler_coordinator";
 import { readState, sha256Hex, updateState, WORKER_VERSION } from "./snapshot";
 import { constantTimeEqual } from "./crypto_cache";
 import { updateFileResponse, updateManifestResponse } from "./update_proxy";
-import { handleSwitchBotWebhook, webhookToken } from "./switchbot";
+import {
+  handleSwitchBotWebhook, registerMotionWebhook,
+  switchBotMotionState, webhookToken,
+} from "./switchbot";
 import {
   acknowledgeDeviceCommand,
   createDeviceCommand,
@@ -304,6 +307,20 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
     if (!authorizedAnyDevice(request, env)) return unauthorized();
     return updateFileResponse(request, env, path.slice(UPDATE_FILE_PREFIX.length));
+  }
+
+  if (path === "/v1/switchbot/motion") {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    // Tablet bridge entrance-motion away check; job token
+    // only, minimal state (no device ids).
+    if (!authorizedAssetsWrite(request, env)) return unauthorized();
+    return switchBotMotionState(env);
+  }
+
+  if (path === "/v1/switchbot/motion-webhook/register") {
+    if (request.method !== "POST") return methodNotAllowed(["POST"]);
+    if (!authorizedAssetsWrite(request, env)) return unauthorized();
+    return registerMotionWebhook(request, env);
   }
 
   if (["/v1/radar", "/v1/switchbot", "/v1/stationhead", "/v1/stationhead-health"].includes(path)) {

@@ -38,6 +38,7 @@ export interface SwitchBotState {
   motionReliable?: boolean;
   brightness: "bright" | "dim" | "unknown";
   lastActivityAt: number;
+  lastMotionDetectedAt?: number;
   motionInactiveSince?: number;
   awayCandidateAt: number;
   lastPowerPollAt: number;
