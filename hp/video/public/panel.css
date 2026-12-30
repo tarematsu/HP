@@ -510,4 +510,4 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   display: flex; flex-wrap: wrap; align-items: baseline;
   column-gap: .45rem; row-gap: 0;
 }
-.plugs { white-space: nowrap; overflow: hidden; font-size: .88rem; padding-right: 0; }
+.plugs { white-space: nowrap; overflow: hidden; font-size: .76rem; letter-spacing: -.03em; padding-right: 0; } /* panel-compact-v3 */
