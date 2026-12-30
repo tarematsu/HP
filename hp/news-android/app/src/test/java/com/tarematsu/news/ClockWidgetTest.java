@@ -39,10 +39,40 @@ public class ClockWidgetTest {
                 R.id.widget_clock_avatar);
         assertNotNull(avatar);
         assertNotNull(avatar.getDrawable());
-        assertEquals(ImageView.ScaleType.FIT_CENTER,
+        assertEquals(ImageView.ScaleType.FIT_START,
                 avatar.getScaleType());
         assertNotNull(root.findViewById(
                 R.id.widget_clock_side));
+    }
+
+    @Test
+    public void clockAndAvatarSitCloseTogether() {
+        // Screenshot regression (2026-12-30): weighted
+        // halves with left-aligned digits and a centered
+        // avatar left a wide empty band between them.
+        // Digits now hug the right edge of the clock
+        // side and the avatar hugs its left edge, so
+        // the gap is just the 6dp margin.
+        Context context =
+                RuntimeEnvironment.getApplication();
+        View root = View.inflate(
+                context, R.layout.widget_clock, null);
+        int w = View.MeasureSpec.makeMeasureSpec(
+                1080, View.MeasureSpec.EXACTLY);
+        int h = View.MeasureSpec.makeMeasureSpec(
+                570, View.MeasureSpec.EXACTLY);
+        root.measure(w, h);
+        root.layout(0, 0, 1080, 570);
+        View side = root.findViewById(
+                R.id.widget_clock_side);
+        View minute = root.findViewById(
+                R.id.widget_clock_minute);
+        View avatar = root.findViewById(
+                R.id.widget_clock_avatar);
+        assertEquals(side.getRight(),
+                side.getLeft() + minute.getRight());
+        int gap = avatar.getLeft() - side.getRight();
+        assertTrue("gap=" + gap, gap >= 0 && gap <= 32);
     }
 
     @Test
