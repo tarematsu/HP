@@ -839,6 +839,87 @@ describe("felis inbox", () => {
     }), env)).status).toBe(400);
   });
 
+  it("carries a validated irodori plan on voice chunks (irodori-emotion-v1)",
+      async () => {
+    const env = makeEnv();
+    const plan = {
+      emotion: "love", intensity: 1.0,
+      style_caption: "とても愛おしそうに話す。",
+      tagged_text: "[soft, affectionate]大好きだよ。",
+      speed_delta: -0.05,
+    };
+    await receiveFelisInbox(post({
+      id: "i1", idx: 0, text: "大好きだよ。",
+      voice_chunk: true, irodori: plan,
+    }), env);
+    // Invalid emotion: plan dropped, chunk kept.
+    await receiveFelisInbox(post({
+      id: "i1", idx: 1, text: "二文目だよ。",
+      voice_chunk: true,
+      irodori: { ...plan, emotion: "rage" },
+    }), env);
+    // Oversize caption/tagged: plan dropped.
+    await receiveFelisInbox(post({
+      id: "i1", idx: 2, text: "三文目だよ。",
+      voice_chunk: true,
+      irodori: { ...plan,
+        style_caption: "あ".repeat(201) },
+    }), env);
+    await receiveFelisInbox(post({
+      id: "i1", idx: 3, text: "四文目だよ。",
+      voice_chunk: true,
+      irodori: { ...plan,
+        tagged_text: "あ".repeat(601) },
+    }), env);
+    // Out-of-range numbers clamp; non-object dropped.
+    await receiveFelisInbox(post({
+      id: "i1", idx: 4, text: "五文目だよ。",
+      voice_chunk: true,
+      irodori: { ...plan, emotion: "joy",
+        intensity: 9, speed_delta: -9 },
+    }), env);
+    await receiveFelisInbox(post({
+      id: "i1", idx: 5, text: "六文目だよ。",
+      voice_chunk: true, irodori: "love",
+    }), env);
+    const read = await (await readFelisInbox(new Request(
+      "https://example.test/v1/felis-inbox?after=0&vafter=0"),
+      env)).json() as {
+        voice: Array<{ idx: number; irodori?: {
+          emotion: string; intensity: number;
+          style_caption: string; tagged_text: string;
+          speed_delta: number;
+        } }>;
+      };
+    expect(read.voice.map(c => c.idx))
+      .toEqual([0, 1, 2, 3, 4, 5]);
+    expect(read.voice[0]?.irodori).toEqual(plan);
+    expect(read.voice[1]?.irodori).toBeUndefined();
+    expect(read.voice[2]?.irodori).toBeUndefined();
+    expect(read.voice[3]?.irodori).toBeUndefined();
+    expect(read.voice[4]?.irodori?.intensity).toBe(1);
+    expect(read.voice[4]?.irodori?.speed_delta)
+      .toBe(-0.08);
+    expect(read.voice[5]?.irodori).toBeUndefined();
+    // Dedupe backfill: a chunk stored without a plan
+    // gains it from a later copy, same vseq.
+    const dupe = await (await receiveFelisInbox(post({
+      id: "i1", idx: 1, text: "二文目だよ。",
+      voice_chunk: true, irodori: plan,
+    }), env)).json() as {
+      vseq: number; deduped?: boolean };
+    expect(dupe.deduped).toBe(true);
+    expect(dupe.vseq).toBe(2);
+    const after = await (await readFelisInbox(new Request(
+      "https://example.test/v1/felis-inbox?after=0&vafter=1"),
+      env)).json() as {
+        voice: Array<{ idx: number;
+          irodori?: { emotion: string } }>;
+      };
+    expect(after.voice[0]?.idx).toBe(1);
+    expect(after.voice[0]?.irodori?.emotion).toBe("love");
+  });
+
   it("unions attachment refs across same-id copies",
       async () => {
     // 2026-12-26: media vanished when a ref-only copy

@@ -274,6 +274,13 @@ final class FelisInbox {
 
     private static void pollOnce(Context context)
             throws Exception {
+        // Load the irodori model ahead of the first
+        // chunk while speech is allowed here, so the
+        // first sentence does not pay model load inside
+        // its freshness window. Cheap no-op otherwise.
+        if (voiceEnabled(context)) {
+            IrodoriTts.maybeWarmUp(context);
+        }
         pollOnce(context, pollWaitSeconds(
                 TrustedWifi.isActiveCellular(context)));
     }
@@ -797,6 +804,26 @@ final class FelisInbox {
     private static int streamTotal = -1;
     private static final java.util.TreeMap<Integer, Runnable>
             streamPending = new java.util.TreeMap<>();
+    // Idxs accepted for the live stream, including ones
+    // still synthesizing/downloading off the poll thread
+    // (irodori path): duplicates must drop even before
+    // their play runnable reaches streamPending.
+    private static final java.util.TreeSet<Integer>
+            streamSeen = new java.util.TreeSet<>();
+    // On-device irodori synthesis + its chibi fallback
+    // download run here, never on the poll thread: one
+    // sentence at a time, in arrival order, so sentence
+    // N+1 synthesizes while N plays (pipeline) and the
+    // order queue below still decides playback.
+    private static final java.util.concurrent.ExecutorService
+            irodoriExecutor =
+            java.util.concurrent.Executors
+                    .newSingleThreadExecutor(r -> {
+                        Thread t = new Thread(r,
+                                "irodori-voice");
+                        t.setDaemon(true);
+                        return t;
+                    });
     // tts-stale-drop-v1: idxs discarded as stale; the
     // drain must step over them or every later chunk of
     // the stream wedges behind the gap forever.
@@ -873,18 +900,37 @@ final class FelisInbox {
                 streamTotal = -1;
                 streamPending.clear();
                 streamSkipped.clear();
+                streamSeen.clear();
             } else {
                 gen = streamGen;
             }
             if (idx < streamNextIdx
-                    || streamPending.containsKey(idx)) {
+                    || streamSeen.contains(idx)) {
                 return;  // duplicate / already played
             }
+            streamSeen.add(idx);
         }
         long vseq = chunk.optLong("vseq", 0);
         long ts = chunk.optLong("ts", 0);
         boolean hasAudio = chunk.optBoolean("audio", false)
                 || chunk.optInt("audio", 0) == 1;
+        // Irodori emotion prompt + engine/model present:
+        // synthesize on device off the poll thread, with
+        // the chibi WAV as fallback inside the task.
+        // No prompt / toggle off / model missing keeps
+        // the existing synchronous chibi path below.
+        IrodoriTts.Prompt prompt =
+                IrodoriTts.parsePrompt(chunk);
+        if (IrodoriTts.shouldSynthesize(prompt != null,
+                IrodoriTts.enabled(context),
+                IrodoriTts.enginePresent(context),
+                IrodoriTts.modelReady(context))) {
+            Context app = context.getApplicationContext();
+            irodoriExecutor.execute(() -> resolveIrodoriChunk(
+                    app, id, idx, gen, vseq, ts, hasAudio,
+                    localAudio, prompt));
+            return;
+        }
         byte[] wav = null;
         if (hasAudio && vseq > 0) {
             wav = downloadAudio(context, "/audio?voice="
@@ -914,6 +960,60 @@ final class FelisInbox {
         // main Looper at clip start.
         java.io.File file = wav == null ? null
                 : writeVoiceFile(app, wav);
+        registerStreamPlay(app, id, idx, gen, vseq, file);
+    }
+
+    /**
+     * Irodori chunk resolution on the voice executor:
+     * on-device synthesis first, chibi WAV download on
+     * failure/timeout, silent skip when both fail or
+     * the sentence went stale meanwhile. Playback
+     * order/freshness/interrupt rules are the shared
+     * stream queue's, exactly as the chibi path.
+     */
+    private static void resolveIrodoriChunk(Context app,
+            String id, int idx, int gen, long vseq, long ts,
+            boolean hasAudio, boolean localAudio,
+            IrodoriTts.Prompt prompt) {
+        if (gen != voiceGeneration) return;  // superseded
+        long deadline = ts + VOICE_FRESH_MS;
+        java.io.File file =
+                IrodoriTts.synthesize(app, prompt, deadline);
+        if (file == null && gen == voiceGeneration
+                && hasAudio && vseq > 0
+                && voiceFresh(ts,
+                        System.currentTimeMillis())) {
+            byte[] wav = downloadAudio(app,
+                    "/audio?voice=" + vseq, "voice=" + vseq,
+                    localAudio);
+            if (wav == null && gen == voiceGeneration
+                    && voiceFresh(ts,
+                            System.currentTimeMillis())) {
+                try { Thread.sleep(300); }
+                catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                wav = downloadAudio(app,
+                        "/audio?voice=" + vseq,
+                        "voice=" + vseq, localAudio);
+            }
+            if (wav != null) file = writeVoiceFile(app, wav);
+        }
+        // Synthesis/download that dragged past the
+        // freshness window is discarded, not read late.
+        if (file != null && !voiceFresh(ts,
+                System.currentTimeMillis())) {
+            file.delete();
+            file = null;
+        }
+        registerStreamPlay(app, id, idx, gen, vseq, file);
+    }
+
+    /** Put one resolved chunk (file, or null = silent
+     *  skip) into the ordered stream queue. */
+    private static void registerStreamPlay(Context app,
+            String id, int idx, int gen, long vseq,
+            java.io.File file) {
         Runnable play = () -> {
             if (gen != voiceGeneration) {
                 if (file != null) file.delete();
@@ -933,7 +1033,7 @@ final class FelisInbox {
         synchronized (FelisInbox.class) {
             if (gen != streamGen || !id.equals(streamId)) {
                 if (file != null) file.delete();
-                return;  // superseded while downloading
+                return;  // superseded while resolving
             }
             streamPending.put(idx, play);
             ready = collectReadyLocked();
@@ -972,9 +1072,10 @@ final class FelisInbox {
         synchronized (FelisInbox.class) {
             if (!id.equals(streamId)
                     || idx < streamNextIdx
-                    || streamPending.containsKey(idx)) {
+                    || streamSeen.contains(idx)) {
                 return;
             }
+            streamSeen.add(idx);
             streamSkipped.add(idx);
             gen = streamGen;
             ready = collectReadyLocked();
@@ -1037,7 +1138,11 @@ final class FelisInbox {
             streamTotal = -1;
             streamPending.clear();
             streamSkipped.clear();
+            streamSeen.clear();
         }
+        // Discard an in-flight irodori synthesis for the
+        // abandoned stream; idle worker stays resident.
+        IrodoriTts.abandonInFlight();
         MAIN.post(() -> {
             synchronized (voiceQueue) {
                 voiceQueue.clear();

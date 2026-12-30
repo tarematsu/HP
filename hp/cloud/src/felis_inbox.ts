@@ -535,9 +535,69 @@ function mergeAttachmentRefs(base: string,
   return result;
 }
 
+// irodori-emotion-v1 (2026-12-31 user request): the
+// tablet bridge derives a per-sentence Irodori-TTS
+// delivery plan from the main-chat text it already
+// receives and rides it on the voice chunk; the phone
+// synthesizes with Irodori when it can and falls back
+// to the chibi audio on the chunk when it cannot.
+// Delivery metadata only: never shown in notifications
+// or UI. Validated here (fixed 14-label allowlist,
+// string caps, numeric ranges) so a bad plan can never
+// reach the phone; an invalid plan is dropped, never
+// the chunk. Caps mirror the bridge sanitizer.
+interface FelisIrodoriPlan {
+  emotion: string; intensity: number;
+  style_caption: string; tagged_text: string;
+  speed_delta: number;
+}
+
+const IRODORI_EMOTIONS = new Set([
+  "love", "joy", "cheer", "praise", "relief", "worry",
+  "sad", "apology", "surprise", "shy", "playful",
+  "sleepy", "serious", "calm",
+]);
+const MAX_IRODORI_CAPTION_CHARS = 200;
+const MAX_IRODORI_TAGGED_CHARS = 600;
+
+function sanitizeIrodoriPlan(
+  value: unknown,
+): FelisIrodoriPlan | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const plan = value as Record<string, unknown>;
+  const emotion = plan.emotion;
+  const caption = plan.style_caption;
+  const tagged = plan.tagged_text;
+  const intensity = plan.intensity;
+  const speed = plan.speed_delta;
+  if (typeof emotion !== "string"
+      || !IRODORI_EMOTIONS.has(emotion)
+      || typeof caption !== "string" || !caption
+      || caption.length > MAX_IRODORI_CAPTION_CHARS
+      || typeof tagged !== "string" || !tagged
+      || tagged.length > MAX_IRODORI_TAGGED_CHARS
+      || typeof intensity !== "number"
+      || !Number.isFinite(intensity)
+      || typeof speed !== "number"
+      || !Number.isFinite(speed)) {
+    return undefined;
+  }
+  return {
+    emotion,
+    intensity: Math.round(
+      Math.max(0, Math.min(1, intensity)) * 100) / 100,
+    style_caption: caption,
+    tagged_text: tagged,
+    speed_delta: Math.round(
+      Math.max(-0.08, Math.min(0.08, speed)) * 1000)
+      / 1000,
+  };
+}
+
 interface FelisVoiceChunk {
   vseq: number; id: string; idx: number;
   text: string; ts: number; audio?: boolean;
+  irodori?: FelisIrodoriPlan;
 }
 
 interface FelisVoiceState {
@@ -559,6 +619,15 @@ async function loadVoiceState(
           && typeof c.id === "string"
           && typeof c.idx === "number"
           && typeof c.text === "string")
+        // irodori-emotion-v1: stored plans are
+        // re-validated on load; a corrupt/legacy plan
+        // is stripped, the chunk itself stays.
+        .map(c => {
+          const irodori = sanitizeIrodoriPlan(c.irodori);
+          if (irodori) return { ...c, irodori };
+          const { irodori: _dropped, ...rest } = c;
+          return rest;
+        })
       : [];
     return {
       seq: typeof parsed.seq === "number" ? parsed.seq : 0,
@@ -760,9 +829,22 @@ export async function receiveFelisInbox(
       && body.audio_b64.length <= MAX_VOICE_AUDIO_B64_CHARS
       ? body.audio_b64 : "";
     const voice = await loadVoiceState(env);
+    // irodori-emotion-v1: validated plan rides the
+    // chunk and returns on the poll (voice: chunks);
+    // invalid plans are dropped, never the chunk.
+    const irodori = sanitizeIrodoriPlan(body.irodori);
     const dupe = voice.chunks.find(
       c => c.id === id && c.idx === idx);
     if (dupe) {
+      // A chunk stored before the plan existed gains
+      // it from the later copy; vseq never changes.
+      if (irodori && !dupe.irodori) {
+        dupe.irodori = irodori;
+        await env.DATA_BUCKET.put(VOICE_KEY,
+          JSON.stringify(voice), {
+            httpMetadata: { contentType: "application/json" },
+          });
+      }
       return json({ ok: true, vseq: dupe.vseq,
         deduped: true });
     }
@@ -770,6 +852,7 @@ export async function receiveFelisInbox(
     const chunk: FelisVoiceChunk = {
       vseq: voice.seq, id, idx, text, ts,
       ...(chunkAudioB64 ? { audio: true } : {}),
+      ...(irodori ? { irodori } : {}),
     };
     voice.chunks.push(chunk);
     const prunedChunks = voice.chunks.slice(

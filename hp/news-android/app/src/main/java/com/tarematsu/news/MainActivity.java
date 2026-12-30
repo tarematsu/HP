@@ -2949,6 +2949,70 @@ public class MainActivity extends Activity {
             FelisInbox.testVoice(this);
         });
         panel.addView(voiceTest);
+        // Irodori on-device synthesis (2026-12-31):
+        // toggle (default ON; without the model the
+        // chibi voice keeps speaking), model state,
+        // and the Wi-Fi-only one-time model fetch.
+        // The model source is never shown.
+        TextView irodoriToggle = tv("", 14, BLUE, false);
+        irodoriToggle.setPadding(0, dp(6), 0, 0);
+        Runnable refreshIrodoriToggle = () ->
+                irodoriToggle.setText(
+                        "Irodori読み上げ（端末合成）: "
+                                + (IrodoriTts.enabled(this)
+                                        ? "ON" : "OFF"));
+        refreshIrodoriToggle.run();
+        irodoriToggle.setOnClickListener(v -> {
+            boolean next = !IrodoriTts.enabled(this);
+            IrodoriTts.setEnabled(this, next);
+            refreshIrodoriToggle.run();
+            if (next) IrodoriTts.maybeWarmUp(this);
+        });
+        panel.addView(irodoriToggle);
+        TextView irodoriStatus = tv(
+                IrodoriTts.statusText(this), 13, GRAY, false);
+        irodoriStatus.setPadding(0, dp(4), 0, 0);
+        panel.addView(irodoriStatus);
+        if (IrodoriTts.modelState(this)
+                != IrodoriTts.ModelState.READY) {
+            TextView irodoriFetch = tv(
+                    "Irodoriモデルを取得（Wi-Fiのみ）",
+                    14, BLUE, false);
+            irodoriFetch.setPadding(0, dp(6), 0, 0);
+            irodoriFetch.setOnClickListener(v -> {
+                String reason =
+                        IrodoriTts.startDownload(this);
+                Toast.makeText(this,
+                        reason != null ? reason
+                                : "Irodoriモデルの取得を開始したよ",
+                        Toast.LENGTH_SHORT).show();
+                if (screen == Screen.SETTINGS) {
+                    showSettings();
+                }
+            });
+            panel.addView(irodoriFetch);
+        }
+        if (IrodoriTts.modelState(this)
+                == IrodoriTts.ModelState.DOWNLOADING) {
+            // Refresh progress in place; rebuilding the
+            // settings screen would lose scroll position.
+            Runnable[] tick = new Runnable[1];
+            tick[0] = () -> {
+                if (!irodoriStatus.isAttachedToWindow()
+                        || screen != Screen.SETTINGS) {
+                    return;
+                }
+                irodoriStatus.setText(
+                        IrodoriTts.statusText(this));
+                if (IrodoriTts.modelState(this)
+                        == IrodoriTts.ModelState.DOWNLOADING) {
+                    irodoriStatus.postDelayed(tick[0], 2000);
+                } else {
+                    showSettings();
+                }
+            };
+            irodoriStatus.postDelayed(tick[0], 2000);
+        }
         String voiceError = FelisInbox.lastVoiceError(this);
         if (!voiceError.isEmpty()) {
             TextView errorLine = tv(
