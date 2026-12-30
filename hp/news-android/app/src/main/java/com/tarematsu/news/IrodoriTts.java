@@ -210,8 +210,18 @@ final class IrodoriTts {
      * the old .part name failed on device every time
      * (irodori-voice-v1, 2026-12-31).
      */
+    /**
+     * irodori-h7n5b-v1 adoption (2026-12-31): H7n5b is a
+     * zero-shot reference voice; no training was done.
+     * Versioning this cache name invalidates the old
+     * voice.gguf generated from the previous reference.
+     */
+    static String voiceFileName() {
+        return "voice-h7n5b.gguf";
+    }
+
     static String voiceTmpName() {
-        return "voice.part.gguf";
+        return "voice-h7n5b.part.gguf";
     }
 
     /**
@@ -347,7 +357,7 @@ final class IrodoriTts {
     }
 
     private static File voiceFile(Context context) {
-        return new File(dir(context), "voice.gguf");
+        return new File(dir(context), voiceFileName());
     }
 
     private static File engineFile(Context context) {
@@ -856,6 +866,8 @@ final class IrodoriTts {
                 throw new IllegalStateException(
                         "voice install failed");
             }
+            // Best-effort cleanup of the pre-H7n5b cache.
+            new File(dir(app), "voice.gguf").delete();
             ref.delete();
             Log.i(TAG, "voice file generated");
             return voice;

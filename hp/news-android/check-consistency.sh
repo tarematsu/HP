@@ -57,11 +57,13 @@ check "irodori-only no audio_b64" "audio_b64" FelisInbox.java absent
 check "irodori-only plain prompt" "plainPrompt" IrodoriTts.java present
 # irodori-voice-v1: engine voice output must end in .gguf;
 # voice.gguf.part was rejected before model load.
-check "irodori voice tmp gguf" "voice.part.gguf" IrodoriTts.java present
+check "irodori voice tmp gguf" "voice-h7n5b.part.gguf" IrodoriTts.java present
 check "irodori voice no part suffix" "voice.gguf.part" IrodoriTts.java absent
 # irodori-rich-v1: intensity must reach synthesis.
 check "irodori rich caption" "effectiveCaption" IrodoriTts.java present
 check "irodori rich speed" "effectiveSpeed" IrodoriTts.java present
+# irodori-h7n5b-v1: adopted reference voice cache filename.
+check "irodori H7n5b voice cache" "voice-h7n5b.gguf" IrodoriTts.java present
 # irodori-cpu-apk-v1: manual publish pipeline must pack
 # jniLibs and gate the signed APK, or the engine silently
 # never reaches the device again.

@@ -143,9 +143,11 @@ public class IrodoriTtsTest {
     public void voiceTmpNameEndsInGguf() {
         // irodori-voice-v1: the engine rejects a voice
         // output name without the .gguf suffix.
+        assertEquals("voice-h7n5b.gguf",
+                IrodoriTts.voiceFileName());
         assertTrue(IrodoriTts.voiceTmpName()
                 .endsWith(".gguf"));
-        assertFalse("voice.gguf"
+        assertFalse(IrodoriTts.voiceFileName()
                 .equals(IrodoriTts.voiceTmpName()));
         assertEquals("error: bad <path> here",
                 IrodoriTts.engineTail(
