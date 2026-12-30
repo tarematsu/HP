@@ -54,13 +54,11 @@ public class ClockWidgetTest {
     }
 
     @Test
-    public void clockAndAvatarSitCloseTogether() {
-        // Screenshot regression (2026-12-30): weighted
-        // halves with left-aligned digits and a centered
-        // avatar left a wide empty band between them.
-        // Digits now hug the right edge of the clock
-        // side and the avatar hugs its left edge, so
-        // the gap is a modest 16dp margin (6dp was too tight).
+    public void dateAndTimeAreCenterAligned() {
+        // Screenshot regression (2026-12-30): date and
+        // HH/mm were right-aligned, so their centers did
+        // not line up. All three are center-aligned in
+        // the clock side now.
         Context context =
                 RuntimeEnvironment.getApplication();
         View root = View.inflate(
@@ -73,14 +71,20 @@ public class ClockWidgetTest {
         root.layout(0, 0, 1080, 570);
         View side = root.findViewById(
                 R.id.widget_clock_side);
-        View minute = root.findViewById(
-                R.id.widget_clock_minute);
+        int sideCenter = side.getLeft() + side.getWidth() / 2;
+        for (int id : new int[] {
+                R.id.widget_clock_date,
+                R.id.widget_clock_hour,
+                R.id.widget_clock_minute}) {
+            View v = root.findViewById(id);
+            int center = side.getLeft() + v.getLeft()
+                    + v.getWidth() / 2;
+            assertTrue("id=" + id + " center=" + center
+                    + " sideCenter=" + sideCenter,
+                    Math.abs(center - sideCenter) <= 2);
+        }
         View avatar = root.findViewById(
                 R.id.widget_clock_avatar);
-        assertEquals(side.getRight(),
-                side.getLeft() + minute.getRight());
-        int gap = avatar.getLeft() - side.getRight();
-        assertTrue("gap=" + gap, gap >= 8 && gap <= 48);
         assertTrue("avatar h=" + avatar.getHeight(),
                 avatar.getHeight() >= 500);
     }

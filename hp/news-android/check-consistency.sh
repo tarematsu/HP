@@ -312,6 +312,7 @@ fi
 check "clock widget flipper" "ViewFlipper" ../../../../res/layout/widget_clock.xml present
 check "clock widget autostart" "autoStart" ../../../../res/layout/widget_clock.xml present
 check "clock widget no fade" "inAnimation" ../../../../res/layout/widget_clock.xml absent
+check "clock widget center aligned" "center_horizontal" ../../../../res/layout/widget_clock.xml present
 check "llm settings gear" "showSettingsFromLlm" MainActivity.java present
 check "xxx rename old vertical" "旧縦" XxxPlayer.java present
 check "xxx no past vertical label" "過去縦" XxxPlayer.java absent
