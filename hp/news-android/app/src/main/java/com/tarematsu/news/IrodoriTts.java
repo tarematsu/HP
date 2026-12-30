@@ -195,6 +195,34 @@ final class IrodoriTts {
                 1.0, "calm", 0.3);
     }
 
+    /**
+     * Temp voice output name. Must end in .gguf: the
+     * engine's `voice` command rejects any other suffix
+     * before loading the model, which is exactly how
+     * the old .part name failed on device every time
+     * (irodori-voice-v1, 2026-12-31).
+     */
+    static String voiceTmpName() {
+        return "voice.part.gguf";
+    }
+
+    /**
+     * Last non-empty engine output line, paths stripped
+     * and capped, for the settings error line. Empty
+     * when the engine said nothing.
+     */
+    static String engineTail(String raw) {
+        if (raw == null) return "";
+        String last = "";
+        for (String line : raw.split("\\n")) {
+            String trimmed = line.trim();
+            if (!trimmed.isEmpty()) last = trimmed;
+        }
+        last = last.replaceAll("/[^\\s]+", "<path>");
+        return last.length() > 80
+                ? last.substring(last.length() - 80) : last;
+    }
+
     static int progressPercent(long done, long total) {
         if (total <= 0 || done <= 0) return 0;
         return (int) Math.min(100, done * 100 / total);
@@ -710,7 +738,7 @@ final class IrodoriTts {
                 throw new IllegalStateException(
                         "reference missing");
             }
-            File tmp = new File(dir(app), "voice.gguf.part");
+            File tmp = new File(dir(app), voiceTmpName());
             if (tmp.exists()) tmp.delete();
             Process process = new ProcessBuilder(
                     engineFile(app).getPath(),
@@ -720,13 +748,25 @@ final class IrodoriTts {
                     .redirectErrorStream(true)
                     .start();
             // Drain output so the engine cannot block on
-            // a full pipe; content is not logged (paths).
+            // a full pipe; keep only a capped tail so a
+            // failure names its reason in settings
+            // (paths stripped in engineTail/recordError).
+            StringBuilder engineLog = new StringBuilder();
             Thread drain = new Thread(() -> {
                 try (InputStream in =
                         process.getInputStream()) {
                     byte[] buffer = new byte[8192];
-                    while (in.read(buffer) != -1) {
-                        // discard
+                    for (int n; (n = in.read(buffer)) != -1;) {
+                        synchronized (engineLog) {
+                            engineLog.append(new String(
+                                    buffer, 0, n,
+                                    StandardCharsets.UTF_8));
+                            if (engineLog.length() > 4096) {
+                                engineLog.delete(0,
+                                        engineLog.length()
+                                                - 4096);
+                            }
+                        }
                     }
                 } catch (Exception ignored) {
                 }
@@ -739,11 +779,20 @@ final class IrodoriTts {
             boolean done = process.waitFor(
                     waitMs, TimeUnit.MILLISECONDS);
             if (!done) process.destroyForcibly();
+            drain.join(1_000);
             if (!done || process.exitValue() != 0
                     || !isGguf(tmp)) {
                 tmp.delete();
+                String tail;
+                synchronized (engineLog) {
+                    tail = engineTail(engineLog.toString());
+                }
                 throw new IllegalStateException(
-                        "voice generation failed");
+                        "voice generation failed rc="
+                                + (done ? process.exitValue()
+                                        : "timeout")
+                                + (tail.isEmpty() ? ""
+                                        : " " + tail));
             }
             if (voice.exists()) voice.delete();
             if (!tmp.renameTo(voice)) {

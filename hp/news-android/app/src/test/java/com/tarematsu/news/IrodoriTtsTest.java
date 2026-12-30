@@ -140,6 +140,21 @@ public class IrodoriTtsTest {
     }
 
     @Test
+    public void voiceTmpNameEndsInGguf() {
+        // irodori-voice-v1: the engine rejects a voice
+        // output name without the .gguf suffix.
+        assertTrue(IrodoriTts.voiceTmpName()
+                .endsWith(".gguf"));
+        assertFalse("voice.gguf"
+                .equals(IrodoriTts.voiceTmpName()));
+        assertEquals("error: bad <path> here",
+                IrodoriTts.engineTail(
+                        "loading\nerror: bad /data/x/y here\n"));
+        assertEquals("", IrodoriTts.engineTail(" \n"));
+        assertEquals("", IrodoriTts.engineTail(null));
+    }
+
+    @Test
     public void progressPercentBounds() {
         assertEquals(0, IrodoriTts.progressPercent(
                 0, IrodoriTts.MODEL_BYTES));
