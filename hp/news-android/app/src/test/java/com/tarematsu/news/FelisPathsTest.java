@@ -349,17 +349,17 @@ public class FelisPathsTest {
         FelisInbox.setVoiceEnabled(context(), false);
         callPrivate("deliver",
                 new Class<?>[] {Context.class, String.class,
-                        String.class, long.class, int.class},
+                        String.class, int.class},
                 context(), "m1",
-                "![1](sandbox://workspace/a.mp3)", 0L, 0);
+                "![1](sandbox://workspace/a.mp3)", 0);
         assertNull(notifications().getNotification(
                 FelisInbox.NOTIFICATION_ID));
         callPrivate("deliver",
                 new Class<?>[] {Context.class, String.class,
-                        String.class, long.class, int.class},
+                        String.class, int.class},
                 context(), "m2",
                 "聞いてね\n![1](sandbox://workspace/a.mp3)",
-                0L, 0);
+                0);
         assertEquals("フェリス", notifications()
                 .getNotification(FelisInbox.NOTIFICATION_ID)
                 .extras.getString(

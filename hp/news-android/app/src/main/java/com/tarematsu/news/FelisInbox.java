@@ -31,7 +31,7 @@ import java.util.function.BooleanSupplier;
  * (2026-12-28 user request): long-poll the cloud
  * inbox for NEW messages after the saved cursor
  * (no chat history loaded), notify + speak each
- * with chibi-tts. Tap opens the Muse app; the
+ * with on-device Irodori-TTS. Tap opens the Muse app; the
  * notification reply action posts back into the
  * main chat via the cloud reply queue (restored
  * 2026-12-28). No chat tab/history.
@@ -41,8 +41,6 @@ final class FelisInbox {
     private static final String KEY_LAST_SEQ = "lastSeq";
     static final String KEY_ENABLED = "enabled";
     static final String KEY_VOICE = "voice";
-    private static final String KEY_LAST_AUDIO_SEQ =
-            "lastAudioSeq";
     private static final String KEY_LAST_VOICE_SEQ =
             "lastVoiceSeq";
     // local-inbox-env-v1: LAN mailbox cursors are a
@@ -54,8 +52,6 @@ final class FelisInbox {
             "lastVoiceSeqLocal";
     private static final String KEY_LOCAL_EPOCH =
             "localEpoch";
-    private static final String KEY_LAST_AUDIO_LOCAL =
-            "lastAudioLocal";
     private static final String KEY_LAST_VOICE_ERROR =
             "lastVoiceError";
     private static final String TAG = "FelisInbox";
@@ -461,10 +457,7 @@ final class FelisInbox {
             for (int i = 0; i < messages.length(); i++) {
                 JSONObject m = messages.optJSONObject(i);
                 if (m == null) continue;
-                boolean hasAudio = m.optBoolean("audio", false)
-                        || m.optInt("audio", 0) == 1;
-                if ((hasAudio
-                        || m.optInt("voiceChunks", 0) > 0)
+                if (m.optInt("voiceChunks", 0) > 0
                         && !m.optString("text", "").isEmpty()
                         && !seenDelivered(context,
                                 m.optString("id", ""))
@@ -530,24 +523,6 @@ final class FelisInbox {
                     markDelivered(context,
                             message.optString("id", ""));
                 } else if (!text.isEmpty()) {
-                    boolean hasAudio =
-                            message.optBoolean("audio", false)
-                                    || message.optInt(
-                                            "audio", 0) == 1;
-                    long audioSeq = hasAudio
-                            ? message.optLong("audioSeq",
-                                    message.optLong(
-                                            "seq", 0))
-                            : 0;
-                    if (audioSeq > 0) {
-                        prefs(context).edit()
-                                .putLong(KEY_LAST_AUDIO_SEQ,
-                                        audioSeq)
-                                .putBoolean(
-                                        KEY_LAST_AUDIO_LOCAL,
-                                        local)
-                                .apply();
-                    }
                     if (!"sakura".equals(message
                                     .optString("speaker"))
                             && !"alt-sakura".equals(message
@@ -581,7 +556,6 @@ final class FelisInbox {
                                     System.currentTimeMillis())
                                     && i >= lastSpeakable;
                             deliver(context, mid, text,
-                                    audioSeq,
                                     message.optInt(
                                             "voiceChunks", 0),
                                     routeForSpeaker(
@@ -650,35 +624,35 @@ final class FelisInbox {
     }
 
     private static void deliver(Context context, String id,
-            String rawText, long audioSeq, int voiceChunks) {
-        deliver(context, id, rawText, audioSeq, voiceChunks,
+            String rawText, int voiceChunks) {
+        deliver(context, id, rawText, voiceChunks,
                 "main", false);
     }
 
     private static void deliver(Context context, String id,
-            String rawText, long audioSeq, int voiceChunks,
+            String rawText, int voiceChunks,
             String route) {
-        deliver(context, id, rawText, audioSeq, voiceChunks,
+        deliver(context, id, rawText, voiceChunks,
                 route, false);
     }
 
     private static void deliver(Context context, String id,
-            String rawText, long audioSeq, int voiceChunks,
+            String rawText, int voiceChunks,
             String route, boolean localAudio) {
-        deliver(context, id, rawText, audioSeq, voiceChunks,
+        deliver(context, id, rawText, voiceChunks,
                 route, localAudio, true, 0);
     }
 
     private static void deliver(Context context, String id,
-            String rawText, long audioSeq, int voiceChunks,
+            String rawText, int voiceChunks,
             String route, boolean localAudio, boolean speak,
             long ts) {
-        deliver(context, id, rawText, audioSeq, voiceChunks,
+        deliver(context, id, rawText, voiceChunks,
                 route, localAudio, speak, ts, true);
     }
 
     private static void deliver(Context context, String id,
-            String rawText, long audioSeq, int voiceChunks,
+            String rawText, int voiceChunks,
             String route, boolean localAudio, boolean speak,
             long ts, boolean alert) {
         if (isAudioOnly(rawText)) return;
@@ -697,12 +671,65 @@ final class FelisInbox {
             return;
         }
         if (!speak || !voiceEnabled(context)) return;
-        if (audioSeq > 0) {
-            playAudio(context, audioSeq, false, localAudio,
-                    ts);
-        } else {
-            interruptVoice();
+        // irodori-only-v1: chunks missed entirely (app
+        // off / route switch) still read aloud: split
+        // the final text here and synthesize each piece
+        // on device, same stream queue as bridge chunks.
+        speakFinalText(context, id, text, localAudio, ts);
+    }
+
+    /** Final-text read-aloud when no bridge chunk
+     *  stream is live: sentence-split locally (bridge
+     *  chunks remain the primary path) and feed the
+     *  same ordered Irodori stream. */
+    private static void speakFinalText(Context context,
+            String id, String text, boolean local,
+            long ts) {
+        java.util.List<String> pieces =
+                splitSpoken(text);
+        for (int i = 0; i < pieces.size(); i++) {
+            try {
+                JSONObject chunk = new JSONObject()
+                        .put("id", id).put("idx", i)
+                        .put("text", pieces.get(i))
+                        .put("ts", ts > 0 ? ts
+                                : System.currentTimeMillis());
+                handleVoiceChunk(context, chunk, local,
+                        true);
+            } catch (Exception ignored) {
+                return;
+            }
         }
+        if (pieces.isEmpty()) interruptVoice();
+    }
+
+    /** Sentence pieces for final-text synthesis:
+     *  split on sentence ends, cap each piece so one
+     *  synthesis never runs away. */
+    static java.util.List<String> splitSpoken(
+            String text) {
+        java.util.List<String> out =
+                new java.util.ArrayList<>();
+        String rest = text == null ? "" : text.trim();
+        while (!rest.isEmpty()) {
+            int cut = -1;
+            for (int i = 0; i < rest.length()
+                    && i < 160; i++) {
+                char c = rest.charAt(i);
+                if (c == '。' || c == '！' || c == '？'
+                        || c == '\n') {
+                    cut = i + 1;
+                    break;
+                }
+            }
+            if (cut < 0) {
+                cut = Math.min(160, rest.length());
+            }
+            String piece = rest.substring(0, cut).trim();
+            if (!piece.isEmpty()) out.add(piece);
+            rest = rest.substring(cut).trim();
+        }
+        return out;
     }
 
     static boolean isAudioOnly(String raw) {
@@ -761,8 +788,8 @@ final class FelisInbox {
                 .trim();
     }
 
-    // Chibi-tts playback queue. Download (one retry) on
-    // the poll thread, play on the main Looper as
+    // Irodori playback queue. Synthesis runs on the
+    // voice executor, play on the main Looper as
     // USAGE_MEDIA speech with transient audio focus.
     // Latest wins (2026-12-25 user request): a new
     // message abandons the clip playing and anything
@@ -810,8 +837,8 @@ final class FelisInbox {
     // their play runnable reaches streamPending.
     private static final java.util.TreeSet<Integer>
             streamSeen = new java.util.TreeSet<>();
-    // On-device irodori synthesis + its chibi fallback
-    // download run here, never on the poll thread: one
+    // On-device irodori synthesis runs here, never on
+    // the poll thread: one
     // sentence at a time, in arrival order, so sentence
     // N+1 synthesizes while N plays (pipeline) and the
     // order queue below still decides playback.
@@ -912,95 +939,43 @@ final class FelisInbox {
         }
         long vseq = chunk.optLong("vseq", 0);
         long ts = chunk.optLong("ts", 0);
-        boolean hasAudio = chunk.optBoolean("audio", false)
-                || chunk.optInt("audio", 0) == 1;
-        // Irodori emotion prompt + engine/model present:
-        // synthesize on device off the poll thread, with
-        // the chibi WAV as fallback inside the task.
-        // No prompt / toggle off / model missing keeps
-        // the existing synchronous chibi path below.
+        // irodori-only-v1: on-device Irodori is the only
+        // voice route. A chunk without a bridge plan
+        // gets a calm plain prompt; toggle off / engine
+        // or model missing is a silent in-order skip,
+        // never another voice.
         IrodoriTts.Prompt prompt =
                 IrodoriTts.parsePrompt(chunk);
-        if (IrodoriTts.shouldSynthesize(prompt != null,
+        if (prompt == null) {
+            prompt = IrodoriTts.plainPrompt(text);
+        }
+        Context app = context.getApplicationContext();
+        if (prompt != null && IrodoriTts.shouldSynthesize(
                 IrodoriTts.enabled(context),
                 IrodoriTts.enginePresent(context),
                 IrodoriTts.modelReady(context))) {
-            Context app = context.getApplicationContext();
+            IrodoriTts.Prompt plan = prompt;
             irodoriExecutor.execute(() -> resolveIrodoriChunk(
-                    app, id, idx, gen, vseq, ts, hasAudio,
-                    localAudio, prompt));
-            return;
+                    app, id, idx, gen, vseq, ts, plan));
+        } else {
+            registerStreamPlay(app, id, idx, gen, vseq,
+                    null);
         }
-        byte[] wav = null;
-        if (hasAudio && vseq > 0) {
-            wav = downloadAudio(context, "/audio?voice="
-                    + vseq, "voice=" + vseq, localAudio);
-            // Retry only while still current and fresh:
-            // downloads block the poll thread, so a dead
-            // retry also delays realtime reception.
-            if (wav == null && gen == voiceGeneration
-                    && voiceFresh(ts,
-                            System.currentTimeMillis())) {
-                try { Thread.sleep(300); }
-                catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-                wav = downloadAudio(context, "/audio?voice="
-                        + vseq, "voice=" + vseq, localAudio);
-            }
-        }
-        // A download that dragged past the freshness
-        // window is discarded, not read late.
-        if (wav != null && !voiceFresh(ts,
-                System.currentTimeMillis())) {
-            wav = null;
-        }
-        Context app = context.getApplicationContext();
-        // WAV file written here (poll thread), not on the
-        // main Looper at clip start.
-        java.io.File file = wav == null ? null
-                : writeVoiceFile(app, wav);
-        registerStreamPlay(app, id, idx, gen, vseq, file);
     }
-
     /**
      * Irodori chunk resolution on the voice executor:
-     * on-device synthesis first, chibi WAV download on
-     * failure/timeout, silent skip when both fail or
-     * the sentence went stale meanwhile. Playback
-     * order/freshness/interrupt rules are the shared
-     * stream queue's, exactly as the chibi path.
+     * on-device synthesis only; failure/timeout/stale
+     * is a silent in-order skip (irodori-only-v1).
      */
     private static void resolveIrodoriChunk(Context app,
             String id, int idx, int gen, long vseq, long ts,
-            boolean hasAudio, boolean localAudio,
             IrodoriTts.Prompt prompt) {
         if (gen != voiceGeneration) return;  // superseded
         long deadline = ts + VOICE_FRESH_MS;
         java.io.File file =
                 IrodoriTts.synthesize(app, prompt, deadline);
-        if (file == null && gen == voiceGeneration
-                && hasAudio && vseq > 0
-                && voiceFresh(ts,
-                        System.currentTimeMillis())) {
-            byte[] wav = downloadAudio(app,
-                    "/audio?voice=" + vseq, "voice=" + vseq,
-                    localAudio);
-            if (wav == null && gen == voiceGeneration
-                    && voiceFresh(ts,
-                            System.currentTimeMillis())) {
-                try { Thread.sleep(300); }
-                catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-                wav = downloadAudio(app,
-                        "/audio?voice=" + vseq,
-                        "voice=" + vseq, localAudio);
-            }
-            if (wav != null) file = writeVoiceFile(app, wav);
-        }
-        // Synthesis/download that dragged past the
-        // freshness window is discarded, not read late.
+        // Synthesis that dragged past the freshness
+        // window is discarded, not read late.
         if (file != null && !voiceFresh(ts,
                 System.currentTimeMillis())) {
             file.delete();
@@ -1008,7 +983,6 @@ final class FelisInbox {
         }
         registerStreamPlay(app, id, idx, gen, vseq, file);
     }
-
     /** Put one resolved chunk (file, or null = silent
      *  skip) into the ordered stream queue. */
     private static void registerStreamPlay(Context app,
@@ -1023,7 +997,7 @@ final class FelisInbox {
             if (file != null) {
                 playVoiceNow(app, vseq, file, gen);
             } else {
-                // Synthesis/download failed (or went stale)
+                // Synthesis failed (or went stale)
                 // for this sentence: skip it silently, in
                 // order, and move on to the next chunk.
                 runNextVoice();
@@ -1093,8 +1067,7 @@ final class FelisInbox {
     private static boolean mergeStreamedVoice(
             String id, int voiceChunks) {
         synchronized (FelisInbox.class) {
-            if (!id.isEmpty() && id.equals(streamId)
-                    && streamNextIdx > 0) {
+            if (!id.isEmpty() && id.equals(streamId)) {
                 streamTotal = voiceChunks;
                 return true;
             }
@@ -1152,74 +1125,9 @@ final class FelisInbox {
         return gen;
     }
 
-    private static boolean playAudio(
-            Context context, long seq, boolean manual) {
-        return playAudio(context, seq, manual, false);
-    }
 
-    private static boolean playAudio(
-            Context context, long seq, boolean manual,
-            boolean localAudio) {
-        return playAudio(context, seq, manual, localAudio,
-                0);
-    }
 
-    private static boolean playAudio(
-            Context context, long seq, boolean manual,
-            boolean localAudio, long ts) {
-        // Stop the previous clip now, not after the
-        // download: the new message takes over at once.
-        int gen = interruptVoice();
-        byte[] wav = downloadAudio(context,
-                "/audio?seq=" + seq, "seq=" + seq,
-                localAudio);
-        if (wav == null && gen == voiceGeneration
-                && (manual || voiceFresh(ts,
-                        System.currentTimeMillis()))) {
-            // One retry for a transient fetch failure,
-            // only while current and still fresh.
-            try { Thread.sleep(500); }
-            catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            wav = downloadAudio(context,
-                    "/audio?seq=" + seq, "seq=" + seq,
-                    localAudio);
-        }
-        if (wav == null) {
-            // Stale: a newer message already took over.
-            return gen != voiceGeneration;
-        }
-        if (gen != voiceGeneration) return true;
-        if (!manual && !voiceFresh(ts,
-                System.currentTimeMillis())) {
-            return true;  // went stale while downloading
-        }
-        Context app = context.getApplicationContext();
-        java.io.File file = writeVoiceFile(app, wav);
-        if (file == null) return false;
-        MAIN.post(() -> enqueueVoice(
-                app, seq, file, gen, manual));
-        return true;
-    }
 
-    /** Unique temp WAV in cache (poll thread): seq-only
-     *  names collided across LAN/cloud namespaces, and
-     *  the old clip's cleanup could delete the new
-     *  clip's file. Null on IO failure = silent skip. */
-    private static java.io.File writeVoiceFile(
-            Context context, byte[] wav) {
-        try {
-            java.io.File file = java.io.File.createTempFile(
-                    "felis-voice-", ".wav",
-                    context.getCacheDir());
-            java.nio.file.Files.write(file.toPath(), wav);
-            return file;
-        } catch (Exception e) {
-            Log.w(TAG, "voice file write failed: " + e);
-            return null;
-        }
-    }
 
  
     /** Main thread only. */
@@ -1234,60 +1142,6 @@ final class FelisInbox {
         }
     }
 
-    private static byte[] downloadAudio(
-            Context context, String path, String label,
-            boolean localAudio) {
-        // local-inbox-env-v1: a LAN seq only exists on
-        // the bridge; never cross-fetch the cloud seq
-        // namespace (wrong clip). Missing LAN audio is
-        // silence for that clip, as a failed synth is.
-        if (localAudio) {
-            try {
-                byte[] wav = LocalDirect.request(context,
-                        "GET", "/v1/felis-inbox" + path,
-                        null, 8 * 1024 * 1024, 10000);
-                return isWav(wav) ? wav : null;
-            } catch (Exception e) {
-                Log.w(TAG, "voice download " + label
-                        + " local failed: " + e);
-                return null;
-            }
-        }
-        try {
-            String url = Routes.felisInboxUrl() + path;
-            HttpURLConnection conn = (HttpURLConnection)
-                    new URL(url).openConnection();
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", NewsStore.UA);
-            conn.setRequestProperty("Authorization",
-                    "Bearer " + Pairing.bearer(context));
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(10000);
-            int code = conn.getResponseCode();
-            if (code != 200) {
-                Log.w(TAG, "voice download " + label
-                        + " HTTP " + code);
-                conn.disconnect();
-                return null;
-            }
-            byte[] wav;
-            try (InputStream in = conn.getInputStream()) {
-                wav = NewsStore.readAll(in, 8 * 1024 * 1024);
-            } finally {
-                conn.disconnect();
-            }
-            if (!isWav(wav)) {
-                Log.w(TAG, "voice download " + label
-                        + " not WAV (" + wav.length + "B)");
-                return null;
-            }
-            return wav;
-        } catch (Exception e) {
-            Log.w(TAG, "voice download " + label
-                    + " failed: " + e);
-            return null;
-        }
-    }
 
     private static void enqueueVoice(Context context, long seq,
             java.io.File file, int gen, boolean manual) {
@@ -1457,81 +1311,44 @@ final class FelisInbox {
         }
     }
 
-    /** Settings voice test: when on-device Irodori
-     *  is available, synthesize the fixed test phrase
-     *  through the real emotion-prompt path and play
-     *  it (2026-12-31 report: the test only replayed
-     *  the last chibi clip and was silent when that
-     *  clip was gone, so Irodori was never tested).
-     *  Otherwise / on synthesis failure, replay the
-     *  most recent chibi clip as before. Every
-     *  failure records KEY_LAST_VOICE_ERROR so the
-     *  settings screen shows why instead of silence.
-     *  Manual playback bypasses the Wi-Fi/XXX gate. */
+    /** Settings voice test (irodori-only-v1):
+     *  synthesize a fixed sentence on device with
+     *  Irodori and play it. The old test replayed the
+     *  last stored clip, which silently did nothing
+     *  when no clip existed / it was stale / it lived
+     *  on the other route. Manual: bypasses the
+     *  Wi-Fi/XXX start gate like before; a missing
+     *  model records the reason in settings instead
+     *  of silence. */
     static void testVoice(Context context) {
         Context app = context.getApplicationContext();
-        new Thread(() -> {
-            if (IrodoriTts.available(app)) {
-                int gen = interruptVoice();
-                java.io.File file = IrodoriTts.synthesize(
-                        app, IrodoriTts.testPrompt(),
-                        System.currentTimeMillis()
-                                + 600_000L);
-                if (file != null
-                        && gen == voiceGeneration) {
-                    prefs(app).edit().remove(
-                            KEY_LAST_VOICE_ERROR).apply();
-                    MAIN.post(() -> enqueueVoice(
-                            app, 0, file, gen, true));
-                    return;
-                }
-                if (file != null) file.delete();
-                if (gen != voiceGeneration) return;
-                String error = IrodoriTts.lastErrorText(app);
+        int gen = interruptVoice();
+        irodoriExecutor.execute(() -> {
+            java.io.File file = IrodoriTts.synthesize(
+                    app, IrodoriTts.testPrompt(),
+                    System.currentTimeMillis()
+                            + 600_000L);
+            if (file == null) {
+                String error =
+                        IrodoriTts.lastErrorText(app);
                 prefs(app).edit().putString(
                         KEY_LAST_VOICE_ERROR,
                         "Irodoriテスト失敗: "
-                                + (error.isEmpty()
-                                        ? "不明" : error))
+                                + (!error.isEmpty() ? error
+                                        : IrodoriTts
+                                                .statusText(
+                                                        app)))
                         .apply();
-                // Fall through to the chibi replay.
+                Log.w(TAG, "voice test: no synthesis");
+                return;
             }
-            long seq = prefs(app).getLong(
-                    KEY_LAST_AUDIO_SEQ, 0);
-            if (seq <= 0) {
-                seq = prefs(app).getLong(KEY_LAST_SEQ, 0);
-            }
-            if (seq > 0) {
-                boolean played = playAudio(app, seq, true,
-                        prefs(app).getBoolean(
-                                KEY_LAST_AUDIO_LOCAL,
-                                false));
-                if (!played
-                        && prefs(app).getString(
-                                KEY_LAST_VOICE_ERROR, "")
-                                .isEmpty()) {
-                    prefs(app).edit().putString(
-                            KEY_LAST_VOICE_ERROR,
-                            "テスト音声を取得できなかったよ")
-                            .apply();
-                }
-            } else if (prefs(app).getString(
-                    KEY_LAST_VOICE_ERROR, "").isEmpty()) {
-                prefs(app).edit().putString(
-                        KEY_LAST_VOICE_ERROR,
-                        IrodoriTts.enabled(app)
-                                && !IrodoriTts.modelReady(app)
-                                ? "Irodoriモデル未取得で、"
-                                        + "再生できる音声も"
-                                        + "まだないよ"
-                                : "再生できる音声がまだないよ")
-                        .apply();
-            }
-        }, "felis-voice-test").start();
+            MAIN.post(() -> enqueueVoice(
+                    app, 0, file, gen, true));
+        });
     }
 
     /** Read-aloud attributes: USAGE_MEDIA speech, so
-     *  the chibi clip follows the device media volume
+     *  the Irodori clip follows the device media volume
      *  exactly
      *  (2026-12-25 user request). No notification/alarm
      *  reroute and no app-side volume override. */
@@ -1548,15 +1365,6 @@ final class FelisInbox {
                 KEY_LAST_VOICE_ERROR, "");
     }
 
-    /** RIFF/WAVE header check: an error body served with
-     *  HTTP 200 is rejected (silent skip), not played. */
-    static boolean isWav(byte[] bytes) {
-        return bytes != null && bytes.length > 44
-                && bytes[0] == 'R' && bytes[1] == 'I'
-                && bytes[2] == 'F' && bytes[3] == 'F'
-                && bytes[8] == 'W' && bytes[9] == 'A'
-                && bytes[10] == 'V' && bytes[11] == 'E';
-    }
 
  
  

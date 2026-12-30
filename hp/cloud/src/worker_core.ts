@@ -51,7 +51,7 @@ import {
 } from "./local_llm";
 import {
   readFelisAttachment, readFelisHistory, readFelisInbox,
-  readFelisInboxAudio, readFelisReplies,
+  readFelisReplies,
   receiveFelisAttachment, receiveFelisInbox, receiveFelisReply,
 } from "./felis_inbox";
 import { proxyRadarTile } from "./radar_tile";
@@ -442,18 +442,6 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
           url.searchParams.get("meta") === "1");
   }
 
-  if (path === "/v1/felis-inbox/audio") {
-    if (request.method !== "GET") {
-      return methodNotAllowed(["GET"]);
-    }
-    // local-inbox-env-v1: the tablet bridge mirrors the
-    // inbox to its LAN mailbox with the job token.
-    if (!authorizedAssetsWrite(request, env)
-        && !await authorizedAssetsRead(request, env)) {
-      return unauthorized();
-    }
-    return readFelisInboxAudio(request, env);
-  }
 
   if (path === "/v1/felis-inbox/attachment") {
     if (!["GET", "POST"].includes(request.method)) {

@@ -5585,13 +5585,11 @@ public class MainActivityLayoutTest {
                 != FelisInbox.SUMMARY_ID);
         assertTrue(MailNotifier.SUMMARY_ID
                 != FelisInbox.NOTIFICATION_ID);
-        byte[] wav = new byte[64];
-        System.arraycopy("RIFF".getBytes(), 0, wav, 0, 4);
-        System.arraycopy("WAVE".getBytes(), 0, wav, 8, 4);
-        assertTrue(FelisInbox.isWav(wav));
-        assertFalse(FelisInbox.isWav(
-                "{\"error\":1}".getBytes()));
-        assertFalse(FelisInbox.isWav(null));
+        // irodori-only-v1: final-text sentence split
+        // feeds on-device synthesis when chunks missed.
+        assertEquals(2, FelisInbox.splitSpoken(
+                "こんにちは。元気？").size());
+        assertEquals(0, FelisInbox.splitSpoken("  ").size());
         // Read-aloud follows device media volume:
         // USAGE_MEDIA speech for clip and TTS alike.
         assertEquals(android.media.AudioAttributes.USAGE_MEDIA,

@@ -103,18 +103,17 @@ describe("felis inbox", () => {
     expect(cont.messages.map(m => m.id)).toEqual(["old2"]);
   });
 
-  it("stores and serves synthesized audio", async () => {
+  it("ignores legacy audio_b64 (irodori-only)", async () => {
     const env = makeEnv();
     const wav = btoa("RIFF-fake-wav");
     await receiveFelisInbox(
       post({ id: "a1", text: "声", audio_b64: wav }), env);
     const all = await (await readFelisInbox(get(0), env))
       .json() as { messages: Array<{ audio?: boolean }> };
-    expect(all.messages[0]?.audio).toBe(true);
+    expect(all.messages[0]?.audio).toBeUndefined();
     const res = await readFelisInboxAudio(new Request(
       "https://example.test/v1/felis-inbox/audio?seq=1"), env);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toBe("audio/wav");
+    expect(res.status).toBe(404);
     const missing = await readFelisInboxAudio(new Request(
       "https://example.test/v1/felis-inbox/audio?seq=99"),
       env);
@@ -452,7 +451,7 @@ describe("felis inbox", () => {
     const env = makeEnv();
     await receiveFelisInbox(post(
       { id: "f1", text: "大好きだよ、ゆうき。" }), env);
-    // Her own chibi-tts clip rides audio_b64 (2026-12-26);
+    // Legacy audio_b64 is ignored (irodori-only-v1);
     // the app plays it behind Felis, never Felis-voiced.
     const wav = btoa("RIFF-sakura-voice");
     await receiveFelisInbox(post(
@@ -463,11 +462,11 @@ describe("felis inbox", () => {
       .json() as { messages: Array<{
         speaker?: string; audio?: boolean; seq: number }> };
     expect(inbox.messages[1]?.speaker).toBe("sakura");
-    expect(inbox.messages[1]?.audio).toBe(true);
+    expect(inbox.messages[1]?.audio).toBeUndefined();
     const audio = await readFelisInboxAudio(new Request(
       "https://example.test/v1/felis-inbox/audio?seq="
       + inbox.messages[1]!.seq), env);
-    expect(audio.status).toBe(200);
+    expect(audio.status).toBe(404);
     const history = await (await readFelisHistory(new Request(
       "https://example.test/v1/felis-inbox/history"), env))
       .json() as { messages: Array<
@@ -812,12 +811,12 @@ describe("felis inbox", () => {
       };
     expect(early.messages).toEqual([]);
     expect(early.voice.map(c => c.idx)).toEqual([0, 1]);
-    expect(early.voice[0]?.audio).toBe(true);
+    expect(early.voice[0]?.audio).toBeUndefined();
     expect(early.voiceSeq).toBe(2);
     const audio = await readFelisInboxAudio(new Request(
       "https://example.test/v1/felis-inbox/audio?voice=1"),
       env);
-    expect(audio.status).toBe(200);
+    expect(audio.status).toBe(404);
     // Old apps (no vafter) never see voice-only wakes.
     const legacy = await (await readFelisInbox(
       get(0), env)).json() as { voice: unknown[] };
@@ -958,7 +957,7 @@ describe("felis inbox", () => {
     expect(again.deduped).toBe(true);
   });
 
-  it("renotifies on continuation growth, pins audioSeq",
+  it("renotifies on continuation growth",
       async () => {
     // 2026-12-29 audit: text-only growth and ref-only
     // growth both re-notify; audio stays keyed by the
@@ -980,12 +979,12 @@ describe("felis inbox", () => {
     expect(all.messages).toHaveLength(1);
     expect(all.messages[0]?.renotify).toBe(true);
     expect(all.messages[0]?.seq).toBeGreaterThan(1);
-    expect(all.messages[0]?.audioSeq).toBe(1);
+    expect(all.messages[0]?.audioSeq).toBeUndefined();
     expect(all.messages[0]?.text).toContain("続きも");
     const audio = await readFelisInboxAudio(new Request(
       "https://example.test/v1/felis-inbox/audio?seq="
       + all.messages[0]?.audioSeq), env);
-    expect(audio.status).toBe(200);
+    expect(audio.status).toBe(404);
     // Ref-only continuation also renotifies.
     const before = all.messages[0]?.seq ?? 0;
     await receiveFelisInbox(post({

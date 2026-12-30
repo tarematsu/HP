@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config;
 
 /**
  * Irodori on-device synthesis: chunk prompt parsing
- * and the chibi-fallback decision. Engine/model
+ * and the irodori-only decision. Engine/model
  * presence is injected as booleans so the decision
  * table is tested without a 1.65 GB model or the
  * native engine; synthesis itself is device-only.
@@ -51,7 +51,7 @@ public class IrodoriTtsTest {
     }
 
     @Test
-    public void missingIrodoriFieldIsChibiPath()
+    public void missingIrodoriFieldNeedsPlainPrompt()
             throws Exception {
         assertNull(IrodoriTts.parsePrompt(chunk(
                 "{\"id\":\"m1\",\"idx\":0,"
@@ -71,7 +71,7 @@ public class IrodoriTtsTest {
         assertEquals("ただいま", prompt.taggedText);
         assertEquals("", prompt.styleCaption);
         assertEquals(1.0, prompt.speed, 0.001);
-        // No text anywhere: unusable, chibi path.
+        // No text anywhere: unusable, silent.
         assertNull(IrodoriTts.parsePrompt(chunk(
                 "{\"text\":\"\",\"irodori\":{}}")));
     }
@@ -110,20 +110,25 @@ public class IrodoriTtsTest {
     }
 
     @Test
-    public void fallbackDecisionTable() {
-        // Only prompt + toggle + engine + model
-        // synthesizes on device; every other
-        // combination is the chibi WAV path.
+    public void irodoriOnlyDecisionTable() {
+        // Only toggle + engine + model synthesizes on
+        // device; every other combination is silence
+        // (irodori-only-v1: no fallback voice).
         assertTrue(IrodoriTts.shouldSynthesize(
-                true, true, true, true));
+                true, true, true));
         assertFalse(IrodoriTts.shouldSynthesize(
-                false, true, true, true));
+                false, true, true));
         assertFalse(IrodoriTts.shouldSynthesize(
-                true, false, true, true));
+                true, false, true));
         assertFalse(IrodoriTts.shouldSynthesize(
-                true, true, false, true));
-        assertFalse(IrodoriTts.shouldSynthesize(
-                true, true, true, false));
+                true, true, false));
+        // A plan-less sentence still gets a calm
+        // Irodori prompt; empty text gets none.
+        assertNotNull(IrodoriTts.plainPrompt("こんにちは"));
+        assertEquals("calm",
+                IrodoriTts.plainPrompt("x").emotion);
+        assertNull(IrodoriTts.plainPrompt("  "));
+        assertNull(IrodoriTts.plainPrompt(null));
     }
 
     @Test
@@ -150,7 +155,7 @@ public class IrodoriTtsTest {
     public void defaultsOnAndModelMissingWithoutFile() {
         Context context = RuntimeEnvironment.getApplication();
         // Default ON, but no model in the test sandbox:
-        // unavailable, so chunks keep the chibi voice.
+        // unavailable, so read-aloud stays silent.
         assertTrue(IrodoriTts.enabled(context));
         assertFalse(IrodoriTts.modelReady(context));
         assertFalse(IrodoriTts.available(context));

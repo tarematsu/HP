@@ -15,11 +15,10 @@ import type { Env } from "./sources";
 //  GET  /v1/felis-inbox?after=<seq>  paired device;
 //    { seq, messages: [{ seq, id, text, ts, audio? }] }
 //    newer than `after` (all kept messages when omitted).
-//  POST may carry audio_b64: WAV synthesized by the bridge
-//  with the same chibi-tts voice as the tablet panel
-//  (2026-12-24 user request). Stored as its own R2 object;
-//  GET /v1/felis-inbox/audio?seq=<seq>  paired device
-//  returns it. Audio of pruned messages is deleted.
+//  irodori-only-v1 (2026-12-31 user request): voice is
+//  sentence text + Irodori emotion plan on voice chunks;
+//  the phone synthesizes on device. Any audio_b64 a legacy
+//  poster still sends is ignored and never stored/served.
 //
 // Reverse direction (2026-12-24 user request): the phone
 // replies from the notification's RemoteInput; the bridge
@@ -104,17 +103,13 @@ const CHAT_LOG_PREFIX = "chat-log/";
 // two latest long texts vanished from the kurashi tab).
 const MAX_TEXT_CHARS = 20000;
 const MAX_ID_CHARS = 128;
-const MAX_AUDIO_B64_CHARS = 6_000_000;
 // Streaming voice chunks (2026-12-25 user request): the
-// bridge synthesizes each completed sentence while the
-// reply is still generating and posts it as its own small
-// chunk, so the phone starts speaking early and merges
-// into the final text without re-reading it. One chunk is
-// one sentence: small audio, never the multi-MB post that
-// once killed a long reply.
+// bridge posts each completed sentence (text + Irodori
+// plan) while the reply is still generating, so the phone
+// starts speaking early and merges into the final text
+// without re-reading it. One chunk is one sentence.
 const MAX_VOICE_CHUNKS = 200;
 const MAX_VOICE_CHUNK_TEXT_CHARS = 500;
-const MAX_VOICE_AUDIO_B64_CHARS = 1_500_000;
 const MAX_ATTACHMENT_B64_CHARS = 36_000_000; // ~27MB raw
 const MAX_ATTACHMENTS = 100;
 const MAX_ATTACHMENT_TOTAL_BYTES = 200_000_000;
@@ -124,14 +119,10 @@ export interface FelisInboxMessage {
   id: string;
   text: string;
   ts: number;
-  audio?: boolean;
   // Streaming voice: total sentence chunks the bridge
-  // posted for this message (0/absent = whole-clip path).
+  // posted for this message (0/absent = final-text path).
   voiceChunks?: number;
   renotify?: boolean;
-  // Seq the audio object is keyed by; renotify moves
-  // seq, the stored clip does not move with it.
-  audioSeq?: number;
   // Speaker split (2026-12-26 user request): Sakura's
   // tsukkomi rides the same inbox with speaker "sakura";
   // absent = Felis. History maps it to role "sakura" so
@@ -453,14 +444,13 @@ async function persistState(
     state = fresh.state;
     etag = fresh.etag;
     exists = fresh.exists;
-    const prevSeq = changed.seq;
     const target = state.messages.find(
       m => m.id === changed.id);
     if (target) {
       target.text = changed.text.length > target.text.length
         ? mergeAttachmentRefs(changed.text, target.text)
         : mergeAttachmentRefs(target.text, changed.text);
-      for (const field of ["audio", "voiceChunks",
+      for (const field of ["voiceChunks",
           "speaker", "origin", "mode", "claimedBy",
           "claimTs"] as const) {
         if (changed[field] !== undefined) {
@@ -481,20 +471,6 @@ async function persistState(
       state.messages.push({ ...changed });
       state.messages = state.messages
         .slice(-MAX_MESSAGES);
-    }
-    if (changed.audio && changed.seq !== prevSeq) {
-      // Whole-clip audio is keyed by seq; follow the
-      // reassignment so the clip is not orphaned.
-      try {
-        const clip = await env.DATA_BUCKET.get(
-          `felis-inbox/audio/${prevSeq}.wav`);
-        if (clip) {
-          await env.DATA_BUCKET.put(
-            `felis-inbox/audio/${changed.seq}.wav`,
-            clip.body,
-            { httpMetadata: { contentType: "audio/wav" } });
-        }
-      } catch { /* text record stands without clip */ }
     }
   }
   throw new Error("felis-inbox state conflict");
@@ -539,8 +515,8 @@ function mergeAttachmentRefs(base: string,
 // tablet bridge derives a per-sentence Irodori-TTS
 // delivery plan from the main-chat text it already
 // receives and rides it on the voice chunk; the phone
-// synthesizes with Irodori when it can and falls back
-// to the chibi audio on the chunk when it cannot.
+// synthesizes with Irodori on device or stays silent
+// (irodori-only-v1).
 // Delivery metadata only: never shown in notifications
 // or UI. Validated here (fixed 14-label allowlist,
 // string caps, numeric ranges) so a bad plan can never
@@ -596,7 +572,7 @@ function sanitizeIrodoriPlan(
 
 interface FelisVoiceChunk {
   vseq: number; id: string; idx: number;
-  text: string; ts: number; audio?: boolean;
+  text: string; ts: number;
   irodori?: FelisIrodoriPlan;
 }
 
@@ -624,9 +600,13 @@ async function loadVoiceState(
         // is stripped, the chunk itself stays.
         .map(c => {
           const irodori = sanitizeIrodoriPlan(c.irodori);
-          if (irodori) return { ...c, irodori };
-          const { irodori: _dropped, ...rest } = c;
-          return rest;
+          // irodori-only-v1: legacy stored-clip flag
+          // never reaches the phone again.
+          const { audio: _legacyAudio, ...rest } =
+            c as typeof c & { audio?: boolean };
+          if (irodori) return { ...rest, irodori };
+          const { irodori: _dropped, ...plain } = rest;
+          return plain;
         })
       : [];
     return {
@@ -638,15 +618,6 @@ async function loadVoiceState(
   }
 }
 
-async function voiceAudioKey(
-  id: string, idx: number,
-): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256", new TextEncoder().encode(id));
-  const hex = [...new Uint8Array(digest)]
-    .map(b => b.toString(16).padStart(2, "0")).join("");
-  return `felis-inbox/voice/${hex}-${idx}.wav`;
-}
 
 interface FelisPartial {
   id: string; text: string; ts: number; rev: number;
@@ -825,9 +796,6 @@ export async function receiveFelisInbox(
     if (!env.DATA_BUCKET) {
       return json({ error: "no bucket" }, { status: 503 });
     }
-    const chunkAudioB64 = typeof body.audio_b64 === "string"
-      && body.audio_b64.length <= MAX_VOICE_AUDIO_B64_CHARS
-      ? body.audio_b64 : "";
     const voice = await loadVoiceState(env);
     // irodori-emotion-v1: validated plan rides the
     // chunk and returns on the poll (voice: chunks);
@@ -851,26 +819,10 @@ export async function receiveFelisInbox(
     voice.seq += 1;
     const chunk: FelisVoiceChunk = {
       vseq: voice.seq, id, idx, text, ts,
-      ...(chunkAudioB64 ? { audio: true } : {}),
       ...(irodori ? { irodori } : {}),
     };
     voice.chunks.push(chunk);
-    const prunedChunks = voice.chunks.slice(
-      0, -MAX_VOICE_CHUNKS);
     voice.chunks = voice.chunks.slice(-MAX_VOICE_CHUNKS);
-    if (chunkAudioB64) {
-      await env.DATA_BUCKET.put(
-        await voiceAudioKey(id, idx),
-        decodeBase64(chunkAudioB64),
-        { httpMetadata: { contentType: "audio/wav" } });
-    }
-    for (const old of prunedChunks) {
-      if (old.audio) {
-        await env.DATA_BUCKET.delete(
-          await voiceAudioKey(old.id, old.idx))
-          .catch(() => {});
-      }
-    }
     await env.DATA_BUCKET.put(VOICE_KEY,
       JSON.stringify(voice), {
         httpMetadata: { contentType: "application/json" },
@@ -933,9 +885,6 @@ export async function receiveFelisInbox(
     && body.voice_chunks > 0
     && body.voice_chunks <= MAX_VOICE_CHUNKS
     ? body.voice_chunks : 0;
-  const audioB64 = typeof body.audio_b64 === "string"
-    && body.audio_b64.length <= MAX_AUDIO_B64_CHARS
-    ? body.audio_b64 : "";
   const existing = state.messages.find(m => m.id === id);
   if (existing) {
     // Union attachment refs both ways: the longer copy
@@ -964,9 +913,6 @@ export async function receiveFelisInbox(
     // partial segment in the shade. Fresh seq + renotify;
     // the app re-posts without re-reading only when it
     // actually delivered this id before.
-    if (existing.audio && !existing.audioSeq) {
-      existing.audioSeq = existing.seq;
-    }
     existing.text = mergedText;
     // notif-fresh-drop-v1: continuation carries the
     // latest segment's ts, not the first segment's,
@@ -976,20 +922,10 @@ export async function receiveFelisInbox(
     existing.seq = state.seq;
     existing.renotify = true;
     state.messages.sort((a, b) => a.seq - b.seq);
-    if (audioB64) {
-      existing.audio = true;
-      existing.audioSeq = existing.seq;
-    }
     if (voiceChunks) existing.voiceChunks = voiceChunks;
     if (speaker) existing.speaker = speaker;
     state.seq += 1;
     if (env.DATA_BUCKET) {
-      if (audioB64) {
-        const bytes = decodeBase64(audioB64);
-        await env.DATA_BUCKET.put(
-          audioKey(existing.seq), bytes,
-          { httpMetadata: { contentType: "audio/wav" } });
-      }
       // Store the final BEFORE clearing the partial: a
       // history poll landing between the two writes must
       // see the final (history merge suppresses the
@@ -1006,28 +942,11 @@ export async function receiveFelisInbox(
   state.seq += 1;
   const message: FelisInboxMessage = {
     seq: state.seq, id, text, ts,
-    ...(audioB64
-      ? { audio: true, audioSeq: state.seq } : {}),
     ...(voiceChunks ? { voiceChunks } : {}),
     ...(speaker ? { speaker } : {}),
   };
   state.messages.push(message);
-  const pruned = state.messages.slice(0, -MAX_MESSAGES);
   state.messages = state.messages.slice(-MAX_MESSAGES);
-  if (env.DATA_BUCKET && audioB64) {
-    const bytes = decodeBase64(audioB64);
-    await env.DATA_BUCKET.put(
-      audioKey(message.seq), bytes,
-      { httpMetadata: { contentType: "audio/wav" } });
-  }
-  if (env.DATA_BUCKET) {
-    for (const old of pruned) {
-      if (old.audio) {
-        await env.DATA_BUCKET.delete(
-          audioKey(old.audioSeq ?? old.seq));
-      }
-    }
-  }
   if (env.DATA_BUCKET) {
     // Final first, partial clear second (see above): no
     // history snapshot may contain neither copy.
@@ -1096,16 +1015,10 @@ export async function readFelisInbox(
   }
 }
 
-const audioKey = (seq: number) =>
-  `felis-inbox/audio/${seq}.wav`;
-
-/** Decode base64 without a per-character callback:
- *  Uint8Array.from(binary, c => c.charCodeAt(0)) over a
- *  multi-MB WAV exceeded the Worker CPU limit, so the
- *  whole inbox post (long text included) failed and the
- *  message vanished once its partial expired
- *  (2026-12-25 report). Chunked atob + a plain loop is
- *  far cheaper. */
+/** Decode base64 (attachments; voice clips deleted
+ *  in irodori-only-v1). Chunked atob + plain loop: a
+ *  per-character callback over multi-MB data exceeded
+ *  the Worker CPU limit (2026-12-25). */
 function decodeBase64(b64: string): Uint8Array {
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);
@@ -1115,40 +1028,14 @@ function decodeBase64(b64: string): Uint8Array {
   return bytes;
 }
 
+/** irodori-only-v1: stored voice clips are deleted;
+ *  this endpoint always 404s so a legacy client can
+ *  never resurrect the old route. */
 export async function readFelisInboxAudio(
-  request: Request, env: Env,
+  _request: Request, _env: Env,
 ): Promise<Response> {
-  const params = new URL(request.url).searchParams;
-  const vseq = Number(params.get("voice") ?? "0");
-  if (env.DATA_BUCKET && Number.isInteger(vseq)
-      && vseq > 0) {
-    const voice = await loadVoiceState(env);
-    const chunk = voice.chunks.find(c => c.vseq === vseq);
-    if (!chunk || !chunk.audio) {
-      return json({ error: "not found" }, { status: 404 });
-    }
-    const object = await env.DATA_BUCKET.get(
-      await voiceAudioKey(chunk.id, chunk.idx));
-    if (!object) {
-      return json({ error: "not found" }, { status: 404 });
-    }
-    return new Response(object.body, {
-      headers: { "Content-Type": "audio/wav" },
-    });
-  }
-  const seq = Number(params.get("seq") ?? "0");
-  if (!env.DATA_BUCKET || !Number.isInteger(seq) || seq <= 0) {
-    return json({ error: "not found" }, { status: 404 });
-  }
-  const object = await env.DATA_BUCKET.get(audioKey(seq));
-  if (!object) {
-    return json({ error: "not found" }, { status: 404 });
-  }
-  return new Response(object.body, {
-    headers: { "Content-Type": "audio/wav" },
-  });
+  return json({ error: "not found" }, { status: 404 });
 }
-
 export async function receiveFelisReply(
   request: Request, env: Env,
   options: { jobToken?: boolean } = {},

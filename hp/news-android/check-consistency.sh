@@ -46,9 +46,15 @@ check "no voice setVolume" "\.setVolume(" FelisInbox.java absent
 # Latest-wins voice (2026-12-25): new message abandons
 # the playing clip instead of queueing behind it.
 check "voice interrupt" "interruptVoice" FelisInbox.java present
-# Chibi-tts only (2026-12-26 user request): no platform
-# TTS fallback anywhere in read-aloud; missing/failed
-# audio is a silent skip, streaming chunks included.
+# Irodori only (2026-12-31 user request, irodori-only-v1):
+# no platform TTS and no stored-clip voice route anywhere
+# in read-aloud; missing/failed synthesis is a silent skip,
+# streaming chunks included. These gates keep a parallel
+# publish from resurrecting the deleted route.
+check "irodori-only no clip download" "downloadAudio" FelisInbox.java absent
+check "irodori-only no clip play" "playAudio" FelisInbox.java absent
+check "irodori-only no audio_b64" "audio_b64" FelisInbox.java absent
+check "irodori-only plain prompt" "plainPrompt" IrodoriTts.java present
 check "no platform tts import" "android.speech.tts" FelisInbox.java absent
 check "no platform tts class" "TextToSpeech" FelisInbox.java absent
 check "no platform tts queue" "QUEUE_FLUSH|QUEUE_ADD" FelisInbox.java absent

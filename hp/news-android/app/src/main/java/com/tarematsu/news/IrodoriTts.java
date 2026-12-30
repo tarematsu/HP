@@ -53,9 +53,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * to produce one, and the reference WAV (1.3 MB) is
  * small enough to ship.
  *
- * Every failure returns null and the caller falls
- * back to the chibi-tts WAV; Android TTS is never
- * used. The model URL never reaches UI or logs.
+ * Every failure returns null and the caller stays
+ * silent (irodori-only-v1); no other TTS is used.
+ * The model URL never reaches UI or logs.
  */
 final class IrodoriTts {
     private static final String TAG = "IrodoriTts";
@@ -139,7 +139,7 @@ final class IrodoriTts {
      * Parse the chunk's "irodori" object
      * {emotion,intensity,style_caption,tagged_text,
      * speed_delta}. Null when absent/unusable, which
-     * means "chibi path" for the caller. tagged_text
+     * means the caller builds a plainPrompt. tagged_text
      * falls back to the chunk's plain text; the style
      * caption is optional (emotion already rides in
      * the tagged text).
@@ -171,16 +171,28 @@ final class IrodoriTts {
     }
 
     /**
-     * Pure fallback decision, unit-tested: synthesize
-     * on device only when a prompt arrived, the
-     * toggle is on, and engine + model are present.
-     * Anything else is the chibi WAV path.
+     * Pure decision, unit-tested: synthesize on device
+     * only when the toggle is on and engine + model are
+     * present. Anything else is silence (irodori-only-v1:
+     * there is no other voice route).
      */
-    static boolean shouldSynthesize(boolean hasPrompt,
-            boolean enabled, boolean enginePresent,
-            boolean modelReady) {
-        return hasPrompt && enabled && enginePresent
-                && modelReady;
+    static boolean shouldSynthesize(boolean enabled,
+            boolean enginePresent, boolean modelReady) {
+        return enabled && enginePresent && modelReady;
+    }
+
+    /** Prompt for a sentence that arrived without a
+     *  bridge plan (legacy chunk / voice test): calm
+     *  delivery, still Irodori. Null on empty text. */
+    static Prompt plainPrompt(String text) {
+        String tagged = text == null ? "" : text.trim();
+        if (tagged.isEmpty()) return null;
+        if (tagged.length() > MAX_TEXT_CHARS) {
+            tagged = tagged.substring(0, MAX_TEXT_CHARS);
+        }
+        return new Prompt(tagged,
+                "落ち着いた温かい声で、自然に話す。",
+                1.0, "calm", 0.3);
     }
 
     static int progressPercent(long done, long total) {
@@ -191,7 +203,7 @@ final class IrodoriTts {
     /** Fixed phrase for the settings voice test, so
      *  the test exercises the real emotion-prompt
      *  synthesis path instead of replaying an old
-     *  chibi clip (2026-12-31 silent-test report). */
+     *  Irodori clip (2026-12-31 silent-test report). */
     static Prompt testPrompt() {
         return new Prompt(
                 "[soft, affectionate]こんにちは、ゆうき。"
@@ -271,7 +283,7 @@ final class IrodoriTts {
     /** Cheap gate for the chunk path; no IO beyond
      *  two stat calls, safe on the poll thread. */
     static boolean available(Context context) {
-        return shouldSynthesize(true, enabled(context),
+        return shouldSynthesize(enabled(context),
                 enginePresent(context), modelReady(context));
     }
 
@@ -782,7 +794,7 @@ final class IrodoriTts {
      * Blocks the caller (the dedicated voice executor,
      * never the poll or main thread); at most one
      * synthesis runs at a time. Null on any failure /
-     * timeout / abandon, meaning chibi fallback. The
+     * timeout / abandon, meaning silent skip. The
      * deadline caps worker start + synthesis together
      * so a stale sentence is never rendered late; on
      * timeout the worker is destroyed because the

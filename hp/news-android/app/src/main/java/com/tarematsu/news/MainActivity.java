@@ -2935,14 +2935,14 @@ public class MainActivity extends Activity {
             refreshVoice.run();
         });
         panel.addView(voice);
-        // Voice test: replay the latest chibi-tts clip so
-        // a silent phone is diagnosable from settings
-        // (2026-12-25 voice-gone report).
+        // Voice test: synthesize a fixed sentence with
+        // on-device Irodori (irodori-only-v1) so a silent
+        // phone is diagnosable from settings.
         TextView voiceTest = tv("読み上げテスト", 14, BLUE, false);
         voiceTest.setPadding(0, dp(6), 0, 0);
         voiceTest.setOnClickListener(v -> {
             // Say which voice the test will use, so a
-            // silent / chibi test is diagnosable
+            // silent / Irodori test is diagnosable
             // (2026-12-31 Irodori silent-test report).
             String message;
             if (!FelisInbox.voiceEnabled(this)) {
@@ -2963,8 +2963,8 @@ public class MainActivity extends Activity {
         });
         panel.addView(voiceTest);
         // Irodori on-device synthesis (2026-12-31):
-        // toggle (default ON; without the model the
-        // chibi voice keeps speaking), model state,
+        // toggle (default ON; without the model read-
+        // aloud is silent, irodori-only-v1), model state,
         // and the Wi-Fi-only one-time model fetch.
         // The model source is never shown.
         TextView irodoriToggle = tv("", 14, BLUE, false);
