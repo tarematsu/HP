@@ -276,7 +276,7 @@ function drawRoomChart(canvas, points, now = Date.now()) {
   const height = canvas.height = canvas.clientHeight * 2;
   ctx.clearRect(0, 0, width, height);
   if (points.length < 2) return;
-  const left = 70, right = width - 88, top = 10, bottom = height - 42;
+  const left = 84, right = width - 104, top = 12, bottom = height - 50;
   const start = now - 72 * 60 * 60_000;
   const x = (t) => left + ((t - start) / (72 * 60 * 60_000)) * (right - left);
   const scales = {
@@ -290,7 +290,7 @@ function drawRoomChart(canvas, points, now = Date.now()) {
       * (bottom - top);
   };
   // Gridlines + Y numbers (temperature left, CO2 right).
-  ctx.font = '26px system-ui, sans-serif';
+  ctx.font = '42px system-ui, sans-serif'; /* panel-readable-v1 */
   for (let i = 0; i <= 4; i += 1) {
     const gy = top + (bottom - top) * i / 4;
     ctx.strokeStyle = 'rgb(38 48 60 / .16)';
@@ -301,13 +301,13 @@ function drawRoomChart(canvas, points, now = Date.now()) {
       const v = scales.temperature.max
         - (scales.temperature.max - scales.temperature.min) * i / 4;
       ctx.fillStyle = '#c96a12'; ctx.textAlign = 'right';
-      ctx.fillText(v.toFixed(0), left - 8, gy + 8);
+      ctx.fillText(v.toFixed(0), left - 10, gy + 11);
     }
     if (scales.co2) {
       const v = scales.co2.max
         - (scales.co2.max - scales.co2.min) * i / 4;
       ctx.fillStyle = '#0e7ea8'; ctx.textAlign = 'left';
-      ctx.fillText(String(Math.round(v)), right + 8, gy + 8);
+      ctx.fillText(String(Math.round(v)), right + 10, gy + 11);
     }
   }
   // X numbers every 24h: date + hour, vertical gridlines.
@@ -322,12 +322,12 @@ function drawRoomChart(canvas, points, now = Date.now()) {
     const label = i === 3 ? '現在'
       : `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}時`;
     ctx.textAlign = i === 0 ? 'left' : i === 3 ? 'right' : 'center';
-    ctx.fillText(label, gx, height - 10);
+    ctx.fillText(label, gx, height - 12);
   }
   for (const series of ROOM_SERIES) {
     if (!scales[series.key]) continue;
     ctx.strokeStyle = series.color;
-    ctx.lineWidth = series.key === 'temperature' ? 5 : 4;
+    ctx.lineWidth = series.key === 'temperature' ? 7 : 5.5;
     ctx.beginPath();
     let started = false;
     let lastT = null;
@@ -442,21 +442,21 @@ function drawProfile(canvas, profile) {
   if (!values.length) return;
   const max = Math.max(...values) * 1.1;
   const slot = width / Math.max(1, profile.length);
-  const barWidth = Math.min(64, slot / 2.6);
+  const barWidth = Math.min(80, slot / 2.3);
   profile.forEach((point, index) => {
-    const base = height - 34;
+    const base = height - 44;
     const draw = (value, offset, color) => {
       if (value === null) return;
-      const h = (value / max) * (height - 52);
+      const h = (value / max) * (height - 62);
       ctx.fillStyle = color;
       ctx.fillRect(index * slot + slot / 2 + offset, base - h, barWidth, h);
     };
     draw(point.previous, -barWidth - 3, '#93a3b5');
     draw(point.current, 3, '#0e8ab5');
     ctx.fillStyle = '#5a6d82';
-    ctx.font = '34px system-ui, sans-serif';
+    ctx.font = '42px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(point.day, index * slot + slot / 2, height - 6);
+    ctx.fillText(point.day, index * slot + slot / 2, height - 8);
   });
 }
 

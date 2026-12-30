@@ -101,7 +101,7 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   assert.match(css, /grid-template-columns: repeat\(4, var\(--card-w\)\);/);
   assert.match(css, /grid-template-rows: 1fr var\(--card-h\);/);
   // panel-compact-v1: shorter cards, 12 weather hours (6x2).
-  assert.match(css, /--card-h: 16\.8rem;/);
+  assert.match(css, /--card-h: 18\.6rem;/); // panel-readable-v1
   assert.match(css, /grid-template-columns: repeat\(6, 1fr\);/);
   // panel-simplify-v1: main chat, token graph, Felis figure gone.
   for (const gone of ['mainChatCard', 'tokenCard', 'id="felis"',
@@ -109,7 +109,7 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
     assert.doesNotMatch(html, new RegExp(gone), gone);
   }
   assert.doesNotMatch(css, /#mainChatCard|#tokenCard|#felis \{/);
-  assert.match(css, /--card-w: 22rem;/);
+  assert.match(css, /--card-w: 22\.2rem;/);
   assert.doesNotMatch(html, /chatNamePlate/);
   assert.doesNotMatch(css, /\.chatNamePlate \{/);
   assert.doesNotMatch(html, /id="chatCard"/);

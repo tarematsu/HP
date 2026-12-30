@@ -27,8 +27,8 @@
   /* Common card size (2026-12-24): every info card
      matches the room/CO2 card, which was 22rem wide
      (right column cap) by one grid row tall. */
-  --card-w: 22rem;
-  --card-h: 16.8rem; /* panel-compact-v1 */
+  --card-w: 22.2rem;
+  --card-h: 18.6rem; /* panel-readable-v1 */
   /* Dialogue bar height: two lines at 1.28rem/1.65 plus
      its vertical padding and border; #panel reserves
      this much room at the bottom for the fixed bar. */
@@ -404,7 +404,7 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   box-shadow: var(--glass-shadow);
 }
 .card h2 {
-  margin: 0 0 .4rem; font-size: .95rem; color: var(--muted);
+  margin: 0 0 .45rem; font-size: 1.15rem; color: var(--muted);
   font-weight: 700; letter-spacing: .2em;
   display: flex; align-items: center; gap: .55rem;
 }
@@ -434,20 +434,20 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   border: 1px solid rgb(38 48 60 / .12);
   font-variant-numeric: tabular-nums;
 }
-.hour .h { color: var(--muted); font-size: .95rem; font-weight: 600; }
-.hour .sym { font-size: 1.45rem; line-height: 1.1; }
-.hour .temp { font-size: 1.3rem; font-weight: 700; }
-.hour .pop { color: var(--accent); font-size: .92rem; min-height: 1em; }
+.hour .h { color: var(--muted); font-size: 1.15rem; font-weight: 600; }
+.hour .sym { font-size: 1.85rem; line-height: 1.1; }
+.hour .temp { font-size: 1.65rem; font-weight: 700; }
+.hour .pop { color: var(--accent); font-size: 1.1rem; min-height: 1em; }
 .big {
-  font-size: 2.1rem; font-weight: 680; line-height: 1.02;
+  font-size: 2.6rem; font-weight: 680; line-height: 1.02;
   font-variant-numeric: tabular-nums; letter-spacing: -.02em;
 }
-.big small { font-size: .95rem; color: var(--muted); font-weight: 600; }
-.sub { color: var(--muted); font-size: 1.08rem; margin-top: .45rem; font-variant-numeric: tabular-nums; }
+.big small { font-size: 1.15rem; color: var(--muted); font-weight: 600; }
+.sub { color: var(--muted); font-size: 1.25rem; margin-top: .45rem; font-variant-numeric: tabular-nums; }
 .chart { flex: 1; min-height: 0; width: 100%; margin-top: .3rem; }
 .roomLegend {
   display: flex; gap: .55rem; flex-wrap: nowrap;
-  margin-top: .25rem; font-size: .95rem; font-weight: 600;
+  margin-top: .25rem; font-size: 1.05rem; font-weight: 600;
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .roomLegendItem { display: inline-flex; align-items: center; gap: .35rem; }
@@ -464,14 +464,14 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   background: rgb(var(--panel-tint-deep) / .42);
   border: 1px solid rgb(38 48 60 / .12);
 }
-.energySummary .label { color: var(--muted); font-size: .95rem; font-weight: 600; }
+.energySummary .label { color: var(--muted); font-size: 1.1rem; font-weight: 600; }
 .energySummary .value {
-  font-size: 1.2rem; font-weight: 680; letter-spacing: -.01em; line-height: 1.25;
+  font-size: 1.5rem; font-weight: 680; letter-spacing: -.01em; line-height: 1.25;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.energySummary .cost { color: var(--warm); font-size: .95rem; font-weight: 650; font-variant-numeric: tabular-nums; }
-#energyCard .sub { margin-top: .4rem; font-size: 1rem; }
+.energySummary .cost { color: var(--warm); font-size: 1.1rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+#energyCard .sub { margin-top: .4rem; font-size: 1.15rem; }
 /* The energy card spans both rows; cap the bar chart so
    it does not stretch into a tower, and pin it low. */
 #energyCard .chart { flex: 1; min-height: 0; margin-top: .25rem; }
@@ -504,10 +504,10 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
 #roomCard .big { display: inline-block; vertical-align: baseline; }
 #roomCard .roomLegend {
   display: inline-flex; margin: 0 0 0 .7rem; gap: .45rem;
-  font-size: .88rem; vertical-align: baseline;
+  font-size: 1.05rem; vertical-align: baseline;
 }
 .energySummary > div {
   display: flex; flex-wrap: wrap; align-items: baseline;
   column-gap: .45rem; row-gap: 0;
 }
-.plugs { white-space: nowrap; overflow: hidden; font-size: .76rem; letter-spacing: -.03em; padding-right: 0; } /* panel-compact-v3 */
+.plugs { white-space: nowrap; overflow: hidden; font-size: .88rem; letter-spacing: -.03em; padding-right: 0; } /* panel-readable-v1 */
