@@ -28,7 +28,7 @@
      matches the room/CO2 card, which was 22rem wide
      (right column cap) by one grid row tall. */
   --card-w: 22rem;
-  --card-h: 20.3rem;
+  --card-h: 15.6rem; /* panel-compact-v1 */
   /* Dialogue bar height: two lines at 1.28rem/1.65 plus
      its vertical padding and border; #panel reserves
      this much room at the bottom for the fixed bar. */
@@ -398,13 +398,13 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   background: var(--glass);
   border: 1px solid var(--line);
   border-radius: 1.75rem;
-  padding: 1.05rem 1.25rem 1.1rem;
+  padding: .75rem 1rem .8rem;
   min-height: 0;
   overflow: hidden;
   box-shadow: var(--glass-shadow);
 }
 .card h2 {
-  margin: 0 0 .8rem; font-size: 1rem; color: var(--muted);
+  margin: 0 0 .4rem; font-size: .95rem; color: var(--muted);
   font-weight: 700; letter-spacing: .2em;
   display: flex; align-items: center; gap: .55rem;
 }
@@ -423,8 +423,8 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
    vertical list with scrollbars (the pre-2026-12-22 bug). */
 .hours {
   flex: 1; min-height: 0;
-  display: grid; grid-template-columns: repeat(4, 1fr);
-  gap: .45rem; align-content: stretch;
+  display: grid; grid-template-columns: repeat(6, 1fr);
+  gap: .4rem; align-content: stretch;
 }
 .hour {
   display: flex; flex-direction: column; align-items: center;
@@ -435,19 +435,19 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   font-variant-numeric: tabular-nums;
 }
 .hour .h { color: var(--muted); font-size: .95rem; font-weight: 600; }
-.hour .sym { font-size: 1.3rem; line-height: 1.1; }
-.hour .temp { font-size: 1.22rem; font-weight: 700; }
+.hour .sym { font-size: 1.45rem; line-height: 1.1; }
+.hour .temp { font-size: 1.3rem; font-weight: 700; }
 .hour .pop { color: var(--accent); font-size: .92rem; min-height: 1em; }
 .big {
-  font-size: 3.1rem; font-weight: 680; line-height: 1.02;
+  font-size: 2.1rem; font-weight: 680; line-height: 1.02;
   font-variant-numeric: tabular-nums; letter-spacing: -.02em;
 }
-.big small { font-size: 1.05rem; color: var(--muted); font-weight: 600; }
+.big small { font-size: .95rem; color: var(--muted); font-weight: 600; }
 .sub { color: var(--muted); font-size: 1.08rem; margin-top: .45rem; font-variant-numeric: tabular-nums; }
-.chart { flex: 1; min-height: 0; width: 100%; margin-top: .6rem; }
+.chart { flex: 1; min-height: 0; width: 100%; margin-top: .3rem; }
 .roomLegend {
   display: flex; gap: .55rem; flex-wrap: nowrap;
-  margin-top: .45rem; font-size: .92rem; font-weight: 600;
+  margin-top: .25rem; font-size: .95rem; font-weight: 600;
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .roomLegendItem { display: inline-flex; align-items: center; gap: .35rem; }
@@ -455,27 +455,27 @@ body:has(#felis.mode3d) #outfitBar { display: none; }
   width: .55rem; height: .55rem; border-radius: 50%;
   display: inline-block;
 }
-.roomChart { margin-top: .35rem; }
+.roomChart { margin-top: .2rem; }
 .energySummary {
   display: grid; grid-template-columns: 1fr 1fr; gap: .55rem;
 }
 .energySummary > div {
-  padding: .7rem .8rem; border-radius: 1.15rem;
+  padding: .45rem .7rem; border-radius: 1rem;
   background: rgb(var(--panel-tint-deep) / .42);
   border: 1px solid rgb(38 48 60 / .12);
 }
-.energySummary .label { color: var(--muted); font-size: 1.02rem; font-weight: 600; }
+.energySummary .label { color: var(--muted); font-size: .95rem; font-weight: 600; }
 .energySummary .value {
-  font-size: 1.3rem; font-weight: 680; letter-spacing: -.01em; line-height: 1.25;
+  font-size: 1.2rem; font-weight: 680; letter-spacing: -.01em; line-height: 1.25;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.energySummary .cost { color: var(--warm); font-size: 1.02rem; font-weight: 650; font-variant-numeric: tabular-nums; }
-#energyCard .sub { margin-top: .9rem; }
+.energySummary .cost { color: var(--warm); font-size: .95rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+#energyCard .sub { margin-top: .4rem; font-size: 1rem; }
 /* The energy card spans both rows; cap the bar chart so
    it does not stretch into a tower, and pin it low. */
-#energyCard .chart { flex: 1; min-height: 0; margin-top: .5rem; }
-.plugs { color: var(--muted); font-size: .98rem; letter-spacing: -.01em; line-height: 1.5; margin-top: .55rem; padding-right: 2.6rem; font-variant-numeric: tabular-nums; }
+#energyCard .chart { flex: 1; min-height: 0; margin-top: .25rem; }
+.plugs { color: var(--muted); font-size: .98rem; letter-spacing: -.01em; line-height: 1.35; margin-top: .3rem; padding-right: 2.6rem; font-variant-numeric: tabular-nums; }
 
 .empty { color: var(--muted); }
 

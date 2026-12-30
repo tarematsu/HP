@@ -100,6 +100,9 @@ test('no media cards; common-size cards, dialogue bar bottom', async () => {
   assert.match(css, /"energy weather weather room"/);
   assert.match(css, /grid-template-columns: repeat\(4, var\(--card-w\)\);/);
   assert.match(css, /grid-template-rows: 1fr var\(--card-h\);/);
+  // panel-compact-v1: shorter cards, 12 weather hours (6x2).
+  assert.match(css, /--card-h: 15\.6rem;/);
+  assert.match(css, /grid-template-columns: repeat\(6, 1fr\);/);
   // panel-simplify-v1: main chat, token graph, Felis figure gone.
   for (const gone of ['mainChatCard', 'tokenCard', 'id="felis"',
     'felis-avatar.webp']) {

@@ -218,9 +218,9 @@ function renderWeather(card, weather) {
   const startHour = num(record(weather).startHour) ?? 0;
   const hours = el('div', 'hours');
   let shown = 0;
-  // Eight hours = two rows of four in the common card
-  // size; a third row only peeked in clipped (2026-12-24).
-  for (let offset = 0; offset < 12 && shown < 8; offset += 1) {
+  // Twelve hours = two rows of six across the double-
+  // width weather card (panel-compact-v1, 2026-12-30).
+  for (let offset = 0; offset < 24 && shown < 12; offset += 1) {
     const hour = (startHour + offset) % 24;
     const item = record(hourly[String(hour)]);
     if (!Object.keys(item).length) continue;
@@ -276,7 +276,7 @@ function drawRoomChart(canvas, points, now = Date.now()) {
   const height = canvas.height = canvas.clientHeight * 2;
   ctx.clearRect(0, 0, width, height);
   if (points.length < 2) return;
-  const left = 66, right = width - 82, top = 16, bottom = height - 40;
+  const left = 70, right = width - 88, top = 10, bottom = height - 42;
   const start = now - 72 * 60 * 60_000;
   const x = (t) => left + ((t - start) / (72 * 60 * 60_000)) * (right - left);
   const scales = {
@@ -290,7 +290,7 @@ function drawRoomChart(canvas, points, now = Date.now()) {
       * (bottom - top);
   };
   // Gridlines + Y numbers (temperature left, CO2 right).
-  ctx.font = '23px system-ui, sans-serif';
+  ctx.font = '26px system-ui, sans-serif';
   for (let i = 0; i <= 4; i += 1) {
     const gy = top + (bottom - top) * i / 4;
     ctx.strokeStyle = 'rgb(38 48 60 / .16)';
@@ -327,7 +327,7 @@ function drawRoomChart(canvas, points, now = Date.now()) {
   for (const series of ROOM_SERIES) {
     if (!scales[series.key]) continue;
     ctx.strokeStyle = series.color;
-    ctx.lineWidth = series.key === 'temperature' ? 4 : 3;
+    ctx.lineWidth = series.key === 'temperature' ? 5 : 4;
     ctx.beginPath();
     let started = false;
     let lastT = null;
@@ -442,19 +442,19 @@ function drawProfile(canvas, profile) {
   if (!values.length) return;
   const max = Math.max(...values) * 1.1;
   const slot = width / Math.max(1, profile.length);
-  const barWidth = Math.min(44, slot / 3);
+  const barWidth = Math.min(64, slot / 2.6);
   profile.forEach((point, index) => {
     const base = height - 34;
     const draw = (value, offset, color) => {
       if (value === null) return;
-      const h = (value / max) * (height - 60);
+      const h = (value / max) * (height - 52);
       ctx.fillStyle = color;
       ctx.fillRect(index * slot + slot / 2 + offset, base - h, barWidth, h);
     };
     draw(point.previous, -barWidth - 3, '#93a3b5');
     draw(point.current, 3, '#0e8ab5');
     ctx.fillStyle = '#5a6d82';
-    ctx.font = '30px system-ui, sans-serif';
+    ctx.font = '34px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(point.day, index * slot + slot / 2, height - 6);
   });
