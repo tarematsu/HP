@@ -75,15 +75,191 @@
             android:textSize="104sp" />
     </LinearLayout>
 
-    <ImageView
+    <!-- Animated Felis (2026-12-30 request: body/head
+         sway + blink). A GIF cannot play in RemoteViews,
+         so this is a ViewFlipper flipbook: 24 frames at
+         160ms (3.84s loop, one blink), cross-faded, run
+         by the launcher itself with autoStart. No app
+         wakeups, no periodic update; if a launcher does
+         not flip, frame 0 shows as a still. -->
+    <ViewFlipper
         android:id="@+id/widget_clock_avatar"
         android:layout_width="0dp"
         android:layout_height="match_parent"
         android:layout_gravity="center_vertical"
         android:layout_marginStart="16dp"
         android:layout_weight="1.1"
-        android:contentDescription="フェリス"
-        android:adjustViewBounds="true"
-        android:scaleType="fitStart"
-        android:src="@drawable/felis_avatar_tall" />
+        android:autoStart="true"
+        android:flipInterval="160"
+        android:inAnimation="@anim/widget_fade_in"
+        android:outAnimation="@anim/widget_fade_out">
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_00" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_01" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_02" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_03" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_04" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_05" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_06" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_07" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_08" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_09" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_10" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_11" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_12" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_13" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_14" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_15" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_16" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_17" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_18" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_19" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_20" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_21" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_22" />
+        <ImageView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:adjustViewBounds="true"
+            android:contentDescription="フェリス"
+            android:scaleType="fitStart"
+            android:src="@drawable/felis_avatar_anim_23" />
+    </ViewFlipper>
 </LinearLayout>

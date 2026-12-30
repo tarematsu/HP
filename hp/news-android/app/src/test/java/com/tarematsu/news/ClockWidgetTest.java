@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.provider.AlarmClock;
 import android.view.View;
 import android.widget.ImageView;
+import android.widget.ViewFlipper;
 import android.widget.TextClock;
 
 import org.robolectric.RuntimeEnvironment;
@@ -35,12 +36,16 @@ public class ClockWidgetTest {
                 instanceof TextClock);
         assertTrue(root.findViewById(R.id.widget_clock_minute)
                 instanceof TextClock);
-        ImageView avatar = root.findViewById(
+        ViewFlipper avatar = root.findViewById(
                 R.id.widget_clock_avatar);
         assertNotNull(avatar);
-        assertNotNull(avatar.getDrawable());
+        // 24-frame sway/blink flipbook, launcher-run.
+        assertEquals(24, avatar.getChildCount());
+        assertEquals(160, avatar.getFlipInterval());
+        ImageView first = (ImageView) avatar.getChildAt(0);
+        assertNotNull(first.getDrawable());
         assertEquals(ImageView.ScaleType.FIT_START,
-                avatar.getScaleType());
+                first.getScaleType());
         assertNotNull(root.findViewById(
                 R.id.widget_clock_side));
     }
