@@ -276,7 +276,7 @@ function drawRoomChart(canvas, points, now = Date.now()) {
   const height = canvas.height = canvas.clientHeight * 2;
   ctx.clearRect(0, 0, width, height);
   if (points.length < 2) return;
-  const left = 84, right = width - 104, top = 12, bottom = height - 50;
+  const left = 84, right = width - 104, top = 38, bottom = height - 50; /* panel-readable-v3 */
   const start = now - 72 * 60 * 60_000;
   const x = (t) => left + ((t - start) / (72 * 60 * 60_000)) * (right - left);
   const scales = {
