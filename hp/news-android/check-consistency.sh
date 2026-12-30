@@ -59,6 +59,9 @@ check "irodori-only plain prompt" "plainPrompt" IrodoriTts.java present
 # voice.gguf.part was rejected before model load.
 check "irodori voice tmp gguf" "voice.part.gguf" IrodoriTts.java present
 check "irodori voice no part suffix" "voice.gguf.part" IrodoriTts.java absent
+# irodori-rich-v1: intensity must reach synthesis.
+check "irodori rich caption" "effectiveCaption" IrodoriTts.java present
+check "irodori rich speed" "effectiveSpeed" IrodoriTts.java present
 # irodori-cpu-apk-v1: manual publish pipeline must pack
 # jniLibs and gate the signed APK, or the engine silently
 # never reaches the device again.

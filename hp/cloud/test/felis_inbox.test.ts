@@ -898,7 +898,7 @@ describe("felis inbox", () => {
     expect(read.voice[3]?.irodori).toBeUndefined();
     expect(read.voice[4]?.irodori?.intensity).toBe(1);
     expect(read.voice[4]?.irodori?.speed_delta)
-      .toBe(-0.08);
+      .toBe(-0.12);
     expect(read.voice[5]?.irodori).toBeUndefined();
     // Dedupe backfill: a chunk stored without a plan
     // gains it from a later copy, same vseq.

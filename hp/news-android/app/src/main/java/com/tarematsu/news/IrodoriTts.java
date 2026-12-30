@@ -190,9 +190,17 @@ final class IrodoriTts {
         if (tagged.length() > MAX_TEXT_CHARS) {
             tagged = tagged.substring(0, MAX_TEXT_CHARS);
         }
-        return new Prompt(tagged,
-                "落ち着いた温かい声で、自然に話す。",
-                1.0, "calm", 0.3);
+        // irodori-rich-v1: plan-less sentences still
+        // get a warm, smiling, expressive delivery.
+        String rich = tagged.startsWith("[")
+                ? tagged
+                : "[warm, smiling, expressive]" + tagged;
+        return new Prompt(rich,
+                "自然な笑みと温かさを声に含め、"
+                        + "会話らしく抑揚をつける。"
+                        + "文のまとまりごとに軽く息を置き、"
+                        + "語尾まで明瞭に届ける。",
+                1.0, "calm", 0.55);
     }
 
     /**
@@ -223,6 +231,50 @@ final class IrodoriTts {
                 ? last.substring(last.length() - 80) : last;
     }
 
+    /**
+     * irodori-rich-v1: delivery caption with the plan's
+     * intensity folded in. Bridge v2 captions already
+     * carry a strength phrase; older/plain plans get
+     * one here so intensity is never parsed-and-ignored.
+     */
+    static String effectiveCaption(Prompt prompt) {
+        String caption = prompt.styleCaption == null
+                ? "" : prompt.styleCaption.trim();
+        if (caption.isEmpty()) {
+            caption = "自然な笑みと温かさを声に含め、"
+                    + "会話らしく抑揚をつけて話す。";
+        }
+        if (caption.contains("感情を")) return caption;
+        if ("serious".equals(prompt.emotion)) {
+            return caption
+                    + " 温かさを保ち、要点を明瞭に強調する。";
+        }
+        if (prompt.intensity >= 0.85) {
+            return caption + " 感情を強く豊かに表し、"
+                    + "抑揚・息遣い・間の変化をはっきり付ける。";
+        }
+        if (prompt.intensity >= 0.65) {
+            return caption + " 感情を豊かに表し、"
+                    + "抑揚と間を自然に付ける。";
+        }
+        if (prompt.intensity <= 0.45) {
+            return caption
+                    + " 強く押し出さず、自然な控えめさで。";
+        }
+        return caption + " 温かさと表情を自然に含める。";
+    }
+
+    /**
+     * irodori-rich-v1: speed delta scaled by intensity
+     * (strong feeling moves tempo more), bounded to a
+     * range that stays intelligible on device.
+     */
+    static double effectiveSpeed(Prompt prompt) {
+        double delta = (prompt.speed - 1.0)
+                * (0.75 + 0.55 * prompt.intensity);
+        return Math.max(0.84, Math.min(1.16, 1.0 + delta));
+    }
+
     static int progressPercent(long done, long total) {
         if (total <= 0 || done <= 0) return 0;
         return (int) Math.min(100, done * 100 / total);
@@ -234,10 +286,14 @@ final class IrodoriTts {
      *  Irodori clip (2026-12-31 silent-test report). */
     static Prompt testPrompt() {
         return new Prompt(
-                "[soft, affectionate]こんにちは、ゆうき。"
+                "[bright, affectionate, smiling, "
+                        + "very expressive]こんにちは、ゆうき。"
                         + "フェリスだよ。読み上げテストだよ。",
-                "明るく優しく、近くで話しかけるような話し方。",
-                1.0, "joy", 0.8);
+                "笑みのある明るい声で、近くで話しかける"
+                        + "ように弾ませて伝える。感情を強く"
+                        + "豊かに表し、抑揚・息遣い・間の"
+                        + "変化をはっきり付ける。",
+                0.99, "joy", 0.95);
     }
 
     /** Last synthesis/worker/voice failure, short and
@@ -899,11 +955,11 @@ final class IrodoriTts {
                     .put("text", prompt.taggedText)
                     .put("voice", "felis")
                     .put("language", "ja")
-                    .put("speed", prompt.speed);
-            if (!prompt.styleCaption.isEmpty()) {
-                request.put("instructions",
-                        prompt.styleCaption);
-            }
+                    .put("speed", effectiveSpeed(prompt));
+            // irodori-rich-v1: instructions always ride,
+            // with intensity folded into the caption.
+            request.put("instructions",
+                    effectiveCaption(prompt));
             long start = System.currentTimeMillis();
             workerIn.write(request.toString());
             workerIn.newLine();

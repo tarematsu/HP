@@ -565,7 +565,8 @@ function sanitizeIrodoriPlan(
     style_caption: caption,
     tagged_text: tagged,
     speed_delta: Math.round(
-      Math.max(-0.08, Math.min(0.08, speed)) * 1000)
+      // irodori-rich-v1: match bridge/app +/-0.12.
+      Math.max(-0.12, Math.min(0.12, speed)) * 1000)
       / 1000,
   };
 }

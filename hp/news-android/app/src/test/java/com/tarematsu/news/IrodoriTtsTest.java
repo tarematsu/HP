@@ -155,6 +155,41 @@ public class IrodoriTtsTest {
     }
 
     @Test
+    public void richIntensityReachesSynthesis() {
+        // irodori-rich-v1: intensity was parsed and
+        // ignored; caption and speed now scale with it.
+        IrodoriTts.Prompt strong = new IrodoriTts.Prompt(
+                "[joy]やったね！", "明るく弾むように話す。",
+                1.08, "joy", 1.0);
+        assertTrue(IrodoriTts.effectiveCaption(strong)
+                .contains("感情を強く豊かに"));
+        assertEquals(1.104,
+                IrodoriTts.effectiveSpeed(strong), 0.001);
+        IrodoriTts.Prompt sleepy = new IrodoriTts.Prompt(
+                "[sleepy]おやすみ。", "ゆっくり囁く。",
+                0.88, "sleepy", 1.0);
+        assertEquals(0.844,
+                IrodoriTts.effectiveSpeed(sleepy), 0.001);
+        // Bridge v2 captions already carry strength;
+        // never stack a second phrase.
+        IrodoriTts.Prompt bridged = new IrodoriTts.Prompt(
+                "[love]大好き。", "感情を豊かに表す。",
+                0.95, "love", 0.9);
+        assertEquals("感情を豊かに表す。",
+                IrodoriTts.effectiveCaption(bridged));
+        // Empty caption still yields instructions.
+        IrodoriTts.Prompt bare = new IrodoriTts.Prompt(
+                "ただいま", "", 1.0, "calm", 0.55);
+        assertTrue(IrodoriTts.effectiveCaption(bare)
+                .contains("笑み"));
+        // Plan-less and test prompts are expressive.
+        assertTrue(IrodoriTts.plainPrompt("こんにちは")
+                .taggedText.contains("expressive"));
+        assertTrue(IrodoriTts.testPrompt().intensity
+                >= 0.9);
+    }
+
+    @Test
     public void progressPercentBounds() {
         assertEquals(0, IrodoriTts.progressPercent(
                 0, IrodoriTts.MODEL_BYTES));
@@ -199,7 +234,9 @@ public class IrodoriTtsTest {
         assertNotNull(prompt);
         assertTrue(prompt.taggedText.contains("読み上げテスト"));
         assertFalse(prompt.styleCaption.isEmpty());
-        assertEquals(1.0, prompt.speed, 0.001);
+        assertEquals(0.99, prompt.speed, 0.001);
+        assertTrue(prompt.taggedText
+                .contains("very expressive"));
     }
 
     @Test
