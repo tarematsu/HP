@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 時計・フェリス widget: date + big HH/mm left
+     (TextClock, launcher-updated, transparent so the
+     wallpaper shows through like the news widget),
+     tall Felis avatar right. Clock tap = stock clock
+     app, avatar tap = Muse (ClockWidgetProvider). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_clock_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="8dp">
+
+    <LinearLayout
+        android:id="@+id/widget_clock_side"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1.55"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:paddingStart="10dp">
+
+        <TextClock
+            android:id="@+id/widget_clock_date"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:format24Hour="M月d日(E)"
+            android:includeFontPadding="false"
+            android:shadowColor="#CC000000"
+            android:shadowDx="0"
+            android:shadowDy="1"
+            android:shadowRadius="3"
+            android:textColor="#FFFFFF"
+            android:textSize="19sp" />
+
+        <TextClock
+            android:id="@+id/widget_clock_hour"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:format24Hour="HH"
+            android:includeFontPadding="false"
+            android:shadowColor="#CC000000"
+            android:shadowDx="0"
+            android:shadowDy="2"
+            android:shadowRadius="4"
+            android:textColor="#FFFFFF"
+            android:textSize="74sp" />
+
+        <TextClock
+            android:id="@+id/widget_clock_minute"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:format24Hour="mm"
+            android:includeFontPadding="false"
+            android:shadowColor="#CC000000"
+            android:shadowDx="0"
+            android:shadowDy="2"
+            android:shadowRadius="4"
+            android:textColor="#DCE9F7"
+            android:textSize="74sp" />
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/widget_clock_avatar"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginStart="8dp"
+        android:layout_weight="1"
+        android:contentDescription="フェリス"
+        android:scaleType="centerCrop"
+        android:src="@drawable/felis_avatar_tall" />
+</LinearLayout>

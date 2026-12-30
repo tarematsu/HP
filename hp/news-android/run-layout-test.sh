@@ -138,4 +138,5 @@ java -Xmx1024m -Djava.io.tmpdir="$CACHE/tmp" \
   org.junit.runner.JUnitCore \
   com.tarematsu.news.MainActivityLayoutTest \
   com.tarematsu.news.FelisPathsTest \
-  com.tarematsu.news.NewsWidgetTest
+  com.tarematsu.news.NewsWidgetTest \
+  com.tarematsu.news.ClockWidgetTest

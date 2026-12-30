@@ -294,6 +294,21 @@ check "news widget headline inline" "widget-headline-v2" ../../../../res/layout/
 check "news widget row fit" "widget-rowfit-v1" NewsWidgetProvider.java present
 check "news widget transparent" "widget-transparent-v1" ../../../../res/layout/widget_news.xml present
 check "news widget no card bg" "widget_news_bg" ../../../../res/layout/widget_news.xml absent
+# 時計・フェリス widget (2026-12-30): TextClock only,
+# no periodic wakeup; clock tap = stock clock app,
+# avatar tap = Muse.
+check "clock widget provider" "class ClockWidgetProvider" ClockWidgetProvider.java present
+check "clock widget no fetch" "HttpURLConnection" ClockWidgetProvider.java absent
+check "clock widget manifest" "ClockWidgetProvider" ../../../../AndroidManifest.xml present
+check "clock widget keep" "ClockWidgetProvider" ../../../../../../proguard-rules.pro present
+check "clock widget stock clock tap" "ACTION_SHOW_ALARMS" ClockWidgetProvider.java present
+check "clock widget muse tap" "MUSE_APP_PACKAGE" ClockWidgetProvider.java present
+check "clock widget avatar" "felis_avatar_tall" ../../../../res/layout/widget_clock.xml present
+if grep -q 'updatePeriodMillis="0"' app/src/main/res/xml/clock_widget_info.xml; then
+  echo "ok   clock widget no periodic update"
+else
+  echo "FAIL clock widget periodic update"; fail=1
+fi
 check "llm settings gear" "showSettingsFromLlm" MainActivity.java present
 check "xxx rename old vertical" "旧縦" XxxPlayer.java present
 check "xxx no past vertical label" "過去縦" XxxPlayer.java absent

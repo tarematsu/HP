@@ -2,4 +2,6 @@
 <resources>
     <string name="news_widget_name">ニュース</string>
     <string name="news_widget_description">Yahoo!ニュース主要の見出し（キャッシュ表示）</string>
+    <string name="clock_widget_name">時計・フェリス</string>
+    <string name="clock_widget_description">日付と時刻＋フェリス（時計タップで時計アプリ、フェリスタップでMuse）</string>
 </resources>
