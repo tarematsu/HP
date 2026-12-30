@@ -1457,25 +1457,75 @@ final class FelisInbox {
         }
     }
 
-    /** Settings voice test (2026-12-25): replay the most
-     *  recent chibi-tts clip so the user can verify the
-     *  tablet voice actually sounds on this phone.
-     *  Chibi path only; no clip yet means silence
-     *  (2026-12-26 user request). Runs the download off
-     *  the UI thread. */
+    /** Settings voice test: when on-device Irodori
+     *  is available, synthesize the fixed test phrase
+     *  through the real emotion-prompt path and play
+     *  it (2026-12-31 report: the test only replayed
+     *  the last chibi clip and was silent when that
+     *  clip was gone, so Irodori was never tested).
+     *  Otherwise / on synthesis failure, replay the
+     *  most recent chibi clip as before. Every
+     *  failure records KEY_LAST_VOICE_ERROR so the
+     *  settings screen shows why instead of silence.
+     *  Manual playback bypasses the Wi-Fi/XXX gate. */
     static void testVoice(Context context) {
         Context app = context.getApplicationContext();
         new Thread(() -> {
+            if (IrodoriTts.available(app)) {
+                int gen = interruptVoice();
+                java.io.File file = IrodoriTts.synthesize(
+                        app, IrodoriTts.testPrompt(),
+                        System.currentTimeMillis()
+                                + 600_000L);
+                if (file != null
+                        && gen == voiceGeneration) {
+                    prefs(app).edit().remove(
+                            KEY_LAST_VOICE_ERROR).apply();
+                    MAIN.post(() -> enqueueVoice(
+                            app, 0, file, gen, true));
+                    return;
+                }
+                if (file != null) file.delete();
+                if (gen != voiceGeneration) return;
+                String error = IrodoriTts.lastErrorText(app);
+                prefs(app).edit().putString(
+                        KEY_LAST_VOICE_ERROR,
+                        "Irodoriテスト失敗: "
+                                + (error.isEmpty()
+                                        ? "不明" : error))
+                        .apply();
+                // Fall through to the chibi replay.
+            }
             long seq = prefs(app).getLong(
                     KEY_LAST_AUDIO_SEQ, 0);
             if (seq <= 0) {
                 seq = prefs(app).getLong(KEY_LAST_SEQ, 0);
             }
             if (seq > 0) {
-                playAudio(app, seq, true,
+                boolean played = playAudio(app, seq, true,
                         prefs(app).getBoolean(
                                 KEY_LAST_AUDIO_LOCAL,
                                 false));
+                if (!played
+                        && prefs(app).getString(
+                                KEY_LAST_VOICE_ERROR, "")
+                                .isEmpty()) {
+                    prefs(app).edit().putString(
+                            KEY_LAST_VOICE_ERROR,
+                            "テスト音声を取得できなかったよ")
+                            .apply();
+                }
+            } else if (prefs(app).getString(
+                    KEY_LAST_VOICE_ERROR, "").isEmpty()) {
+                prefs(app).edit().putString(
+                        KEY_LAST_VOICE_ERROR,
+                        IrodoriTts.enabled(app)
+                                && !IrodoriTts.modelReady(app)
+                                ? "Irodoriモデル未取得で、"
+                                        + "再生できる音声も"
+                                        + "まだないよ"
+                                : "再生できる音声がまだないよ")
+                        .apply();
             }
         }, "felis-voice-test").start();
     }

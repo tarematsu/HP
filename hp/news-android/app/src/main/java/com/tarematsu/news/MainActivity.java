@@ -2941,11 +2941,24 @@ public class MainActivity extends Activity {
         TextView voiceTest = tv("読み上げテスト", 14, BLUE, false);
         voiceTest.setPadding(0, dp(6), 0, 0);
         voiceTest.setOnClickListener(v -> {
-            Toast.makeText(this,
-                    FelisInbox.voiceEnabled(this)
-                            ? "読み上げテストを再生するよ"
-                            : "声で読み上げがOFFだよ",
-                    Toast.LENGTH_SHORT).show();
+            // Say which voice the test will use, so a
+            // silent / chibi test is diagnosable
+            // (2026-12-31 Irodori silent-test report).
+            String message;
+            if (!FelisInbox.voiceEnabled(this)) {
+                message = "声で読み上げがOFFだよ";
+            } else if (IrodoriTts.available(this)) {
+                message = "Irodori読み上げテストを合成するよ"
+                        + "（初回は少し待ってね）";
+            } else if (IrodoriTts.enabled(this)
+                    && !IrodoriTts.modelReady(this)) {
+                message = "Irodoriモデル未取得なので"
+                        + "従来の声でテストするよ";
+            } else {
+                message = "読み上げテストを再生するよ";
+            }
+            Toast.makeText(this, message,
+                    Toast.LENGTH_LONG).show();
             FelisInbox.testVoice(this);
         });
         panel.addView(voiceTest);

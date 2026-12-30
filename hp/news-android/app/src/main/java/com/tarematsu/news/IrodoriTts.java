@@ -62,6 +62,8 @@ final class IrodoriTts {
     private static final String PREFS = "irodori-tts";
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_LAST_ERROR = "lastError";
+    private static final String KEY_LAST_SYNTH_ERROR =
+            "lastSynthError";
 
     // Irodori-TTS v5-Small-MF Q8_0 GGUF, pinned
     // revision (same model afjk/irodori-android uses).
@@ -186,6 +188,41 @@ final class IrodoriTts {
         return (int) Math.min(100, done * 100 / total);
     }
 
+    /** Fixed phrase for the settings voice test, so
+     *  the test exercises the real emotion-prompt
+     *  synthesis path instead of replaying an old
+     *  chibi clip (2026-12-31 silent-test report). */
+    static Prompt testPrompt() {
+        return new Prompt(
+                "[soft, affectionate]こんにちは、ゆうき。"
+                        + "フェリスだよ。読み上げテストだよ。",
+                "明るく優しく、近くで話しかけるような話し方。",
+                1.0, "joy", 0.8);
+    }
+
+    /** Last synthesis/worker/voice failure, short and
+     *  path-free, for the settings screen. Empty when
+     *  the last synthesis succeeded (or none ran). */
+    static String lastErrorText(Context context) {
+        return prefs(context).getString(
+                KEY_LAST_SYNTH_ERROR, "");
+    }
+
+    private static void recordError(Context app,
+            String stage, Exception e) {
+        String detail = e == null ? ""
+                : e.getClass().getSimpleName()
+                        + (e.getMessage() == null ? ""
+                                : ": " + e.getMessage());
+        // Never surface file paths in settings/logs.
+        detail = detail.replaceAll("/[^\\s]+", "<path>");
+        if (detail.length() > 120) {
+            detail = detail.substring(0, 120);
+        }
+        prefs(app).edit().putString(KEY_LAST_SYNTH_ERROR,
+                stage + " " + detail).apply();
+    }
+
     // ---- prefs / paths ----
 
     private static SharedPreferences prefs(Context context) {
@@ -258,8 +295,13 @@ final class IrodoriTts {
     /** Settings line; never contains the URL. */
     static String statusText(Context context) {
         switch (modelState(context)) {
-            case READY:
-                return "Irodoriモデル: 利用可能";
+            case READY: {
+                String error = lastErrorText(context);
+                return "Irodoriモデル: 利用可能"
+                        + (error.isEmpty() ? ""
+                                : "（直近エラー: " + error
+                                        + "）");
+            }
             case DOWNLOADING:
                 return "Irodoriモデル: 取得中 "
                         + progressPercent(downloadDone,
@@ -597,6 +639,7 @@ final class IrodoriTts {
         } catch (Exception e) {
             Log.w(TAG, "worker start failed: "
                     + e.getClass().getSimpleName());
+            recordError(app, "worker", e);
             workerFailAt = System.currentTimeMillis();
             stopWorkerLocked();
             if (process != null) process.destroy();
@@ -698,6 +741,7 @@ final class IrodoriTts {
         } catch (Exception e) {
             Log.w(TAG, "voice ensure failed: "
                     + e.getClass().getSimpleName());
+            recordError(app, "voice", e);
             voiceFailAt = System.currentTimeMillis();
             return null;
         }
@@ -840,6 +884,8 @@ final class IrodoriTts {
                 kill.cancel(false);
             }
             lastUsedAt = System.currentTimeMillis();
+            prefs(app).edit()
+                    .remove(KEY_LAST_SYNTH_ERROR).apply();
             Log.i(TAG, "synthesized chars="
                     + prompt.taggedText.length()
                     + " ms=" + (System.currentTimeMillis()
@@ -852,6 +898,7 @@ final class IrodoriTts {
         } catch (Exception e) {
             Log.w(TAG, "synthesize failed: "
                     + e.getClass().getSimpleName());
+            recordError(app, "synthesize", e);
             // Stream state unknown after any failure;
             // restart clean next time (cooldown applies
             // only to start failures, so a one-off synth

@@ -168,6 +168,17 @@ public class IrodoriTtsTest {
     }
 
     @Test
+    public void testPromptIsUsable() {
+        // Settings test phrase rides the same prompt
+        // shape as a bridge chunk.
+        IrodoriTts.Prompt prompt = IrodoriTts.testPrompt();
+        assertNotNull(prompt);
+        assertTrue(prompt.taggedText.contains("読み上げテスト"));
+        assertFalse(prompt.styleCaption.isEmpty());
+        assertEquals(1.0, prompt.speed, 0.001);
+    }
+
+    @Test
     public void synthesizeWithoutModelReturnsNull()
             throws Exception {
         Context context = RuntimeEnvironment.getApplication();
