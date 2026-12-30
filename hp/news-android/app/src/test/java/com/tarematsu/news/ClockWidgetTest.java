@@ -83,6 +83,21 @@ public class ClockWidgetTest {
                     + " sideCenter=" + sideCenter,
                     Math.abs(center - sideCenter) <= 2);
         }
+        // Balance regression (2026-12-30 screenshot):
+        // date wrapped weekday to a 2nd line and hour
+        // rendered bigger than minute. Equal boxes now.
+        View hour = root.findViewById(
+                R.id.widget_clock_hour);
+        View minute = root.findViewById(
+                R.id.widget_clock_minute);
+        View date = root.findViewById(
+                R.id.widget_clock_date);
+        assertTrue(Math.abs(hour.getHeight()
+                - minute.getHeight()) <= 1);
+        assertEquals(side.getWidth(), hour.getWidth());
+        assertEquals(side.getWidth(), minute.getWidth());
+        assertEquals(side.getWidth(), date.getWidth());
+        assertEquals(1, ((TextClock) date).getMaxLines());
         View avatar = root.findViewById(
                 R.id.widget_clock_avatar);
         assertTrue("avatar h=" + avatar.getHeight(),

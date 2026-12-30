@@ -22,8 +22,9 @@
 
         <TextClock
             android:id="@+id/widget_clock_date"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:maxLines="1"
             android:layout_gravity="center_horizontal"
             android:gravity="center"
             android:textAlignment="center"
@@ -42,12 +43,14 @@
 
         <TextClock
             android:id="@+id/widget_clock_hour"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:maxLines="1"
             android:layout_gravity="center_horizontal"
             android:gravity="center"
             android:textAlignment="center"
-            android:autoSizeMaxTextSize="104sp"
+            android:autoSizeMaxTextSize="160sp"
             android:autoSizeMinTextSize="24sp"
             android:autoSizeStepGranularity="2sp"
             android:autoSizeTextType="uniform"
@@ -58,16 +61,18 @@
             android:shadowDy="2"
             android:shadowRadius="4"
             android:textColor="#FFFFFF"
-            android:textSize="104sp" />
+            android:textSize="160sp" />
 
         <TextClock
             android:id="@+id/widget_clock_minute"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:maxLines="1"
             android:layout_gravity="center_horizontal"
             android:gravity="center"
             android:textAlignment="center"
-            android:autoSizeMaxTextSize="104sp"
+            android:autoSizeMaxTextSize="160sp"
             android:autoSizeMinTextSize="24sp"
             android:autoSizeStepGranularity="2sp"
             android:autoSizeTextType="uniform"
@@ -78,7 +83,7 @@
             android:shadowDy="2"
             android:shadowRadius="4"
             android:textColor="#DCE9F7"
-            android:textSize="104sp" />
+            android:textSize="160sp" />
     </LinearLayout>
 
     <!-- Animated Felis (2026-12-30: blink + minimal
