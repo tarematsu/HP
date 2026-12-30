@@ -118,15 +118,13 @@ final class LlmViewer {
     private static final String[][] MODELS = {
             {"gemma4", "Gemma-4-26B-A4B Plato"},
     };
-    // llm-moss-only-v1: every other image model
-    // was deleted 2026-12-30; image generation
-    // is MOSS-Image only. Deleted ids in
-    // prefs/mailbox fall back to moss-image.
+    // llm-anima-v1 + llm-moss-only-v1: MOSS-Image
+    // and Anima are available.
+    // Unknown/deleted ids fall back to MOSS-Image.
     private static final String[][] IMAGE_MODELS = {
             // llm-moss-image-v1: MOSS-Image SFT
-            // int8 + NSFW LoRA (heavy, ~4min on
-            // 8GB; realistic-leaning).
             {"moss-image", "MOSS-Image"},
+            {"anima", "Anima"},
     };
     private TextView modelSelector;
     // llm-log-transition-v1: session counters are
@@ -166,12 +164,11 @@ final class LlmViewer {
     private String imageModel = "moss-image";
     private String selectedSize = "1024x1024";
     private int selectedSteps = 8;
-    // llm-image-preset-v1: size/steps options
-    // and defaults are the MOSS-Image preset
-    // (llm-moss-only-v1).
+    // llm-anima-v1: model selection installs its
+    // size/steps options in applyImagePreset.
     private String[] imageSizeValues =
             {"1024x1024", "832x1216", "1216x832"};
-    private int[] imageStepValues = {24, 30, 36};
+    private int[] imageStepValues = {8, 12, 16};
     // llm-local-direct-v1: home Wi-Fi talks to the
     // tablet bridge directly over the LAN; outside (or
     // local unreachable) falls back to the cloud
@@ -814,11 +811,18 @@ final class LlmViewer {
         return IMAGE_MODELS[0][1];
     }
 
-    // llm-image-preset-v1 + llm-moss-only-v1
-    // + llm-moss-speed-v1: MOSS-Image preset,
-    // square 1024x1024, 8 turbo steps.
+    // llm-anima-v1 + llm-image-preset-v1:
+    // per-model image presets.
     private void applyImagePreset() {
         switch (imageModel) {
+            case "anima":
+                imageSizeValues = new String[]{
+                        "832x1216", "1024x1024",
+                        "1216x832"};
+                imageStepValues = new int[]{4, 6, 8};
+                selectedSize = "832x1216";
+                selectedSteps = 4;
+                break;
             case "moss-image":
                 // llm-moss-speed-v1: DMD turbo
                 // preset 1024x1024 / 8 steps.
@@ -840,13 +844,16 @@ final class LlmViewer {
                 selectedSteps = 8;
                 break;
         }
-        // llm-charref-v1 + llm-moss-speed-v1:
-        // guided CharRef ~0.6MP / 25 steps
-        // (measured corr 0.910 vs 35 steps,
-        // about half the 50-step time).
+        // llm-charref-v1 + llm-anima-v1:
+        // per-model guided reference defaults.
         if (charRefOn) {
-            selectedSize = "672x896";
-            selectedSteps = 25;
+            if ("anima".equals(imageModel)) {
+                selectedSize = "832x1216";
+                selectedSteps = 4;
+            } else {
+                selectedSize = "672x896";
+                selectedSteps = 25;
+            }
         }
         // llm-imgparams-v1: saved free choice wins
         // over the preset, across launches.
@@ -951,8 +958,16 @@ final class LlmViewer {
         if (on) {
             // Reference replaces img2img attach.
             clearAttachment();
-            selectedSize = "672x896";
-            selectedSteps = 25;
+            if ("anima".equals(imageModel)) {
+                selectedSize = "832x1216";
+                selectedSteps = 4;
+            } else {
+                selectedSize = "672x896";
+                selectedSteps = 25;
+            }
+        } else if ("anima".equals(imageModel)) {
+            selectedSize = "832x1216";
+            selectedSteps = 4;
         } else {
             selectedSize = "1024x1024";
             selectedSteps = 8;
@@ -2252,10 +2267,19 @@ final class LlmViewer {
                 }
                 String selImg = result.optString(
                         "selectedImageModel", "");
-                // llm-moss-only-v1: a deleted id
-                // left in the mailbox never wins.
-                if (!selImg.isEmpty() && !busy()) {
-                    imageModel = "moss-image";
+                // llm-anima-v1: accept known mailbox image ids.
+                if (!busy()) {
+                    boolean knownImageModel = false;
+                    for (String[] knownImg : IMAGE_MODELS) {
+                        if (knownImg[0].equals(selImg)) {
+                            imageModel = selImg;
+                            knownImageModel = true;
+                            break;
+                        }
+                    }
+                    if (!selImg.isEmpty() && !knownImageModel) {
+                        imageModel = "moss-image";
+                    }
                 }
                 if (fresh != null) {
                     mergeMessages(fresh,
