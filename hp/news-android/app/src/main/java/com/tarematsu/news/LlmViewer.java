@@ -163,7 +163,7 @@ final class LlmViewer {
     private TextView imageParamsChip;
     private String imageModel = "moss-image";
     private String selectedSize = "1024x1024";
-    private int selectedSteps = 30;
+    private int selectedSteps = 8;
     // llm-image-preset-v1: size/steps options
     // and defaults are the MOSS-Image preset
     // (llm-moss-only-v1).
@@ -812,37 +812,39 @@ final class LlmViewer {
         return IMAGE_MODELS[0][1];
     }
 
-    // llm-image-preset-v1 + llm-moss-only-v1:
-    // MOSS-Image preset, square 1024x1024,
-    // 30 steps (slow on 8GB).
+    // llm-image-preset-v1 + llm-moss-only-v1
+    // + llm-moss-speed-v1: MOSS-Image preset,
+    // square 1024x1024, 8 turbo steps.
     private void applyImagePreset() {
         switch (imageModel) {
             case "moss-image":
-                // llm-moss-image-v1: smoke-tested
-                // preset 1024x1024 / 30 steps.
+                // llm-moss-speed-v1: DMD turbo
+                // preset 1024x1024 / 8 steps.
                 imageSizeValues = new String[]{
                         "1024x1024", "832x1216",
                         "1216x832"};
                 imageStepValues =
-                        new int[]{24, 30, 36};
+                        new int[]{8, 12, 16};
                 selectedSize = "1024x1024";
-                selectedSteps = 30;
+                selectedSteps = 8;
                 break;
             default:
                 imageSizeValues = new String[]{
                         "1024x1024", "832x1216",
                         "1216x832"};
                 imageStepValues =
-                        new int[]{24, 30, 36};
+                        new int[]{8, 12, 16};
                 selectedSize = "1024x1024";
-                selectedSteps = 30;
+                selectedSteps = 8;
                 break;
         }
-        // llm-charref-v1: guided CharRef defaults
-        // are the LoRA author's ~0.6MP / 50 steps.
+        // llm-charref-v1 + llm-moss-speed-v1:
+        // guided CharRef ~0.6MP / 25 steps
+        // (measured corr 0.910 vs 35 steps,
+        // about half the 50-step time).
         if (charRefOn) {
             selectedSize = "672x896";
-            selectedSteps = 50;
+            selectedSteps = 25;
         }
         // llm-imgparams-v1: saved free choice wins
         // over the preset, across launches.
@@ -948,10 +950,10 @@ final class LlmViewer {
             // Reference replaces img2img attach.
             clearAttachment();
             selectedSize = "672x896";
-            selectedSteps = 50;
+            selectedSteps = 25;
         } else {
             selectedSize = "1024x1024";
-            selectedSteps = 30;
+            selectedSteps = 8;
         }
         loadImageParams();
         rebuildImageChips();
@@ -1087,6 +1089,23 @@ final class LlmViewer {
                 0);
         if (steps >= 1 && steps <= 100) {
             selectedSteps = steps;
+        }
+        // llm-moss-speed-v1: one-time migration
+        // of the old saved defaults (30 -> 8
+        // turbo, CharRef 50 -> 25). A value the
+        // user sets afterwards is kept as-is.
+        if (!prefs.getBoolean(
+                "mossSpeedMigrated", false)) {
+            if (!charRefOn && selectedSteps == 30) {
+                selectedSteps = 8;
+            }
+            if (charRefOn && selectedSteps == 50) {
+                selectedSteps = 25;
+            }
+            prefs.edit().putBoolean(
+                    "mossSpeedMigrated", true)
+                    .apply();
+            saveImageParams();
         }
     }
 

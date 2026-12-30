@@ -1086,7 +1086,7 @@ public class MainActivityLayoutTest {
         // as thumbnail + CharRef toggle).
         String paramsDesc =
                 "解像度・ステップを選ぶ（1024×1024"
-                + "、ステップ30）";
+                + "、ステップ8）";
         android.view.View paramsBtn =
                 findByDescription(activity, paramsDesc);
         assertNotNull("merged params chip missing",
@@ -1243,12 +1243,12 @@ public class MainActivityLayoutTest {
                 selector.getText().toString()
                         .contains("MOSS-Image"));
         // llm-image-preset-v1 + llm-uimerge-v1:
-        // MOSS preset (1024x1024 / 30 steps) on
+        // MOSS preset (1024x1024 / 8 steps, llm-moss-speed-v1) on
         // the single merged chip.
         assertNotNull("moss merged preset",
                 findByDescription(activity,
                         "解像度・ステップを選ぶ"
-                        + "（1024×1024、ステップ30）"));
+                        + "（1024×1024、ステップ8）"));
         assertNotNull("moss merged label",
                 findText(activity,
                         "解像度・ステップ ▾"));
