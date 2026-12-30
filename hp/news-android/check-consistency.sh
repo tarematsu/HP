@@ -351,6 +351,10 @@ check "qwen deleted" "qwen35" LlmViewer.java absent
 check "neutrino deleted" "neutrino2" LlmViewer.java absent
 check "llm thinking label plain" "思考中…" LlmViewer.java absent
 check "llm send state split" "llm-send-state-v1" LlmViewer.java present
+# llm-voice-home-v1: only LAN LLM replies enter Irodori.
+check "llm local voice inbox" "speakLocalLlm" FelisInbox.java present
+check "llm local voice viewer" "speakLocalLlm" LlmViewer.java present
+check "llm local voice stream id" "llm-local:" FelisInbox.java present
 check "llm send state labels" "送信中..." LlmViewer.java present
 check "llm pull refresh" "llm-pullrefresh-v1" LlmViewer.java present
 check "llm pull refresh force" "forceRefreshStatus" LlmViewer.java present

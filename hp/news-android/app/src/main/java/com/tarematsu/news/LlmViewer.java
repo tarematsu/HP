@@ -56,6 +56,9 @@ import java.util.function.Supplier;
  */
 final class LlmViewer {
     static final String SOURCE = "LLM";
+    // llm-voice-home-v1: process-local proof that this
+    // reply follows a chat the user just sent here.
+    private static volatile long lastChatSentAt;
 
     private static final int BG = Color.rgb(17, 20, 24);
     private static final int BG2 = Color.rgb(27, 31, 38);
@@ -1381,6 +1384,13 @@ final class LlmViewer {
         }
         input.setText("");
         clearAttachment();
+        lastChatSentAt = System.currentTimeMillis();
+        // Warm the on-device model before the local answer
+        // arrives so its first sentence does not wait.
+        if (TrustedWifi.homeLanAllowed(activity)
+                && FelisInbox.voiceEnabled(activity)) {
+            IrodoriTts.maybeWarmUp(activity);
+        }
         localPending = true;
         // llm-send-state-v1: show the bubble at once as
         // 送信中...; the same job id dedups it in
@@ -2246,6 +2256,33 @@ final class LlmViewer {
                 if (fresh != null) {
                     mergeMessages(fresh,
                             viaLocal ? "local" : "cloud");
+                    // Only rows in this LAN response can
+                    // speak; merged history is never replayed.
+                    if (viaLocal) {
+                        long sentAt = lastChatSentAt;
+                        boolean home = TrustedWifi
+                                .homeLanAllowed(activity);
+                        long now = System.currentTimeMillis();
+                        for (int i = 0; i < fresh.length(); i++) {
+                            JSONObject row =
+                                    fresh.optJSONObject(i);
+                            if (row == null
+                                    || !"assistant".equals(
+                                        row.optString("role", ""))
+                                    || !"chat".equals(
+                                        row.optString("kind", ""))) {
+                                continue;
+                            }
+                            long replyTs = row.optLong("ts", 0);
+                            if (FelisInbox.llmVoiceAllowed(
+                                    sentAt, replyTs, now, true,
+                                    home, FelisInbox.voiceEnabled(
+                                            activity))) {
+                                FelisInbox.speakLocalLlm(
+                                        activity, row, home, sentAt);
+                            }
+                        }
+                    }
                 }
                 seq = Math.max(seq, result.optLong("seq", seq));
                 JSONObject p = result.optJSONObject("power");
