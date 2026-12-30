@@ -130,9 +130,8 @@ final class MyHomeViewer {
         card("状態");
         row("在宅", presence(local.optString("presence", "unknown")) + freshness(local.optLong("updatedAt", 0)) + " ・ 家の中（LAN）");
         row("SwitchBot", presence(remote.optString("presence", "unknown")) + freshness(remote.optLong("observedAt", 0)) + " ・ クラウド");
-        JSONObject sleep = local.optJSONObject("sleep"), screenOff = local.optJSONObject("screenOff");
-        row("睡眠モード", window(sleep, "11:00", "20:00"));
-        row("画面オフ", window(screenOff, "11:00", "21:00"));
+        JSONObject sleep = local.optJSONObject("sleep");
+        row("睡眠", window(sleep, "11:00", "20:00"));
         card("機器");
         row("テレビ", state(local.optString("tv", "unknown")));
         row("タブレット画面", state(local.optString("tablet", "unknown")));

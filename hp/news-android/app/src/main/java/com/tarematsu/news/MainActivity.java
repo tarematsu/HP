@@ -2666,7 +2666,7 @@ public class MainActivity extends Activity {
             extra = "\nLLMも一緒に終了するよ。";
         } else if ("tablet".equals(target)
                 && "on".equals(action)) {
-            extra = "\n12〜21時の画面オフ時間帯でも、"
+            extra = "\n11〜20時の睡眠時間帯でも、"
                     + "2時間だけ手動を優先するよ。";
         } else if ("tablet".equals(target)
                 && "off".equals(action)) {
