@@ -235,6 +235,16 @@ describe("HomePanel Worker", () => {
     expect(stateResponse.headers.get("etag")).toBeTruthy();
   });
 
+  it("requires the job token for SwitchBot command endpoints", async () => {
+    const command = await SELF.fetch("https://example.test/v1/switchbot/command", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "plug_on", deviceName: "Desk Plug" }),
+    });
+    const devices = await SELF.fetch("https://example.test/v1/switchbot/devices");
+    expect(command.status).toBe(401);
+    expect(devices.status).toBe(401);
+  });
+
   it("sets the SwitchBot fallback poll interval to fifteen minutes", async () => {
     const row = await env.DB.prepare("SELECT interval_seconds FROM jobs WHERE name='switchbot'").first<{ interval_seconds: number }>();
     expect(row?.interval_seconds).toBe(900);

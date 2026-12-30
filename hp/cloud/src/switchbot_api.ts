@@ -85,7 +85,11 @@ export async function switchBotApi<T>(env: SwitchBotEnv, path: string, init: Req
   return response.body;
 }
 
-export async function sendSwitchBotCommand(env: SwitchBotEnv, deviceId: string, command: "turnOn" | "turnOff"): Promise<void> {
+export type SwitchBotCommand = "turnOn" | "turnOff" | "start" | "stop" | "dock";
+const SWITCHBOT_COMMANDS = new Set<SwitchBotCommand>(["turnOn", "turnOff", "start", "stop", "dock"]);
+
+export async function sendSwitchBotCommand(env: SwitchBotEnv, deviceId: string, command: SwitchBotCommand): Promise<void> {
+  if (!SWITCHBOT_COMMANDS.has(command)) throw new Error("Unsupported SwitchBot command");
   await switchBotApi(env, `/devices/${encodeURIComponent(deviceId)}/commands`, {
     method: "POST",
     body: JSON.stringify({ command, parameter: "default", commandType: "command" }),

@@ -20,7 +20,7 @@ import { constantTimeEqual } from "./crypto_cache";
 import { updateFileResponse, updateManifestResponse } from "./update_proxy";
 import {
   handleSwitchBotWebhook, registerMotionWebhook,
-  switchBotMotionState, webhookToken,
+  switchBotCommand, switchBotCommandDevices, switchBotMotionState, webhookToken,
 } from "./switchbot";
 import {
   acknowledgeDeviceCommand,
@@ -315,6 +315,18 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     // only, minimal state (no device ids).
     if (!authorizedAssetsWrite(request, env)) return unauthorized();
     return switchBotMotionState(env);
+  }
+
+  if (path === "/v1/switchbot/command") {
+    if (request.method !== "POST") return methodNotAllowed(["POST"]);
+    if (!authorizedAssetsWrite(request, env)) return unauthorized();
+    return switchBotCommand(request, env);
+  }
+
+  if (path === "/v1/switchbot/devices") {
+    if (request.method !== "GET") return methodNotAllowed(["GET"]);
+    if (!authorizedAssetsWrite(request, env)) return unauthorized();
+    return switchBotCommandDevices(env);
   }
 
   if (path === "/v1/switchbot/motion-webhook/register") {

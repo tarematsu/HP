@@ -1,9 +1,10 @@
 import { json } from "./http";
 import {
-  configuredIds, loadSwitchBotSnapshot, numberValue, switchBotApi,
+  configuredIds, loadSwitchBotSnapshot, numberValue, sendSwitchBotCommand, switchBotApi,
   type ApiDevice,
 } from "./switchbot_api";
 import { applyAwayControls, deriveSwitchBotState } from "./switchbot_state";
+import { isVacuumType, PLUG_TYPES } from "./switchbot_types";
 import { updateState, type StateRow } from "./snapshot";
 import type { Env } from "./sources";
 import type { DeviceState, SwitchBotEnv } from "./switchbot_types";
@@ -229,6 +230,75 @@ export async function switchBotMotionState(baseEnv: Env): Promise<Response> {
     lastMotionDetectedAt: state?.lastMotionDetectedAt ?? 0,
     observedAt: state?.observedAt ?? 0,
   });
+}
+
+const LOCAL_COMMANDS = {
+  plug_on: { command: "turnOn", category: "plug" },
+  plug_off: { command: "turnOff", category: "plug" },
+  vacuum_start: { command: "start", category: "vacuum" },
+  vacuum_stop: { command: "stop", category: "vacuum" },
+  vacuum_dock: { command: "dock", category: "vacuum" },
+} as const;
+
+type LocalCommandAction = keyof typeof LOCAL_COMMANDS;
+
+async function commandDevices(env: SwitchBotEnv): Promise<ApiDevice[]> {
+  const result = await switchBotApi<{ deviceList?: ApiDevice[] }>(env, "/devices");
+  return Array.isArray(result.deviceList) ? result.deviceList : [];
+}
+
+/** List only supported SwitchBot plugs and vacuums for the tablet scheduler. */
+export async function switchBotCommandDevices(baseEnv: Env): Promise<Response> {
+  try {
+    const devices = await commandDevices(baseEnv as SwitchBotEnv);
+    return json({ ok: true, devices: devices
+      .filter(device => PLUG_TYPES.has(device.deviceType ?? "") || isVacuumType(device.deviceType ?? ""))
+      .map(device => ({
+        deviceName: device.deviceName ?? "",
+        deviceType: device.deviceType ?? "",
+        cloudEnabled: device.enableCloudService ?? null,
+      })) });
+  } catch (error) {
+    return json({ ok: false, error: error instanceof Error ? error.message.slice(0, 200) : "device list failed" }, { status: 502 });
+  }
+}
+
+/** Execute the tablet scheduler's narrow, allowlisted SwitchBot commands. */
+export async function switchBotCommand(request: Request, baseEnv: Env): Promise<Response> {
+  const body = asRecord(await request.json().catch(() => null));
+  const action = body.action;
+  if (typeof action !== "string" || !Object.hasOwn(LOCAL_COMMANDS, action)) {
+    return json({ ok: false, error: "unsupported action" }, { status: 400 });
+  }
+  const deviceId = typeof body.deviceId === "string" ? body.deviceId : undefined;
+  const deviceName = typeof body.deviceName === "string" ? body.deviceName : undefined;
+  if (!deviceId && !deviceName) return json({ ok: false, error: "deviceId or deviceName is required" }, { status: 400 });
+  const env = baseEnv as SwitchBotEnv;
+  let devices: ApiDevice[];
+  try {
+    devices = await commandDevices(env);
+  } catch (error) {
+    return json({ ok: false, error: error instanceof Error ? error.message.slice(0, 200) : "device list failed" }, { status: 502 });
+  }
+  const matches = devices.filter(device =>
+    (!deviceId || device.deviceId === deviceId) && (!deviceName || device.deviceName === deviceName));
+  if (!matches.length) return json({ ok: false, error: "device not found" }, { status: 404 });
+  if (matches.length > 1) return json({ ok: false, error: "device match is ambiguous" }, { status: 409 });
+  const device = matches[0]!;
+  const spec = LOCAL_COMMANDS[action as LocalCommandAction];
+  const validType = spec.category === "plug"
+    ? PLUG_TYPES.has(device.deviceType ?? "")
+    : isVacuumType(device.deviceType ?? "");
+  if (!validType) return json({ ok: false, error: "device type does not match action" }, { status: 400 });
+  if (body.dryRun === true) {
+    return json({ ok: true, dryRun: true, action, deviceName: device.deviceName ?? "", deviceType: device.deviceType ?? "" });
+  }
+  try {
+    await sendSwitchBotCommand(env, device.deviceId, spec.command);
+    return json({ ok: true, action, deviceName: device.deviceName ?? "", deviceType: device.deviceType ?? "" });
+  } catch (error) {
+    return json({ ok: false, error: error instanceof Error ? error.message.slice(0, 200) : "command failed" }, { status: 502 });
+  }
 }
 
 interface WebhookDetail {
