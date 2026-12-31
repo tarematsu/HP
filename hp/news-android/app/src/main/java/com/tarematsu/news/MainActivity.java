@@ -2982,100 +2982,34 @@ public class MainActivity extends Activity {
         volumeRow.addView(volumeValue, wrap());
         volumeRow.addView(increase, wrap());
         panel.addView(volumeRow);
-        // Voice test: synthesize a fixed sentence with
-        // on-device Irodori (irodori-only-v1) so a silent
-        // phone is diagnosable from settings.
-        TextView voiceTest = tv("読み上げテスト", 14, BLUE, false);
+        TextView voiceTest = tv("chibi読み上げテスト", 14, BLUE, false);
         voiceTest.setPadding(0, dp(6), 0, 0);
         voiceTest.setOnClickListener(v -> {
-            // Say which voice the test will use, so a
-            // silent / Irodori test is diagnosable
-            // (2026-12-31 Irodori silent-test report).
-            String message;
-            if (!FelisInbox.voiceEnabled(this)) {
-                message = "声で読み上げがOFFだよ";
-            } else if (IrodoriTts.available(this)) {
-                message = "Irodori読み上げテストを合成するよ"
-                        + "（初回は少し待ってね）";
-            } else if (!IrodoriTts.enginePresent(this)) {
-                message = "Irodoriエンジンが未同梱だよ"
-                        + "（アプリ更新で直るよ）";
-            } else if (IrodoriTts.enabled(this)
-                    && !IrodoriTts.modelReady(this)) {
-                message = "Irodoriモデル未取得だよ"
-                        + "（下の取得ボタンから入れてね）";
-            } else {
-                message = "Irodori読み上げはOFFだよ";
-            }
-            Toast.makeText(this, message,
-                    Toast.LENGTH_LONG).show();
+            String message = !FelisInbox.voiceEnabled(this)
+                    ? "声で読み上げがOFFだよ"
+                    : ChibiTts.available(this)
+                    ? "chibi読み上げテストを合成するよ（初回は少し待ってね）"
+                    : "chibiモデルを利用できないよ";
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
             FelisInbox.testVoice(this);
         });
         panel.addView(voiceTest);
-        // Irodori on-device synthesis (2026-12-31):
-        // toggle (default ON; without the model read-
-        // aloud is silent, irodori-only-v1), model state,
-        // and the Wi-Fi-only one-time model fetch.
-        // The model source is never shown.
-        TextView irodoriToggle = tv("", 14, BLUE, false);
-        irodoriToggle.setPadding(0, dp(6), 0, 0);
-        Runnable refreshIrodoriToggle = () ->
-                irodoriToggle.setText(
-                        "Irodori読み上げ（端末合成）: "
-                                + (IrodoriTts.enabled(this)
-                                        ? "ON" : "OFF"));
-        refreshIrodoriToggle.run();
-        irodoriToggle.setOnClickListener(v -> {
-            boolean next = !IrodoriTts.enabled(this);
-            IrodoriTts.setEnabled(this, next);
-            refreshIrodoriToggle.run();
-            if (next) IrodoriTts.maybeWarmUp(this);
+        TextView chibiToggle = tv("", 14, BLUE, false);
+        chibiToggle.setPadding(0, dp(6), 0, 0);
+        Runnable refreshChibiToggle = () -> chibiToggle.setText(
+                "chibi読み上げ（端末合成）: "
+                        + (ChibiTts.enabled(this) ? "ON" : "OFF"));
+        refreshChibiToggle.run();
+        chibiToggle.setOnClickListener(v -> {
+            boolean next = !ChibiTts.enabled(this);
+            ChibiTts.setEnabled(this, next);
+            refreshChibiToggle.run();
+            if (next) ChibiTts.maybeWarmUp(this);
         });
-        panel.addView(irodoriToggle);
-        TextView irodoriStatus = tv(
-                IrodoriTts.statusText(this), 13, GRAY, false);
-        irodoriStatus.setPadding(0, dp(4), 0, 0);
-        panel.addView(irodoriStatus);
-        if (IrodoriTts.modelState(this)
-                != IrodoriTts.ModelState.READY) {
-            TextView irodoriFetch = tv(
-                    "Irodoriモデルを取得（Wi-Fiのみ）",
-                    14, BLUE, false);
-            irodoriFetch.setPadding(0, dp(6), 0, 0);
-            irodoriFetch.setOnClickListener(v -> {
-                String reason =
-                        IrodoriTts.startDownload(this);
-                Toast.makeText(this,
-                        reason != null ? reason
-                                : "Irodoriモデルの取得を開始したよ",
-                        Toast.LENGTH_SHORT).show();
-                if (screen == Screen.SETTINGS) {
-                    showSettings();
-                }
-            });
-            panel.addView(irodoriFetch);
-        }
-        if (IrodoriTts.modelState(this)
-                == IrodoriTts.ModelState.DOWNLOADING) {
-            // Refresh progress in place; rebuilding the
-            // settings screen would lose scroll position.
-            Runnable[] tick = new Runnable[1];
-            tick[0] = () -> {
-                if (!irodoriStatus.isAttachedToWindow()
-                        || screen != Screen.SETTINGS) {
-                    return;
-                }
-                irodoriStatus.setText(
-                        IrodoriTts.statusText(this));
-                if (IrodoriTts.modelState(this)
-                        == IrodoriTts.ModelState.DOWNLOADING) {
-                    irodoriStatus.postDelayed(tick[0], 2000);
-                } else {
-                    showSettings();
-                }
-            };
-            irodoriStatus.postDelayed(tick[0], 2000);
-        }
+        panel.addView(chibiToggle);
+        TextView chibiStatus = tv(ChibiTts.statusText(this), 13, GRAY, false);
+        chibiStatus.setPadding(0, dp(4), 0, 0);
+        panel.addView(chibiStatus);
         String voiceError = FelisInbox.lastVoiceError(this);
         if (!voiceError.isEmpty()) {
             TextView errorLine = tv(

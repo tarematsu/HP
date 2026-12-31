@@ -32,7 +32,7 @@ import java.util.function.BooleanSupplier;
  * (2026-12-28 user request): long-poll the cloud
  * inbox for NEW messages after the saved cursor
  * (no chat history loaded), notify + speak each
- * with on-device Irodori-TTS. Tap opens the Muse app; the
+ * with bundled on-device chibi-tts. Tap opens the Muse app; the
  * notification reply action posts back into the
  * main chat via the cloud reply queue (restored
  * 2026-12-28). No chat tab/history.
@@ -324,7 +324,7 @@ final class FelisInbox {
     }
 
     /** Queue read-time LAN plans through the existing
-     *  on-device Irodori stream. IDs live in RAM only, so
+     *  on-device chibi stream. IDs live in RAM only, so
      *  reopening history never causes a replay. */
     static void speakLocalLlm(Context context,
             JSONObject message, boolean homeAllowed,
@@ -368,8 +368,6 @@ final class FelisInbox {
                 chunk.put("idx", idx++);
                 chunk.put("text", text);
                 chunk.put("ts", ts);
-                JSONObject plan = item.optJSONObject("irodori");
-                if (plan != null) chunk.put("irodori", plan);
             } catch (org.json.JSONException ignored) {
                 continue;
             }
@@ -391,12 +389,12 @@ final class FelisInbox {
 
     private static void pollOnce(Context context)
             throws Exception {
-        // Load the irodori model ahead of the first
+        // Load the chibi model ahead of the first
         // chunk while speech is allowed here, so the
         // first sentence does not pay model load inside
         // its freshness window. Cheap no-op otherwise.
         if (voiceEnabled(context)) {
-            IrodoriTts.maybeWarmUp(context);
+            ChibiTts.maybeWarmUp(context);
         }
         pollOnce(context, pollWaitSeconds(
                 TrustedWifi.isActiveCellular(context)));
@@ -792,7 +790,7 @@ final class FelisInbox {
             return;
         }
         if (!speak || !voiceEnabled(context)) return;
-        // irodori-only-v1: chunks missed entirely (app
+        // chibi voice: chunks missed entirely (app
         // off / route switch) still read aloud: split
         // the final text here and synthesize each piece
         // on device, same stream queue as bridge chunks.
@@ -802,7 +800,7 @@ final class FelisInbox {
     /** Final-text read-aloud when no bridge chunk
      *  stream is live: sentence-split locally (bridge
      *  chunks remain the primary path) and feed the
-     *  same ordered Irodori stream. */
+     *  same ordered chibi stream. */
     private static void speakFinalText(Context context,
             String id, String text, boolean local,
             long ts) {
@@ -909,7 +907,7 @@ final class FelisInbox {
                 .trim();
     }
 
-    // Irodori playback queue. Synthesis runs on the
+    // Chibi playback queue. Synthesis runs on the
     // voice executor, play on the main Looper as
     // USAGE_MEDIA speech with transient audio focus.
     // Latest wins (2026-12-25 user request): a new
@@ -955,21 +953,21 @@ final class FelisInbox {
             streamPending = new java.util.TreeMap<>();
     // Idxs accepted for the live stream, including ones
     // still synthesizing/downloading off the poll thread
-    // (irodori path): duplicates must drop even before
+    // (chibi path): duplicates must drop even before
     // their play runnable reaches streamPending.
     private static final java.util.TreeSet<Integer>
             streamSeen = new java.util.TreeSet<>();
-    // On-device irodori synthesis runs here, never on
+    // On-device chibi synthesis runs here, never on
     // the poll thread: one
     // sentence at a time, in arrival order, so sentence
     // N+1 synthesizes while N plays (pipeline) and the
     // order queue below still decides playback.
     private static final java.util.concurrent.ExecutorService
-            irodoriExecutor =
+            chibiExecutor =
             java.util.concurrent.Executors
                     .newSingleThreadExecutor(r -> {
                         Thread t = new Thread(r,
-                                "irodori-voice");
+                                "chibi-voice");
                         t.setDaemon(true);
                         return t;
                     });
@@ -1061,37 +1059,24 @@ final class FelisInbox {
         }
         long vseq = chunk.optLong("vseq", 0);
         long ts = chunk.optLong("ts", 0);
-        // irodori-only-v1: on-device Irodori is the only
-        // voice route. A chunk without a bridge plan
-        // gets a calm plain prompt; toggle off / engine
-        // or model missing is a silent in-order skip,
-        // never another voice.
-        IrodoriTts.Prompt prompt =
-                IrodoriTts.parsePrompt(chunk);
-        if (prompt == null) {
-            prompt = IrodoriTts.plainPrompt(text);
-        }
         Context app = context.getApplicationContext();
-        if (prompt != null && IrodoriTts.shouldSynthesize(
-                IrodoriTts.enabled(context),
-                IrodoriTts.enginePresent(context),
-                IrodoriTts.modelReady(context))) {
-            IrodoriTts.Prompt plan = prompt;
-            irodoriExecutor.execute(() -> resolveIrodoriChunk(
-                    app, id, idx, gen, vseq, ts, plan));
+        if (!ChibiTts.cleanSpoken(text).isEmpty()
+                && ChibiTts.available(context)) {
+            chibiExecutor.execute(() -> resolveChibiChunk(
+                    app, id, idx, gen, vseq, ts, text));
         } else {
             registerStreamPlay(app, id, idx, gen, vseq,
                     null);
         }
     }
     /**
-     * Irodori chunk resolution on the voice executor:
+     * Chibi chunk resolution on the voice executor:
      * on-device synthesis only; failure/timeout/stale
-     * is a silent in-order skip (irodori-only-v1).
+     * is a silent in-order skip.
      */
-    private static void resolveIrodoriChunk(Context app,
+    private static void resolveChibiChunk(Context app,
             String id, int idx, int gen, long vseq, long ts,
-            IrodoriTts.Prompt prompt) {
+            String text) {
         if (gen != voiceGeneration) return;  // superseded
         // llm-voice-home-v1: local LLM tails use the
         // full waiting-tab window; main chat stays 90s.
@@ -1099,7 +1084,7 @@ final class FelisInbox {
                 ? LLM_VOICE_FRESH_MS : VOICE_FRESH_MS;
         long deadline = ts + freshness;
         java.io.File file =
-                IrodoriTts.synthesize(app, prompt, deadline);
+                ChibiTts.synthesize(app, text, deadline);
         // Synthesis that dragged past the freshness
         // window is discarded, not read late.
         if (file != null && !voiceFreshForId(id, ts,
@@ -1239,9 +1224,9 @@ final class FelisInbox {
             streamSkipped.clear();
             streamSeen.clear();
         }
-        // Discard an in-flight irodori synthesis for the
+        // Discard an in-flight chibi synthesis for the
         // abandoned stream; idle worker stays resident.
-        IrodoriTts.abandonInFlight();
+        ChibiTts.abandonInFlight();
         MAIN.post(() -> {
             synchronized (voiceQueue) {
                 voiceQueue.clear();
@@ -1445,9 +1430,9 @@ final class FelisInbox {
         }
     }
 
-    /** Settings voice test (irodori-only-v1):
+    /** Settings voice test:
      *  synthesize a fixed sentence on device with
-     *  Irodori and play it. The old test replayed the
+     *  chibi and play it. The old test replayed the
      *  last stored clip, which silently did nothing
      *  when no clip existed / it was stale / it lived
      *  on the other route. Manual: bypasses the
@@ -1457,19 +1442,19 @@ final class FelisInbox {
     static void testVoice(Context context) {
         Context app = context.getApplicationContext();
         int gen = interruptVoice();
-        irodoriExecutor.execute(() -> {
-            java.io.File file = IrodoriTts.synthesize(
-                    app, IrodoriTts.testPrompt(),
+        chibiExecutor.execute(() -> {
+            java.io.File file = ChibiTts.synthesize(
+                    app, ChibiTts.testText(),
                     System.currentTimeMillis()
                             + 600_000L);
             if (file == null) {
                 String error =
-                        IrodoriTts.lastErrorText(app);
+                        ChibiTts.lastErrorText(app);
                 prefs(app).edit().putString(
                         KEY_LAST_VOICE_ERROR,
-                        "Irodoriテスト失敗: "
+                        "chibiテスト失敗: "
                                 + (!error.isEmpty() ? error
-                                        : IrodoriTts
+                                        : ChibiTts
                                                 .statusText(
                                                         app)))
                         .apply();
@@ -1524,7 +1509,7 @@ final class FelisInbox {
     }
 
     /** Read-aloud attributes: USAGE_MEDIA speech, so
-     *  the Irodori clip follows the device media volume
+     *  the chibi clip follows the device media volume
      *  exactly
      *  (2026-12-25 user request). No notification/alarm
      *  reroute; relative offset defaults to zero. */

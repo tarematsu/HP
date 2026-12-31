@@ -5,3 +5,5 @@ local.properties
 *.iml
 *.idsig
 dist/
+!app/src/main/assets/chibi/runtime/dist/
+!app/src/main/assets/chibi/runtime/dist/**

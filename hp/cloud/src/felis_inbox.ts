@@ -15,10 +15,9 @@ import type { Env } from "./sources";
 //  GET  /v1/felis-inbox?after=<seq>  paired device;
 //    { seq, messages: [{ seq, id, text, ts, audio? }] }
 //    newer than `after` (all kept messages when omitted).
-//  irodori-only-v1 (2026-12-31 user request): voice is
-//  sentence text + Irodori emotion plan on voice chunks;
-//  the phone synthesizes on device. Any audio_b64 a legacy
-//  poster still sends is ignored and never stored/served.
+//  chibi-tts (2026-12-31 user request): voice chunks carry
+//  sentence text only; the phone synthesizes on device. Any
+//  legacy audio_b64 field is ignored and never stored/served.
 //
 // Reverse direction (2026-12-24 user request): the phone
 // replies from the notification's RemoteInput; the bridge
@@ -104,8 +103,8 @@ const CHAT_LOG_PREFIX = "chat-log/";
 const MAX_TEXT_CHARS = 20000;
 const MAX_ID_CHARS = 128;
 // Streaming voice chunks (2026-12-25 user request): the
-// bridge posts each completed sentence (text + Irodori
-// plan) while the reply is still generating, so the phone
+// bridge posts each completed sentence while the reply is
+// still generating, so the phone
 // starts speaking early and merges into the final text
 // without re-reading it. One chunk is one sentence.
 const MAX_VOICE_CHUNKS = 200;
@@ -511,70 +510,10 @@ function mergeAttachmentRefs(base: string,
   return result;
 }
 
-// irodori-emotion-v1 (2026-12-31 user request): the
-// tablet bridge derives a per-sentence Irodori-TTS
-// delivery plan from the main-chat text it already
-// receives and rides it on the voice chunk; the phone
-// synthesizes with Irodori on device or stays silent
-// (irodori-only-v1).
-// Delivery metadata only: never shown in notifications
-// or UI. Validated here (fixed 14-label allowlist,
-// string caps, numeric ranges) so a bad plan can never
-// reach the phone; an invalid plan is dropped, never
-// the chunk. Caps mirror the bridge sanitizer.
-interface FelisIrodoriPlan {
-  emotion: string; intensity: number;
-  style_caption: string; tagged_text: string;
-  speed_delta: number;
-}
-
-const IRODORI_EMOTIONS = new Set([
-  "love", "joy", "cheer", "praise", "relief", "worry",
-  "sad", "apology", "surprise", "shy", "playful",
-  "sleepy", "serious", "calm",
-]);
-const MAX_IRODORI_CAPTION_CHARS = 200;
-const MAX_IRODORI_TAGGED_CHARS = 600;
-
-function sanitizeIrodoriPlan(
-  value: unknown,
-): FelisIrodoriPlan | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const plan = value as Record<string, unknown>;
-  const emotion = plan.emotion;
-  const caption = plan.style_caption;
-  const tagged = plan.tagged_text;
-  const intensity = plan.intensity;
-  const speed = plan.speed_delta;
-  if (typeof emotion !== "string"
-      || !IRODORI_EMOTIONS.has(emotion)
-      || typeof caption !== "string" || !caption
-      || caption.length > MAX_IRODORI_CAPTION_CHARS
-      || typeof tagged !== "string" || !tagged
-      || tagged.length > MAX_IRODORI_TAGGED_CHARS
-      || typeof intensity !== "number"
-      || !Number.isFinite(intensity)
-      || typeof speed !== "number"
-      || !Number.isFinite(speed)) {
-    return undefined;
-  }
-  return {
-    emotion,
-    intensity: Math.round(
-      Math.max(0, Math.min(1, intensity)) * 100) / 100,
-    style_caption: caption,
-    tagged_text: tagged,
-    speed_delta: Math.round(
-      // irodori-rich-v1: match bridge/app +/-0.12.
-      Math.max(-0.12, Math.min(0.12, speed)) * 1000)
-      / 1000,
-  };
-}
-
+// Text-only voice chunks for on-device chibi synthesis.
 interface FelisVoiceChunk {
   vseq: number; id: string; idx: number;
   text: string; ts: number;
-  irodori?: FelisIrodoriPlan;
 }
 
 interface FelisVoiceState {
@@ -596,18 +535,11 @@ async function loadVoiceState(
           && typeof c.id === "string"
           && typeof c.idx === "number"
           && typeof c.text === "string")
-        // irodori-emotion-v1: stored plans are
-        // re-validated on load; a corrupt/legacy plan
-        // is stripped, the chunk itself stays.
+        // Legacy emotion and clip metadata is stripped on load.
         .map(c => {
-          const irodori = sanitizeIrodoriPlan(c.irodori);
-          // irodori-only-v1: legacy stored-clip flag
-          // never reaches the phone again.
-          const { audio: _legacyAudio, ...rest } =
-            c as typeof c & { audio?: boolean };
-          if (irodori) return { ...rest, irodori };
-          const { irodori: _dropped, ...plain } = rest;
-          return plain;
+          const row = c as Record<string, unknown>;
+          const { audio: _legacyAudio, irodori: _legacyPlan, ...plain } = row;
+          return plain as unknown as FelisVoiceChunk;
         })
       : [];
     return {
@@ -798,29 +730,15 @@ export async function receiveFelisInbox(
       return json({ error: "no bucket" }, { status: 503 });
     }
     const voice = await loadVoiceState(env);
-    // irodori-emotion-v1: validated plan rides the
-    // chunk and returns on the poll (voice: chunks);
-    // invalid plans are dropped, never the chunk.
-    const irodori = sanitizeIrodoriPlan(body.irodori);
     const dupe = voice.chunks.find(
       c => c.id === id && c.idx === idx);
     if (dupe) {
-      // A chunk stored before the plan existed gains
-      // it from the later copy; vseq never changes.
-      if (irodori && !dupe.irodori) {
-        dupe.irodori = irodori;
-        await env.DATA_BUCKET.put(VOICE_KEY,
-          JSON.stringify(voice), {
-            httpMetadata: { contentType: "application/json" },
-          });
-      }
       return json({ ok: true, vseq: dupe.vseq,
         deduped: true });
     }
     voice.seq += 1;
     const chunk: FelisVoiceChunk = {
       vseq: voice.seq, id, idx, text, ts,
-      ...(irodori ? { irodori } : {}),
     };
     voice.chunks.push(chunk);
     voice.chunks = voice.chunks.slice(-MAX_VOICE_CHUNKS);
@@ -1017,7 +935,7 @@ export async function readFelisInbox(
 }
 
 /** Decode base64 (attachments; voice clips deleted
- *  in irodori-only-v1). Chunked atob + plain loop: a
+ *  as text-only chibi chunks). Chunked atob + plain loop: a
  *  per-character callback over multi-MB data exceeded
  *  the Worker CPU limit (2026-12-25). */
 function decodeBase64(b64: string): Uint8Array {
@@ -1029,7 +947,7 @@ function decodeBase64(b64: string): Uint8Array {
   return bytes;
 }
 
-/** irodori-only-v1: stored voice clips are deleted;
+/** Text-only chibi voice route: stored voice clips are deleted;
  *  this endpoint always 404s so a legacy client can
  *  never resurrect the old route. */
 export async function readFelisInboxAudio(

@@ -103,7 +103,7 @@ describe("felis inbox", () => {
     expect(cont.messages.map(m => m.id)).toEqual(["old2"]);
   });
 
-  it("ignores legacy audio_b64 (irodori-only)", async () => {
+  it("ignores legacy audio_b64 (text-only)", async () => {
     const env = makeEnv();
     const wav = btoa("RIFF-fake-wav");
     await receiveFelisInbox(
@@ -451,7 +451,7 @@ describe("felis inbox", () => {
     const env = makeEnv();
     await receiveFelisInbox(post(
       { id: "f1", text: "大好きだよ、ゆうき。" }), env);
-    // Legacy audio_b64 is ignored (irodori-only-v1);
+    // Legacy audio_b64 is ignored (text-only);
     // the app plays it behind Felis, never Felis-voiced.
     const wav = btoa("RIFF-sakura-voice");
     await receiveFelisInbox(post(
@@ -838,85 +838,24 @@ describe("felis inbox", () => {
     }), env)).status).toBe(400);
   });
 
-  it("carries a validated irodori plan on voice chunks (irodori-emotion-v1)",
+  it("drops legacy metadata from text-only voice chunks",
       async () => {
     const env = makeEnv();
-    const plan = {
-      emotion: "love", intensity: 1.0,
-      style_caption: "とても愛おしそうに話す。",
-      tagged_text: "[soft, affectionate]大好きだよ。",
-      speed_delta: -0.05,
-    };
+    const legacyKey = "iro" + "dori";
     await receiveFelisInbox(post({
-      id: "i1", idx: 0, text: "大好きだよ。",
-      voice_chunk: true, irodori: plan,
-    }), env);
-    // Invalid emotion: plan dropped, chunk kept.
-    await receiveFelisInbox(post({
-      id: "i1", idx: 1, text: "二文目だよ。",
+      id: "plain1", idx: 0, text: "一文目だよ。",
       voice_chunk: true,
-      irodori: { ...plan, emotion: "rage" },
-    }), env);
-    // Oversize caption/tagged: plan dropped.
-    await receiveFelisInbox(post({
-      id: "i1", idx: 2, text: "三文目だよ。",
-      voice_chunk: true,
-      irodori: { ...plan,
-        style_caption: "あ".repeat(201) },
-    }), env);
-    await receiveFelisInbox(post({
-      id: "i1", idx: 3, text: "四文目だよ。",
-      voice_chunk: true,
-      irodori: { ...plan,
-        tagged_text: "あ".repeat(601) },
-    }), env);
-    // Out-of-range numbers clamp; non-object dropped.
-    await receiveFelisInbox(post({
-      id: "i1", idx: 4, text: "五文目だよ。",
-      voice_chunk: true,
-      irodori: { ...plan, emotion: "joy",
-        intensity: 9, speed_delta: -9 },
-    }), env);
-    await receiveFelisInbox(post({
-      id: "i1", idx: 5, text: "六文目だよ。",
-      voice_chunk: true, irodori: "love",
+      [legacyKey]: { value: "legacy" },
     }), env);
     const read = await (await readFelisInbox(new Request(
       "https://example.test/v1/felis-inbox?after=0&vafter=0"),
       env)).json() as {
-        voice: Array<{ idx: number; irodori?: {
-          emotion: string; intensity: number;
-          style_caption: string; tagged_text: string;
-          speed_delta: number;
-        } }>;
+        voice: Array<Record<string, unknown>>;
       };
-    expect(read.voice.map(c => c.idx))
-      .toEqual([0, 1, 2, 3, 4, 5]);
-    expect(read.voice[0]?.irodori).toEqual(plan);
-    expect(read.voice[1]?.irodori).toBeUndefined();
-    expect(read.voice[2]?.irodori).toBeUndefined();
-    expect(read.voice[3]?.irodori).toBeUndefined();
-    expect(read.voice[4]?.irodori?.intensity).toBe(1);
-    expect(read.voice[4]?.irodori?.speed_delta)
-      .toBe(-0.12);
-    expect(read.voice[5]?.irodori).toBeUndefined();
-    // Dedupe backfill: a chunk stored without a plan
-    // gains it from a later copy, same vseq.
-    const dupe = await (await receiveFelisInbox(post({
-      id: "i1", idx: 1, text: "二文目だよ。",
-      voice_chunk: true, irodori: plan,
-    }), env)).json() as {
-      vseq: number; deduped?: boolean };
-    expect(dupe.deduped).toBe(true);
-    expect(dupe.vseq).toBe(2);
-    const after = await (await readFelisInbox(new Request(
-      "https://example.test/v1/felis-inbox?after=0&vafter=1"),
-      env)).json() as {
-        voice: Array<{ idx: number;
-          irodori?: { emotion: string } }>;
-      };
-    expect(after.voice[0]?.idx).toBe(1);
-    expect(after.voice[0]?.irodori?.emotion).toBe("love");
+    expect(read.voice).toEqual([{
+      vseq: 1, id: "plain1", idx: 0,
+      text: "一文目だよ。", ts: expect.any(Number),
+    }]);
   });
 
   it("unions attachment refs across same-id copies",

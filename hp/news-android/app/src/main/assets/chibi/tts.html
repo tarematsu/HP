@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><script type="module">
+import { load as loadTts } from './runtime/js/tts.mjs';
+import { load as loadYomi } from './runtime/js/yomi.mjs';
+const bytes = async path => new Uint8Array(await (await fetch(path)).arrayBuffer());
+let speaker;
+function speakWithCommaPause(voice, text, opts) {
+  const raw = text.match(/[^、]*、|[^、]+$/g) ?? [text], segments = [];
+  for (const seg of raw) { if (!seg.replace(/[、\s]/g, '') && segments.length) segments[segments.length - 1] += seg; else if (seg.trim()) segments.push(seg); }
+  if (segments.length < 2) return voice.speak(text, opts);
+  const parts = []; let sampleRate = 24000;
+  segments.forEach((seg, i) => { const out = voice.speak(seg, opts); sampleRate = out.sampleRate; let audio = out.audio; const loud = s => Math.abs(s) >= 0.01;
+    if (i > 0) { let start = 0; while (start < audio.length && !loud(audio[start])) start++; audio = audio.slice(Math.max(0, start - 240)); }
+    if (i < segments.length - 1) { let end = audio.length; while (end > 0 && !loud(audio[end - 1])) end--; audio = audio.slice(0, Math.min(audio.length, end + Math.round(sampleRate * 160 / 1000))); } parts.push(audio); });
+  const audio = new Float32Array(parts.reduce((n, p) => n + p.length, 0)); let offset = 0; for (const part of parts) { audio.set(part, offset); offset += part.length; } return { audio, sampleRate };
+}
+const toBase64 = audio => { const bytes = new Uint8Array(audio.length * 2), view = new DataView(bytes.buffer);
+  for (let i = 0; i < audio.length; i++) { const value = Math.max(-1, Math.min(1, audio[i])); view.setInt16(i * 2, value < 0 ? value * 32768 : value * 32767, true); }
+  let out = ''; for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(out); };
+try {
+  const voiceBytes = await bytes('/voice/chibi-tts-felis-int4.gguf');
+  const yomiBytes = await bytes('/models/chibi-yomi/chibi-runtime/chibi-yomi-int4.gguf');
+  const words = await (await fetch('/models/chibi-yomi/words.tsv')).text();
+  const reader = await loadYomi(yomiBytes, { words }); speaker = await loadTts(voiceBytes, { reader }); window.ChibiBridge.onReady();
+} catch (_) { window.ChibiBridge.onError('0', 'モデルを読み込めません'); }
+window.chibiSpeak = (id, text) => { try { const { audio, sampleRate } = speakWithCommaPause(speaker, text, { voice: speaker.voices.includes('felis') ? 'felis' : speaker.voices[0], speed: 1.05, pitchShift: 0, pitchRange: 1 }); window.ChibiBridge.onResult(id, sampleRate, toBase64(audio)); } catch (_) { window.ChibiBridge.onError(id, '合成に失敗しました'); } };
+</script>

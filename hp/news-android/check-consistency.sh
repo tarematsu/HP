@@ -55,33 +55,21 @@ check "voice loudness enhancement" \
 # Latest-wins voice (2026-12-25): new message abandons
 # the playing clip instead of queueing behind it.
 check "voice interrupt" "interruptVoice" FelisInbox.java present
-# Irodori only (2026-12-31 user request, irodori-only-v1):
-# no platform TTS and no stored-clip voice route anywhere
-# in read-aloud; missing/failed synthesis is a silent skip,
-# streaming chunks included. These gates keep a parallel
-# publish from resurrecting the deleted route.
-check "irodori-only no clip download" "downloadAudio" FelisInbox.java absent
-check "irodori-only no clip play" "playAudio" FelisInbox.java absent
-check "irodori-only no audio_b64" "audio_b64" FelisInbox.java absent
-check "irodori-only plain prompt" "plainPrompt" IrodoriTts.java present
-# irodori-voice-v1: engine voice output must end in .gguf;
-# voice.gguf.part was rejected before model load.
-check "irodori voice tmp gguf" "voice-h7n5b.part.gguf" IrodoriTts.java present
-check "irodori voice no part suffix" "voice.gguf.part" IrodoriTts.java absent
-# irodori-rich-v1: intensity must reach synthesis.
-check "irodori rich caption" "effectiveCaption" IrodoriTts.java present
-check "irodori rich speed" "effectiveSpeed" IrodoriTts.java present
-# irodori-h7n5b-v1: adopted reference voice cache filename.
-check "irodori H7n5b voice cache" "voice-h7n5b.gguf" IrodoriTts.java present
-# irodori-cpu-apk-v1: manual publish pipeline must pack
-# jniLibs and gate the signed APK, or the engine silently
-# never reaches the device again.
-for needle in 'lib/arm64-v8a/libirodori.so' 'ZIP_STORED' \
-    'jniLibs' 'apk gate: libirodori.so'; do
+# Chibi on-device synthesis: text only, no clip route.
+check "chibi no clip download" "downloadAudio" FelisInbox.java absent
+check "chibi no clip play" "playAudio" FelisInbox.java absent
+check "chibi no audio_b64" "audio_b64" FelisInbox.java absent
+check "chibi clean spoken text" "cleanSpoken" ChibiTts.java present
+check "chibi private asset origin" "felis-chibi.local" ChibiTts.java present
+for needle in 'assets/chibi/voice/chibi-tts-felis-int4.gguf' \
+    'assets/chibi/models/chibi-yomi/chibi-runtime/chibi-yomi-int4.gguf' \
+    'assets/chibi/runtime/dist/tts/web/simd/chibi_tts_bg.wasm' \
+    'assets/chibi/runtime/dist/yomi/web/simd/chibi_yomi_bg.wasm' \
+    'assets/chibi/tts.html'; do
   if grep -qF "$needle" publish-update.sh; then
-    echo "ok   irodori apk pack: $needle"
+    echo "ok   chibi apk gate: $needle"
   else
-    echo "FAIL irodori apk pack: $needle missing in publish-update.sh"
+    echo "FAIL chibi apk gate: $needle missing in publish-update.sh"
     fail=1
   fi
 done
@@ -371,7 +359,7 @@ if grep -qF "delivered-idle wait label"     app/src/test/java/com/tarematsu/news
 else
   echo "FAIL llm waiting Robolectric coverage"; fail=1
 fi
-# llm-voice-home-v1: only LAN LLM replies enter Irodori.
+# llm-voice-home-v1: only LAN LLM replies enter chibi voice.
 check "llm local voice inbox" "speakLocalLlm" FelisInbox.java present
 check "llm local voice viewer" "speakLocalLlm" LlmViewer.java present
 check "llm local voice stream id" "llm-local:" FelisInbox.java present

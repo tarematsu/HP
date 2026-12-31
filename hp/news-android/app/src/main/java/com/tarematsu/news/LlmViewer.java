@@ -1426,7 +1426,7 @@ final class LlmViewer {
         // arrives so its first sentence does not wait.
         if (TrustedWifi.homeLanAllowed(activity)
                 && FelisInbox.voiceEnabled(activity)) {
-            IrodoriTts.maybeWarmUp(activity);
+            ChibiTts.maybeWarmUp(activity);
         }
         localPending = true;
         // llm-waiting-state-v1: show the bubble at once as

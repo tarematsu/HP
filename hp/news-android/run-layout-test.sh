@@ -140,4 +140,4 @@ java -Xmx1024m -Djava.io.tmpdir="$CACHE/tmp" \
   com.tarematsu.news.FelisPathsTest \
   com.tarematsu.news.NewsWidgetTest \
   com.tarematsu.news.ClockWidgetTest \
-  com.tarematsu.news.IrodoriTtsTest
+  com.tarematsu.news.ChibiTtsTest

@@ -5651,7 +5651,7 @@ public class MainActivityLayoutTest {
                 != FelisInbox.SUMMARY_ID);
         assertTrue(MailNotifier.SUMMARY_ID
                 != FelisInbox.NOTIFICATION_ID);
-        // irodori-only-v1: final-text sentence split
+        // chibi voice: final-text sentence split
         // feeds on-device synthesis when chunks missed.
         assertEquals(2, FelisInbox.splitSpoken(
                 "こんにちは。元気？").size());
