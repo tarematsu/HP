@@ -24,7 +24,7 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.function.Supplier;
 
-/** myhome-v1: read-only realtime LAN + SwitchBot status. */
+/** myhome-cloud-state-v1: read-only LAN + cloud home and SwitchBot status. */
 final class MyHomeViewer {
     static final String SOURCE = "マイホーム";
     private static final int BG = Color.rgb(17, 20, 24), CARD = Color.rgb(27, 31, 38);
@@ -127,20 +127,27 @@ final class MyHomeViewer {
         content.removeAllViews();
         JSONObject local = lan == null ? new JSONObject() : lan;
         JSONObject remote = cloud == null ? new JSONObject() : cloud;
+        JSONObject cloudHome = remote.optJSONObject("home");
+        long lanAt = local.optLong("updatedAt", 0), cloudAt = cloudHome == null ? 0 : cloudHome.optLong("updatedAt", 0);
+        boolean useCloudHome = cloudHome != null && cloudAt > lanAt;
+        JSONObject home = useCloudHome ? cloudHome : (lan == null ? null : local);
+        long homeAt = home == null ? 0 : home.optLong("updatedAt", 0);
+        String homeSource = useCloudHome ? "クラウド" : "家の中（LAN）";
+        boolean homeOld = homeAt > 0 && System.currentTimeMillis() - homeAt > 10 * 60 * 1000L;
         card("状態");
-        row("在宅", presence(local.optString("presence", "unknown")) + freshness(local.optLong("updatedAt", 0)) + " ・ 家の中（LAN）");
-        row("SwitchBot", presence(remote.optString("presence", "unknown")) + freshness(remote.optLong("observedAt", 0)) + " ・ クラウド");
-        JSONObject sleep = local.optJSONObject("sleep");
+        if (home != null) row("在宅", presence(home.optString("presence", "unknown")) + freshness(homeAt) + " ・ " + homeSource);
+        else row("在宅", presence(remote.optString("presence", "unknown")) + freshness(remote.optLong("observedAt", 0)) + " ・ クラウド");
+        JSONObject sleep = home == null ? null : home.optJSONObject("sleep");
         row("睡眠", window(sleep, "11:00", "20:00"));
         card("機器");
-        row("テレビ", state(local.optString("tv", "unknown")));
-        row("タブレット画面", state(local.optString("tablet", "unknown")));
-        row("PC", state(local.optString("pc", "unknown")));
-        row("LLM", state(local.optString("llm", "unknown")));
+        row("テレビ", homeState(home, "tv", homeOld));
+        row("タブレット画面", homeState(home, "tablet", homeOld));
+        row("PC", homeState(home, "pc", homeOld));
+        row("LLM", homeState(home, "llm", homeOld));
         row("ドア", remote.optBoolean("doorOpen") ? "開" : remote.has("doorOpen") ? "閉" : "不明");
         row("動体", remote.has("motion") ? (remote.optBoolean("motion") ? "検知" : "なし") : "不明");
         // myhome-motion-last-v1: combine LAN seconds and cloud milliseconds.
-        row("人感最終検出", lastMotion(local, remote));
+        row("人感最終検出", lastMotion(home == null ? new JSONObject() : home, remote));
         JSONArray devices = remote.optJSONArray("devices");
         if (devices != null) for (int i = 0; i < devices.length(); i++) {
             JSONObject d = devices.optJSONObject(i); if (d == null) continue;
@@ -159,7 +166,7 @@ final class MyHomeViewer {
         }
         row("更新", "SwitchBot更新は約5分ごと ・ " + freshness(remote.optLong("lastPowerPollAt", 0)));
         card("室内");
-        JSONObject env = local.optJSONObject("env");
+        JSONObject env = home == null ? null : home.optJSONObject("env");
         row("室温", number(env, "temperature", "℃"));
         row("湿度", number(env, "humidity", "%"));
         row("CO2", number(env, "co2", "ppm"));
@@ -198,6 +205,10 @@ final class MyHomeViewer {
     }
     private static String presence(String v) { return "home".equals(v) ? "在宅" : "away".equals(v) ? "外出" : "checking".equals(v) ? "確認中" : "不明"; }
     private static String state(String v) { return "on".equalsIgnoreCase(v) ? "オン" : "off".equalsIgnoreCase(v) ? "オフ" : v.isEmpty() || "unknown".equals(v) ? "不明" : v; }
+    private static String homeState(JSONObject home, String key, boolean old) {
+        String value = state(home == null ? "unknown" : home.optString(key, "unknown"));
+        return old ? value + "（古い情報）" : value;
+    }
     private static String number(JSONObject o, String key, String suffix) { return o == null || o.isNull(key) ? "―" : o.optString(key) + suffix; }
     private static String freshness(long millis) { if (millis <= 0) return "・時刻不明"; long sec = Math.max(0, (System.currentTimeMillis() - millis) / 1000); return "・" + (sec < 60 ? sec + "秒前" : java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(new java.util.Date(millis))); }
     private int dp(int n) { return Math.round(n * activity.getResources().getDisplayMetrics().density); }

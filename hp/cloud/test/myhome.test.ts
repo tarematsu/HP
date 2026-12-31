@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { myHomePayload } from "../src/myhome";
+import { mergeMyHomePayload, myHomePayload, sanitizeMyHomeState } from "../src/myhome";
 import type { SwitchBotState } from "../src/switchbot_types";
 
 describe("myhome read model", () => {
@@ -27,5 +27,29 @@ describe("myhome read model", () => {
     expect(myHomePayload(null, null)).toMatchObject({
       observedAt: null, presence: "unknown", totalPlugWatts: null, devices: [],
     });
+  });
+
+  it("sanitizes tablet home state to the allowlist", () => {
+    const result = sanitizeMyHomeState({
+      tv: "on", tablet: "bad", pc: "off", llm: "unknown", presence: "invalid",
+      phonePresent: true, poweredOff: true, absentSinceWall: 10, lastMotionAt: 20,
+      pendingCheckAt: Infinity, sleep: { active: true, start: 22, end: 7, secret: "x" },
+      env: { temperature: 20, humidity: 50, co2: 600, observedAt: 30, deviceId: "secret" },
+      updatedAt: 40, token: "secret", deviceId: "secret",
+    });
+    expect(result).toEqual({
+      tv: "on", tablet: "unknown", pc: "off", llm: "unknown", presence: "unknown",
+      phonePresent: true, poweredOff: true, absentSinceWall: 10, lastMotionAt: 20,
+      sleep: { active: true, start: 22, end: 7 },
+      env: { temperature: 20, humidity: 50, co2: 600, observedAt: 30 }, updatedAt: 40,
+    });
+    expect(JSON.stringify(result)).not.toContain("secret");
+  });
+
+  it("includes sanitized cloud home state alongside SwitchBot fields", () => {
+    const home = sanitizeMyHomeState({ presence: "away", updatedAt: 50, deviceId: "secret" });
+    const result = mergeMyHomePayload(myHomePayload(null, null), home);
+    expect(result).toMatchObject({ presence: "unknown", home: { presence: "away", updatedAt: 50 } });
+    expect(JSON.stringify(result)).not.toContain("secret");
   });
 });

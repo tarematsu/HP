@@ -44,7 +44,7 @@ import {
   readEnvironmentLatest,
 } from "./environment_latest";
 import { readWeatherLatest } from "./weather_latest";
-import { readMyHome } from "./myhome";
+import { readMyHome, writeMyHomeState } from "./myhome";
 import { readMail, receiveMail } from "./mail";
 import {
   readLocalLlm, readLocalLlmImage, readLocalLlmJob,
@@ -438,6 +438,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
     if (!await authorizedAssetsRead(request, env)) return unauthorized();
     return readMyHome(env);
+  }
+
+  if (path === "/v1/myhome/state") {
+    if (request.method !== "POST") return methodNotAllowed(["POST"]);
+    if (!authorizedAssetsWrite(request, env)) return unauthorized();
+    return writeMyHomeState(request, env);
   }
 
   if (path === "/v1/weather") {
