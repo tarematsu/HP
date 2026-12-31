@@ -547,15 +547,52 @@ export async function readLocalLlm(
 }
 
 export async function readLocalLlmJob(
-  env: Env,
+  env: Env, request?: Request,
 ): Promise<Response> {
   let state: LocalLlmState;
+  let etag: string | null = null;
   try {
-    state = (await load(env)).state;
+    const loaded = await load(env);
+    state = loaded.state;
+    etag = loaded.etag;
   } catch {
     state = { seq: 0, messages: [],
       power: { ...EMPTY_POWER }, watchUntil: 0,
       session: 0, ...EMPTY_SYNC };
+  }
+  const waitRaw = Number(request?.url
+    ? new URL(request.url).searchParams.get("wait") ?? "0"
+    : "0");
+  const waitSec = Number.isFinite(waitRaw)
+    ? Math.min(25, Math.max(0, waitRaw)) : 0;
+  const hasPending = (value: LocalLlmState) =>
+    value.messages.some(m => m.status === "pending"
+      && Date.now() - m.ts <= PENDING_TTL_MS);
+  const deadline = Date.now() + waitSec * 1000;
+  if (waitSec > 0 && !hasPending(state)
+      && state.watchUntil <= Date.now()
+      && env.DATA_BUCKET
+      && typeof env.DATA_BUCKET.head === "function") {
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve,
+        Math.min(1000, deadline - Date.now())));
+      try {
+        const current = await env.DATA_BUCKET.head(KEY);
+        const nextEtag = typeof current?.etag === "string"
+          ? current.etag : null;
+        if (nextEtag !== etag) {
+          const refreshed = await load(env);
+          state = refreshed.state;
+          etag = refreshed.etag;
+          if (hasPending(state) || state.watchUntil > Date.now()) {
+            break;
+          }
+        }
+      } catch {
+        // Keep the last readable state if head is unavailable.
+        break;
+      }
+    }
   }
   // llm-tab-context-v1: context MUST end at the
   // pending prompt itself. Excluding pending user rows

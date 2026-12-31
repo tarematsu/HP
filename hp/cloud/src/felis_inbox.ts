@@ -1130,7 +1130,7 @@ export async function readFelisReplies(
 ): Promise<Response> {
   const params = new URL(request.url).searchParams;
   const after = Number(params.get("after") ?? "0");
-  const waitSec = Math.min(25, Math.max(0,
+  const waitSec = Math.min(50, Math.max(0,
     Number(params.get("wait") ?? "0") || 0));
   const deadline = Date.now() + waitSec * 1000;
   const stateCache = makePollCache<FelisInboxState>();

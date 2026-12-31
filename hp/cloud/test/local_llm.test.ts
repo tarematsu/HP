@@ -71,6 +71,27 @@ describe("local llm mailbox", () => {
       model: "" });
   });
 
+  it("job wait=0 returns immediately and pending jobs bypass wait",
+    async () => {
+      const env = makeEnv();
+      const started = Date.now();
+      const empty = await (await readLocalLlmJob(env,
+        new Request("https://example.test/v1/local-llm/job?wait=0")))
+        .json() as { pending: unknown[] };
+      expect(empty.pending).toEqual([]);
+      expect(Date.now() - started).toBeLessThan(500);
+
+      await receiveLocalLlm(post({
+        id: "wait1", kind: "chat", text: "待機中の質問",
+      }), env);
+      const pendingStarted = Date.now();
+      const pending = await (await readLocalLlmJob(env,
+        new Request("https://example.test/v1/local-llm/job?wait=5")))
+        .json() as { pending: Array<{ id: string }> };
+      expect(pending.pending.map(m => m.id)).toEqual(["wait1"]);
+      expect(Date.now() - pendingStarted).toBeLessThan(500);
+    });
+
   it("queues power commands and rejects bad actions",
     async () => {
       const env = makeEnv();

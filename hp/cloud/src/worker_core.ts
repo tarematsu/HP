@@ -547,7 +547,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     }
     return request.method === "POST"
       ? receiveLocalLlmJob(request, env)
-      : readLocalLlmJob(env);
+      : readLocalLlmJob(env, request);
   }
 
   // llm-image-gen-v1: generated image readback,
