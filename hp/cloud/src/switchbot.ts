@@ -286,18 +286,73 @@ export async function switchBotCommandDevices(baseEnv: Env): Promise<Response> {
 export async function switchBotCommand(request: Request, baseEnv: Env): Promise<Response> {
   const body = asRecord(await request.json().catch(() => null));
   const action = body.action;
-  if (typeof action !== "string" || (action !== "aircon_off" && !Object.hasOwn(LOCAL_COMMANDS, action))) {
+  if (typeof action !== "string" || (action !== "aircon_off" && action !== "away_plugs_off" && !Object.hasOwn(LOCAL_COMMANDS, action))) {
     return json({ ok: false, error: "unsupported action" }, { status: 400 });
   }
   const deviceId = typeof body.deviceId === "string" ? body.deviceId : undefined;
   const deviceName = typeof body.deviceName === "string" ? body.deviceName : undefined;
-  if (action !== "aircon_off" && !deviceId && !deviceName) return json({ ok: false, error: "deviceId or deviceName is required" }, { status: 400 });
+  if (action !== "aircon_off" && action !== "away_plugs_off" && !deviceId && !deviceName) return json({ ok: false, error: "deviceId or deviceName is required" }, { status: 400 });
   const env = baseEnv as SwitchBotEnv;
   let lists: ApiDevicesResponse;
   try {
     lists = await commandDevices(env);
   } catch (error) {
     return json({ ok: false, error: error instanceof Error ? error.message.slice(0, 200) : "device list failed" }, { status: 502 });
+  }
+  if (action === "away_plugs_off") {
+    // onlyWasher rechecks (washer was running at away time)
+    // must not re-off 居室/キッチン the user turned back on.
+    const targets = body.onlyWasher === true
+      ? ["洗濯機"] as const
+      : ["居室", "キッチン", "洗濯機"] as const;
+    const results: Array<{ deviceName: string; result: string; watts?: number }> = [];
+    for (const name of targets) {
+      const matches = (lists.deviceList ?? []).filter(device => device.deviceName === name);
+      if (matches.length === 0) {
+        results.push({ deviceName: name, result: "not-found" });
+        continue;
+      }
+      if (matches.length > 1) {
+        results.push({ deviceName: name, result: "ambiguous" });
+        continue;
+      }
+      const target = matches[0]!;
+      if (!PLUG_TYPES.has(target.deviceType ?? "")) {
+        results.push({ deviceName: name, result: "error" });
+        continue;
+      }
+      let watts: number | null = null;
+      if (name === "洗濯機") {
+        try {
+          const status = await switchBotApi<Record<string, unknown>>(env, `/devices/${encodeURIComponent(target.deviceId)}/status`);
+          watts = numberValue(status.weight) ?? numberValue(status.watts);
+        } catch {
+          watts = null;
+        }
+        if (watts === null) {
+          results.push({ deviceName: name, result: "skipped-unknown" });
+          continue;
+        }
+        if (watts > 10) {
+          results.push({ deviceName: name, result: "skipped-watts", watts });
+          continue;
+        }
+      }
+      if (body.dryRun === true) {
+        results.push({ deviceName: name, result: "would-off", ...(watts === null ? {} : { watts }) });
+        continue;
+      }
+      try {
+        await sendSwitchBotCommand(env, target.deviceId, "turnOff");
+        results.push({ deviceName: name, result: "off", ...(watts === null ? {} : { watts }) });
+      } catch {
+        results.push({ deviceName: name, result: "error" });
+      }
+    }
+    const pending = results.some(result =>
+      (result.deviceName === "洗濯機" && (result.result === "skipped-watts" || result.result === "skipped-unknown"))
+      || result.result === "error");
+    return json({ ok: !results.some(result => result.result === "error"), action, ...(body.dryRun === true ? { dryRun: true } : {}), pending, results });
   }
   let device: ApiDevice | undefined;
   if (action === "aircon_off") {
