@@ -650,7 +650,8 @@ public class MainActivityLayoutTest {
                 .get(0).getLanguage());
         assertTrue(input.requestFocus());
         assertTrue(input.hasFocus());
-        // Let several poll renders run (1.5s cadence).
+        // Let poll renders run; idle polling now reschedules
+        // at 6s after the initial tab-open poll.
         org.robolectric.shadows.ShadowLooper
                 .idleMainLooper(5,
                         java.util.concurrent.TimeUnit.SECONDS);

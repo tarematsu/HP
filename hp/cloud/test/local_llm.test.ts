@@ -20,6 +20,9 @@ function makeEnv() {
       store.set(key, value);
       return {};
     },
+    async head() {
+      return { etag: "e1" };
+    },
   };
   return { DATA_BUCKET: bucket } as unknown as Env;
 }
@@ -90,6 +93,19 @@ describe("local llm mailbox", () => {
         .json() as { pending: Array<{ id: string }> };
       expect(pending.pending.map(m => m.id)).toEqual(["wait1"]);
       expect(Date.now() - pendingStarted).toBeLessThan(500);
+    });
+
+  it("watched job wait still waits when there is no pending item",
+    async () => {
+      const env = makeEnv();
+      await receiveLocalLlm(
+        post({ id: "w-wait", kind: "watch" }), env);
+      const started = Date.now();
+      const job = await (await readLocalLlmJob(env,
+        new Request("https://example.test/v1/local-llm/job?wait=0.05")))
+        .json() as { pending: unknown[] };
+      expect(job.pending).toEqual([]);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(40);
     });
 
   it("queues power commands and rejects bad actions",

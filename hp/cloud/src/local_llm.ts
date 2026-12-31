@@ -568,9 +568,10 @@ export async function readLocalLlmJob(
   const hasPending = (value: LocalLlmState) =>
     value.messages.some(m => m.status === "pending"
       && Date.now() - m.ts <= PENDING_TTL_MS);
-  const deadline = Date.now() + waitSec * 1000;
-  if (waitSec > 0 && !hasPending(state)
-      && state.watchUntil <= Date.now()
+  const watched = state.watchUntil > Date.now();
+  const boundedWaitSec = watched ? Math.min(5, waitSec) : waitSec;
+  const deadline = Date.now() + boundedWaitSec * 1000;
+  if (boundedWaitSec > 0 && !hasPending(state)
       && env.DATA_BUCKET
       && typeof env.DATA_BUCKET.head === "function") {
     while (Date.now() < deadline) {
@@ -584,9 +585,13 @@ export async function readLocalLlmJob(
           const refreshed = await load(env);
           state = refreshed.state;
           etag = refreshed.etag;
-          if (hasPending(state) || state.watchUntil > Date.now()) {
-            break;
-          }
+        }
+        // req-budget-v1: return on pending, or when the
+        // watch state flips either way (tab opened while
+        // idle-waiting, or watch expired while watched).
+        if (hasPending(state)
+            || (state.watchUntil > Date.now()) !== watched) {
+          break;
         }
       } catch {
         // Keep the last readable state if head is unavailable.

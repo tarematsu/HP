@@ -226,8 +226,8 @@ final class LlmViewer {
             attachThumbs = new java.util.HashMap<>();
 
     // Realtime status only while this tab is open:
-    // poll 1.5s + watch heartbeat 15s, both stop in
-    // close(); nothing runs in the background.
+    // active poll 1.5s, idle poll 6s, watch heartbeat
+    // 15s; all stop in close().
     private final Runnable poll = new Runnable() {
         @Override public void run() {
             if (!open) return;
@@ -236,7 +236,11 @@ final class LlmViewer {
             // lockout expires on screen even if every
             // fetch is failing.
             render();
-            handler.postDelayed(this, 1500);
+            boolean active = busy() || chatSending
+                    || chatWaiting || localPending;
+            // req-budget-v1: idle tabs poll less often to
+            // reduce Worker requests while the viewer stays open.
+            handler.postDelayed(this, active ? 1500 : 6000);
         }
     };
     private final Runnable watch = new Runnable() {
