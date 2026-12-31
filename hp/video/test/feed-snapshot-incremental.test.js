@@ -60,13 +60,13 @@ function seed(sqlite) {
   const rows = [
     // id, status, group, width, durationMs, classification
     [1, 'active', 'group-alpha-1', 1280, 60000, 'other'],
-    [2, 'active', 'group-alpha-1', 1920, 60500, 'anime'],
+    [2, 'active', 'group-alpha-1', 1920, 120000, 'anime'],
     // Duration far from the group reference: split winner.
     [3, 'active', 'group-alpha-1', 640, 30000, 'other'],
     [4, 'active', 'group-beta-22', 1280, 45000, null],
-    [5, 'active', 'group-beta-22', 1920, 45200, 'anime'],
+    [5, 'active', 'group-beta-22', 1920, 120000, 'anime'],
     [6, 'active', null, null, null, null],
-    [7, 'active', null, 1280, 20000, 'anime'],
+    [7, 'active', null, 1280, 120000, 'anime'],
     [8, 'dead', 'group-alpha-1', 2560, 60200, 'other'],
     [9, 'hidden', null, null, null, null],
     [10, 'active', 'group-gamma-3', 1280, 80000, 'other'],
@@ -148,6 +148,9 @@ function normalizeRow(row) {
     mediaUrl: row.mediaUrl,
     firstSeenAt: new Date(Date.parse(row.firstSeenAt)).toISOString(),
     classification: row.classification ?? null,
+    width: row.width ?? null,
+    height: row.height ?? null,
+    durationMs: row.durationMs ?? null,
   };
 }
 
@@ -177,16 +180,19 @@ function makeHarness(options) {
       return sqlite.prepare(ACTIVE_PLAYBACK_ROWS_SQL).all()
         .filter((row) => isFeedEligibleVideo(
           row.mediaUrl, row.classification, row.firstSeenAt,
-          lastAt, row.width, row.height))
+          lastAt, row.width, row.height, row.durationMs))
         .map(normalizeRow);
     },
     snapshotRows() {
       const body = JSON.parse(bucket.objects.get(SNAPSHOT_KEY).body);
-      return body.items.map(([id, mediaUrl, firstSeenMs, flag]) => ({
+      return body.items.map(([id, mediaUrl, firstSeenMs, flag, width, height, durationMs]) => ({
         id,
         mediaUrl,
         firstSeenAt: new Date(firstSeenMs).toISOString(),
         classification: flag === 'a' ? 'anime' : flag === 'o' ? 'other' : null,
+        width: width > 0 ? width : null,
+        height: height > 0 ? height : null,
+        durationMs: durationMs > 0 ? durationMs : null,
       }));
     },
     assertOracle(message) {

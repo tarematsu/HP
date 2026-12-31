@@ -19,7 +19,8 @@ const ITEM_STATE_QUERY = `WITH incoming AS (
         existing.first_seen_at AS firstSeenAt,
         metadata.classification AS classification,
         metadata.width AS width,
-        metadata.height AS height
+        metadata.height AS height,
+        metadata.duration_ms AS durationMs
    FROM incoming
    LEFT JOIN video_blocklist AS excluded
      ON excluded.canonical_key = incoming.canonicalKey
@@ -71,11 +72,11 @@ export async function filterExcludedItems(db, items, nowMs = Date.now()) {
     return { items: [], blockedCount: 0, deathCount: 0, retiredCount: 0 };
   }
   // Collection-stage URL selection: a candidate whose URL (or
-  // stored metadata) is below its retention floor and whose stored
-  // first_seen_at is already past is skipped here, and a purged
+  // stored metadata) is below its retention floor is skipped here,
+  // and a purged
   // candidate stays skipped via its tombstone, so neither can
-  // re-enter as a fresh "recent" item. New below-floor candidates
-  // are accepted and kept for their first 7 days.
+  // re-enter as a fresh "recent" item. New below-floor vertical or
+  // horizontal candidates are accepted and kept for their first 7 days.
   const pastCutoff = new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString();
   const byKey = new Map(items.map((item) => [item.key, item]));
   const stateStatements = orientationPayloads(items)
@@ -95,7 +96,7 @@ export async function filterExcludedItems(db, items, nowMs = Date.now()) {
         const item = byKey.get(row.canonicalKey);
         const eligible = item && isFeedEligibleVideo(
           item.url, row.classification, row.firstSeenAt, nowMs,
-          row.width, row.height);
+          row.width, row.height, row.durationMs);
         if (!eligible) {
           retiredKeys.add(row.canonicalKey);
         } else if (row.savedOrientation == null

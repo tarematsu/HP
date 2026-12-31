@@ -3,10 +3,11 @@ import test from 'node:test';
 
 import { publishFeedSnapshot, refreshFeedSnapshot } from '../src/feed-snapshot.js';
 
-test('feed snapshot refresh coalesces bursts to avoid repeated full scans', async () => {
+test('v6 snapshot does not throttle the first v7 refresh', async () => {
   let dbQueries = 0;
+  const puts = [];
   const env = {
-    DB: { prepare() { dbQueries += 1; throw new Error('must not scan'); } },
+    DB: { prepare() { return { async all() { dbQueries += 1; return { results: [] }; } }; } },
     DATA_BUCKET: {
       async head() {
         return {
@@ -16,11 +17,13 @@ test('feed snapshot refresh coalesces bursts to avoid repeated full scans', asyn
             schemaVersion: '6'
           }
         };
-      }
+      },
+      async put(key, body, options) { puts.push({ key, body, options }); }
     }
   };
-  assert.equal(await refreshFeedSnapshot(env, '2026-12-17T16:03:00.000Z'), 123);
-  assert.equal(dbQueries, 0);
+  assert.equal(await refreshFeedSnapshot(env, '2026-12-17T16:03:00.000Z'), 0);
+  assert.equal(dbQueries, 1);
+  assert.ok(puts.some((put) => put.key === 'video/active-playback/v1.json'));
 });
 
 test('unchanged refresh updates the throttle marker so stale snapshot metadata cannot retrigger scans', async () => {
@@ -198,8 +201,8 @@ test('publish writes the snapshot body before the checkpoint marker', async () =
   assert.deepEqual(published.categoryCounts, { vertical: 1, horizontal: 1, 'vertical-past': 0, 'horizontal-past': 0, anime: 1 });
   // The horizontal anime-classified row (id 3) must not leak into
   // the horizontal feed; anime lives in the anime feed only
-  // (user check 2026-12-20). Bodies are v5 tuples
-  // [id, mediaUrl, firstSeenMs, flag].
+  // (user check 2026-12-20). Bodies are v7 tuples
+  // [id, mediaUrl, firstSeenMs, flag, width, height, durationMs].
   const categoryIds = (put) => JSON.parse(put.body).items.map((item) => item[0]);
   assert.deepEqual(categoryIds(puts[2]), [2]);
   assert.deepEqual(categoryIds(puts[3]), [1]);

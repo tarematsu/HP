@@ -9,6 +9,7 @@ import {
 import {
   inferVideoDimensions,
   inferVideoOrientation as inferServerOrientation,
+  feedSnapshotCategory,
   isFeedEligibleVideo,
   isFullHdVideo,
   isHdVideo,
@@ -160,4 +161,11 @@ test('recent/past feed split at exactly 7 days since first collection', async ()
   assert.equal(feedSnapshotCategory(vSd, null, at(now), now), 'vertical');
   assert.equal(feedSnapshotCategory(vSd, 'anime', at(now), now), null);
   assert.equal(feedSnapshotCategory(hHd, 'anime', at(boundary - 1), now), 'anime');
+  assert.equal(isFeedEligibleVideo(hHd, 'anime', at(now), now, 1280, 720, 61000), false);
+  assert.equal(matchesVideoOrientationFilter(hHd, 'anime', 'anime', at(now), now, 1280, 720, 61000), false);
+  assert.equal(feedSnapshotCategory(hHd, 'anime', at(now), now, 1280, 720, 61000), null);
+  assert.equal(isFeedEligibleVideo(hHd, 'anime', at(now), now, 1280, 720, 61001), true);
+  assert.equal(isFeedEligibleVideo(hHd, 'anime', at(now), now, 1280, 720, null), true);
+  assert.equal(isFeedEligibleVideo(hHd, 'anime', at(now), now, 1280, 720, 0), true);
+  assert.equal(isFeedEligibleVideo(v, null, at(now), now, null, null, 30000), true);
 });

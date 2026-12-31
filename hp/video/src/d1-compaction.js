@@ -131,7 +131,7 @@ function feedIdValue(row) {
 }
 
 function feedContentValue(row) {
-  // Hash every field persisted in the v5 snapshot tuple. Classification
+  // Hash every field persisted in the v7 snapshot tuple. Classification
   // or firstSeenAt changes alone must republish; otherwise the anime
   // filter can serve stale data until the UTC day rollover.
   const firstSeenMs = Date.parse(row?.firstSeenAt || '');
@@ -140,6 +140,9 @@ function feedContentValue(row) {
     String(row?.mediaUrl || ''),
     Number.isFinite(firstSeenMs) ? firstSeenMs : String(row?.firstSeenAt || ''),
     row?.classification === 'anime' ? 'a' : row?.classification === 'other' ? 'o' : '',
+    Number(row?.width) > 0 ? Number(row.width) : 0,
+    Number(row?.height) > 0 ? Number(row.height) : 0,
+    Number(row?.durationMs) > 0 ? Number(row.durationMs) : 0,
   ];
 }
 

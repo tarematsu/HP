@@ -136,6 +136,9 @@ export function inferVideoOrientation(mediaUrl) {
 // time, so a video moves recent -> past exactly 7 days after it was
 // first collected, regardless of later re-collection.
 export const FEED_RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+// Anime keeps only duration > 61s; known duration <= 61000 is ineligible.
+// Unknown duration is kept until metadata probing fills duration_ms.
+export const ANIME_MIN_DURATION_MS = 61000;
 
 export function isRecentFeedItem(firstSeenAt, nowMs = Date.now()) {
   const seenMs = Date.parse(firstSeenAt || '');
@@ -145,15 +148,19 @@ export function isRecentFeedItem(firstSeenAt, nowMs = Date.now()) {
 // Single retention rule (2026-12-29): recent vertical/horizontal
 // (first collected within 7 days, or age unknown) keep every
 // resolution; past vertical/horizontal keep near-Full-HD only;
-// anime keeps HD or above at any age. Everything below its floor
+// anime keeps HD or above and duration > 61s at any age. Known anime
+// durations <= 61000ms are below its floor; unknown durations are kept.
+// Everything below its floor
 // is excluded from every feed and deleted from D1 by the
 // retention purge.
 export function isFeedEligibleVideo(
   mediaUrl, classification = null, firstSeenAt = null,
-  nowMs = Date.now(), width = null, height = null
+  nowMs = Date.now(), width = null, height = null, durationMs = null
 ) {
   if (classification === 'anime') {
-    return isHdVideo(mediaUrl, width, height);
+    const duration = Number(durationMs);
+    return isHdVideo(mediaUrl, width, height)
+      && !(Number.isFinite(duration) && duration > 0 && duration <= ANIME_MIN_DURATION_MS);
   }
   if (firstSeenAt == null || isRecentFeedItem(firstSeenAt, nowMs)) {
     return true;
@@ -162,18 +169,19 @@ export function isFeedEligibleVideo(
 }
 
 export function matchesVideoOrientationFilter(
-  mediaUrl, filter, classification = null, firstSeenAt = null, nowMs = Date.now()
+  mediaUrl, filter, classification = null, firstSeenAt = null, nowMs = Date.now(),
+  width = null, height = null, durationMs = null
 ) {
   const normalized = normalizeVideoOrientationFilter(filter);
   // Retention lives here so every read path (category snapshot,
   // combined snapshot, D1 fallback) enforces it even against
   // snapshots published before a floor change.
   if (normalized === 'both') {
-    return isFeedEligibleVideo(mediaUrl, classification, firstSeenAt, nowMs);
+    return isFeedEligibleVideo(mediaUrl, classification, firstSeenAt, nowMs, width, height, durationMs);
   }
   if (normalized === 'anime') {
     return classification === 'anime'
-      && isFeedEligibleVideo(mediaUrl, classification, firstSeenAt, nowMs);
+      && isFeedEligibleVideo(mediaUrl, classification, firstSeenAt, nowMs, width, height, durationMs);
   }
   if (classification === 'anime') return false;
   const past = normalized.endsWith('-past');
@@ -198,12 +206,12 @@ export const FEED_SNAPSHOT_CATEGORIES = [
 ];
 
 // Returns null when the item is below its retention floor (past
-// vertical/horizontal = near-Full-HD only, anime = HD or above,
+// vertical/horizontal = near-Full-HD only, anime = HD and >61s,
 // recent vertical/horizontal = every resolution), so category
 // snapshots never publish it. The combined snapshot is the eligible superset;
 // read-time filtering enforces the same rule.
-export function feedSnapshotCategory(mediaUrl, classification, firstSeenAt, nowMs) {
-  if (!isFeedEligibleVideo(mediaUrl, classification, firstSeenAt, nowMs)) {
+export function feedSnapshotCategory(mediaUrl, classification, firstSeenAt, nowMs, width = null, height = null, durationMs = null) {
+  if (!isFeedEligibleVideo(mediaUrl, classification, firstSeenAt, nowMs, width, height, durationMs)) {
     return null;
   }
   if (classification === 'anime') return 'anime';

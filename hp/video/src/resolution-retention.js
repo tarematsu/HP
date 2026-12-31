@@ -1,13 +1,13 @@
 import { isFeedEligibleVideo } from './video-orientation.js';
 
-// Hourly bounded purge of past below-floor videos (see
+// Hourly bounded purge of below-floor videos (see
 // video-orientation.js isFeedEligibleVideo): scans videos by id
-// cursor, tombstones + deletes the ineligible past rows. Feed
+// cursor, tombstones + deletes every row below its feed floor. Feed
 // reads already exclude them, so this only reclaims D1 rows and
 // stops liveness/metadata work on them. One cycle covers every
 // id that existed at cycle start; the next cycle starts the
-// following hour, so a video crossing the 7-day boundary is
-// deleted within one cycle of becoming past.
+// following hour, so a video crossing the 7-day boundary or receiving
+// short anime duration metadata is deleted within one cycle of becoming ineligible.
 export const RESOLUTION_RETENTION_BATCH_SIZE = 2000;
 
 const STATE_SQL = `SELECT cursor_id AS cursorId, upper_id AS upperId,
@@ -20,7 +20,8 @@ const ROWS_SQL = `SELECT video.id AS id,
        video.first_seen_at AS firstSeenAt,
        metadata.classification AS classification,
        metadata.width AS width,
-       metadata.height AS height
+       metadata.height AS height,
+       metadata.duration_ms AS durationMs
   FROM videos AS video
   LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
  WHERE video.id > ? AND video.id <= ?
@@ -54,7 +55,7 @@ export async function runResolutionRetention(env, nowMs = Date.now()) {
   const rows = result?.results || [];
   const doomed = rows.filter((row) => !isFeedEligibleVideo(
     row.mediaUrl, row.classification, row.firstSeenAt, nowMs,
-    row.width, row.height));
+    row.width, row.height, row.durationMs));
   const retiredAt = new Date(nowMs).toISOString();
   const lastId = rows.length ? number(rows[rows.length - 1].id) : upperId;
   const cycleComplete = rows.length < RESOLUTION_RETENTION_BATCH_SIZE

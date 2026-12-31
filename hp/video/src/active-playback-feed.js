@@ -50,7 +50,7 @@ function parseFallbackSnapshot(value) {
     rows: prepareWeightedRows(value.rows
       .filter((row) => isFeedEligibleVideo(
         row.mediaUrl, row.classification, row.firstSeenAt,
-        Date.parse(generatedAt) || Date.now(), row.width, row.height))
+        Date.parse(generatedAt) || Date.now(), row.width, row.height, row.durationMs))
       .map((row) => ({
         id: Number(row.id),
         mediaUrl: row.mediaUrl,
@@ -58,7 +58,8 @@ function parseFallbackSnapshot(value) {
         orientation: inferVideoOrientation(row.mediaUrl),
         classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null,
         width: Number(row.width) > 0 ? Number(row.width) : null,
-        height: Number(row.height) > 0 ? Number(row.height) : null
+        height: Number(row.height) > 0 ? Number(row.height) : null,
+        durationMs: Number(row.durationMs) > 0 ? Number(row.durationMs) : null
       })), Date.parse(generatedAt))
   };
 }
@@ -131,7 +132,7 @@ async function readFallbackSnapshot(db) {
     rows: prepareWeightedRows((primed ? primed.rows : (result?.results || []))
       .filter((row) => isFeedEligibleVideo(
         row?.mediaUrl, row?.classification, row?.firstSeenAt,
-        Date.parse(generatedAt) || Date.now(), row?.width, row?.height))
+        Date.parse(generatedAt) || Date.now(), row?.width, row?.height, row?.durationMs))
       .map((row) => ({
         id: Number(row.id),
         mediaUrl: String(row.mediaUrl || ''),
@@ -139,7 +140,8 @@ async function readFallbackSnapshot(db) {
         orientation: inferVideoOrientation(String(row.mediaUrl || '')),
         classification: row.classification === 'anime' || row.classification === 'other' ? row.classification : null,
         width: Number(row.width) > 0 ? Number(row.width) : null,
-        height: Number(row.height) > 0 ? Number(row.height) : null
+        height: Number(row.height) > 0 ? Number(row.height) : null,
+        durationMs: Number(row.durationMs) > 0 ? Number(row.durationMs) : null
       })).filter(validFallbackRow), Date.parse(generatedAt))
   };
   fallbackRowsCaches.set(db, {
@@ -174,7 +176,8 @@ export async function readAllActivePlaybackCursorPage(db, options = {}, env = nu
   const candidates = orientation === 'both'
     ? fallback.rows
     : fallback.rows.filter((row) => matchesVideoOrientationFilter(
-      row.mediaUrl, orientation, row.classification, row.firstSeenAt));
+      row.mediaUrl, orientation, row.classification, row.firstSeenAt,
+      Date.parse(fallback.generatedAt) || Date.now(), row.width, row.height, row.durationMs));
   const generatedAtMs = Date.parse(fallback.generatedAt);
   const page = buildWeightedPlaybackPage(candidates, {
     ...options,

@@ -20,8 +20,8 @@ const SNAPSHOT_KEY = 'video/active-playback/v1.json';
 // full scan. Content-unchanged refreshes do not rewrite the snapshot, so
 // its generatedAt goes stale and cannot throttle later scans by itself.
 const SNAPSHOT_REFRESH_MARKER_KEY = 'video/active-playback/v1.refresh.json';
-const SNAPSHOT_SCHEMA_VERSION = 6;
-const SNAPSHOT_READ_VERSIONS = new Set([4, 5, 6]);
+const SNAPSHOT_SCHEMA_VERSION = 7;
+const SNAPSHOT_READ_VERSIONS = new Set([4, 5, 6, 7]);
 const SNAPSHOT_CACHE_TTL_MS = 5 * 60_000;
 // Full active-video scan costs ~42k rows read per refresh; coalesce bursts.
 const SNAPSHOT_REFRESH_MIN_INTERVAL_MS = 5 * 60_000;
@@ -58,17 +58,19 @@ function validItem(value) {
     && (value.classification == null || ['anime', 'other'].includes(String(value.classification)));
 }
 
-// v6 items are tuples [id, mediaUrl, firstSeenMs, flag, width,
-// height] where flag is 'a' (anime), 'o' (other) or '' (null) and
+// v7 items append durationMs to v6 tuples; 0 means unknown. v6 items
+// are [id, mediaUrl, firstSeenMs, flag, width, height] where flag is
+// 'a' (anime), 'o' (other) or '' (null) and
 // width/height are the probed dimensions (0 = unknown, URL segment
 // decides); orientation is re-derived from the URL. Carrying the
 // dimensions keeps retention eligibility identical between the
 // full scan, incremental merge and read paths. v5 tuples and v4
 // object items remain readable for rollback safety.
 function decodeItem(item, version) {
-  if (version === 5 || version === 6) {
-    if (!Array.isArray(item) || item.length !== (version === 6 ? 6 : 4)) return null;
-    const [id, mediaUrl, firstSeenMs, flag, width, height] = item;
+  if (version === 5 || version === 6 || version === 7) {
+    const expectedLength = version === 7 ? 7 : version === 6 ? 6 : 4;
+    if (!Array.isArray(item) || item.length !== expectedLength) return null;
+    const [id, mediaUrl, firstSeenMs, flag, width, height, durationMs] = item;
     if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) return null;
     if (typeof mediaUrl !== 'string' || !mediaUrl) return null;
     if (!Number.isFinite(Number(firstSeenMs))) return null;
@@ -80,7 +82,8 @@ function decodeItem(item, version) {
       orientation: inferVideoOrientation(mediaUrl),
       classification: flag === 'a' ? 'anime' : flag === 'o' ? 'other' : null,
       width: Number(width) > 0 ? Number(width) : null,
-      height: Number(height) > 0 ? Number(height) : null
+      height: Number(height) > 0 ? Number(height) : null,
+      durationMs: Number(durationMs) > 0 ? Number(durationMs) : null
     };
   }
   if (!validItem(item)) return null;
@@ -119,7 +122,8 @@ function encodeSnapshotBody(snapshot) {
       Date.parse(item.firstSeenAt) || 0,
       item.classification === 'anime' ? 'a' : item.classification === 'other' ? 'o' : '',
       Number(item.width) > 0 ? Number(item.width) : 0,
-      Number(item.height) > 0 ? Number(item.height) : 0
+      Number(item.height) > 0 ? Number(item.height) : 0,
+      Number(item.durationMs) > 0 ? Number(item.durationMs) : 0
     ])
   });
 }
@@ -206,17 +210,18 @@ export async function readFeedSnapshotPage(db, options, env = null) {
   const limit = Math.max(0, Number(options.limit) || 0);
   if (!limit) return { items: [], nextCursor: null };
   // Snapshots published before a retention change may still hold
-  // below-floor past rows; never serve them.
+  // below-floor rows; never serve them.
   const hdItems = snapshot.items.filter((item) => isFeedEligibleVideo(
     item.mediaUrl, item.classification, item.firstSeenAt,
-    Date.now(), item.width, item.height));
+    Date.now(), item.width, item.height, item.durationMs));
   // Age split is re-checked at read time against now, so a video
   // leaves the recent feed the moment it crosses 7 days even if the
   // snapshot was published before the boundary.
   const candidates = orientation === 'both'
     ? hdItems
     : hdItems.filter((item) => matchesVideoOrientationFilter(
-      item.mediaUrl, orientation, item.classification, item.firstSeenAt));
+      item.mediaUrl, orientation, item.classification, item.firstSeenAt,
+      Date.now(), item.width, item.height, item.durationMs));
   const snapshotTime = Date.parse(snapshot.generatedAt);
   const page = buildWeightedPlaybackPage(candidates, {
     ...options,
@@ -239,7 +244,7 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt, f
     if (!Number.isSafeInteger(id) || id <= 0 || !mediaUrl || seen.has(id)) continue;
     if (!isFeedEligibleVideo(
       mediaUrl, row?.classification, row?.firstSeenAt,
-      Date.parse(generatedAt) || Date.now(), row?.width, row?.height)) continue;
+      Date.parse(generatedAt) || Date.now(), row?.width, row?.height, row?.durationMs)) continue;
     seen.add(id);
     items.push({
       id,
@@ -248,7 +253,8 @@ export async function publishFeedSnapshot(env, rows, contentHash, generatedAt, f
       orientation: inferVideoOrientation(mediaUrl),
       classification: row?.classification === 'anime' || row?.classification === 'other' ? row.classification : null,
       width: Number(row?.width) > 0 ? Number(row.width) : null,
-      height: Number(row?.height) > 0 ? Number(row.height) : null
+      height: Number(row?.height) > 0 ? Number(row.height) : null,
+      durationMs: Number(row?.durationMs) > 0 ? Number(row.durationMs) : null
     });
   }
   const snapshot = {
@@ -330,7 +336,8 @@ async function publishCategorySnapshots(bucket, snapshot) {
     const items = snapshot.items
       .filter((item) => feedSnapshotCategory(
         item.mediaUrl, item.classification, item.firstSeenAt,
-        Number.isFinite(generatedMs) ? generatedMs : Date.now()) === category)
+        Number.isFinite(generatedMs) ? generatedMs : Date.now(),
+        item.width, item.height, item.durationMs) === category)
       .sort((a, b) => a.id - b.id);
     counts[category] = items.length;
     try {
@@ -558,7 +565,7 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
         (row) => isFeedEligibleVideo(
           row?.mediaUrl, row?.classification, row?.firstSeenAt,
           Date.parse(primed.generatedAt) || Date.now(),
-          row?.width, row?.height));
+          row?.width, row?.height, row?.durationMs));
       const hash = await feedContentHash(hdPrimedRows);
       await publishFeedSnapshot(env, hdPrimedRows, hash, primed.generatedAt, primedVersion);
       if (bucket && feedEpoch != null) {
@@ -668,7 +675,8 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
                 firstSeenAt: item.firstSeenAt,
                 classification: item.classification ?? null,
                 width: item.width ?? null,
-                height: item.height ?? null
+                height: item.height ?? null,
+                durationMs: item.durationMs ?? null
               }));
             const seen = new Set(mergedRows.map((row) => row.id));
             for (const row of winners) {
@@ -683,7 +691,8 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
                   ? row.classification
                   : null,
                 width: row.width ?? null,
-                height: row.height ?? null
+                height: row.height ?? null,
+                durationMs: row.durationMs ?? null
               });
             }
             mergedRows.sort((a, b) => a.id - b.id);
@@ -699,7 +708,7 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
         mergedRows = mergedRows.filter(
           (row) => isFeedEligibleVideo(
             row.mediaUrl, row.classification, row.firstSeenAt,
-            Date.parse(generatedAt) || Date.now(), row.width, row.height));
+            Date.parse(generatedAt) || Date.now(), row.width, row.height, row.durationMs));
         const hash = await feedContentHash(mergedRows);
         await publishFeedSnapshot(env, mergedRows, hash, generatedAt, feedVersion);
         primeActivePlaybackRows(env.DB, mergedRows, generatedAt, feedVersion);
@@ -716,7 +725,7 @@ export async function refreshFeedSnapshot(env, generatedAt = new Date().toISOStr
   const rows = (result?.results || []).filter(
     (row) => isFeedEligibleVideo(
       row?.mediaUrl, row?.classification, row?.firstSeenAt,
-      Date.parse(generatedAt) || Date.now(), row?.width, row?.height));
+      Date.parse(generatedAt) || Date.now(), row?.width, row?.height, row?.durationMs));
   const hash = await feedContentHash(rows);
   await publishFeedSnapshot(env, rows, hash, generatedAt, feedVersion);
   // Share this scan with the D1 fallback path so a snapshot-miss read
