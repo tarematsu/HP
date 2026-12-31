@@ -240,24 +240,39 @@ const LOCAL_COMMANDS = {
   vacuum_dock: { command: "dock", category: "vacuum" },
 } as const;
 
-type LocalCommandAction = keyof typeof LOCAL_COMMANDS;
+type LocalCommandAction = keyof typeof LOCAL_COMMANDS | "aircon_off";
+interface ApiDevicesResponse {
+  deviceList?: ApiDevice[];
+  infraredRemoteList?: ApiDevice[];
+}
 
-async function commandDevices(env: SwitchBotEnv): Promise<ApiDevice[]> {
-  const result = await switchBotApi<{ deviceList?: ApiDevice[] }>(env, "/devices");
-  return Array.isArray(result.deviceList) ? result.deviceList : [];
+async function commandDevices(env: SwitchBotEnv): Promise<ApiDevicesResponse> {
+  const result = await switchBotApi<ApiDevicesResponse>(env, "/devices");
+  return {
+    deviceList: Array.isArray(result.deviceList) ? result.deviceList : [],
+    infraredRemoteList: Array.isArray(result.infraredRemoteList)
+      ? result.infraredRemoteList.map(remote => ({ ...remote, deviceType: remote.remoteType ?? remote.deviceType }))
+      : [],
+  };
 }
 
 /** List only supported SwitchBot plugs and vacuums for the tablet scheduler. */
 export async function switchBotCommandDevices(baseEnv: Env): Promise<Response> {
   try {
-    const devices = await commandDevices(baseEnv as SwitchBotEnv);
-    return json({ ok: true, devices: devices
+    const { deviceList = [], infraredRemoteList = [] } = await commandDevices(baseEnv as SwitchBotEnv);
+    return json({ ok: true, devices: deviceList
       .filter(device => PLUG_TYPES.has(device.deviceType ?? "") || isVacuumType(device.deviceType ?? ""))
       .map(device => ({
         deviceName: device.deviceName ?? "",
         deviceType: device.deviceType ?? "",
         cloudEnabled: device.enableCloudService ?? null,
-      })) });
+        kind: "device" as const,
+      })).concat(infraredRemoteList.map(device => ({
+        deviceName: device.deviceName ?? "",
+        deviceType: device.deviceType ?? "",
+        cloudEnabled: null,
+        kind: "remote" as const,
+      }))) });
   } catch (error) {
     return json({ ok: false, error: error instanceof Error ? error.message.slice(0, 200) : "device list failed" }, { status: 502 });
   }
@@ -267,25 +282,55 @@ export async function switchBotCommandDevices(baseEnv: Env): Promise<Response> {
 export async function switchBotCommand(request: Request, baseEnv: Env): Promise<Response> {
   const body = asRecord(await request.json().catch(() => null));
   const action = body.action;
-  if (typeof action !== "string" || !Object.hasOwn(LOCAL_COMMANDS, action)) {
+  if (typeof action !== "string" || (action !== "aircon_off" && !Object.hasOwn(LOCAL_COMMANDS, action))) {
     return json({ ok: false, error: "unsupported action" }, { status: 400 });
   }
   const deviceId = typeof body.deviceId === "string" ? body.deviceId : undefined;
   const deviceName = typeof body.deviceName === "string" ? body.deviceName : undefined;
-  if (!deviceId && !deviceName) return json({ ok: false, error: "deviceId or deviceName is required" }, { status: 400 });
+  if (action !== "aircon_off" && !deviceId && !deviceName) return json({ ok: false, error: "deviceId or deviceName is required" }, { status: 400 });
   const env = baseEnv as SwitchBotEnv;
-  let devices: ApiDevice[];
+  let lists: ApiDevicesResponse;
   try {
-    devices = await commandDevices(env);
+    lists = await commandDevices(env);
   } catch (error) {
     return json({ ok: false, error: error instanceof Error ? error.message.slice(0, 200) : "device list failed" }, { status: 502 });
   }
+  let device: ApiDevice | undefined;
+  if (action === "aircon_off") {
+    const remotes = lists.infraredRemoteList ?? [];
+    let candidates: ApiDevice[];
+    if (deviceId || deviceName) {
+      candidates = remotes.filter(remote =>
+        (!deviceId || remote.deviceId === deviceId) && (!deviceName || remote.deviceName === deviceName));
+    } else {
+      candidates = remotes.filter(remote => /air conditioner/i.test(remote.deviceType ?? ""));
+      if (!candidates.length) candidates = remotes.filter(remote => (remote.deviceName ?? "").includes("エアコン"));
+    }
+    if (!candidates.length) return json({ ok: false, error: "air-conditioner remote not found" }, { status: 404 });
+    if (candidates.length > 1) return json({ ok: false, error: "air-conditioner remote match is ambiguous" }, { status: 409 });
+    device = candidates[0]!;
+    const airconLike = /air conditioner/i.test(device.deviceType ?? "");
+    if (!airconLike && !(device.deviceName ?? "").includes("エアコン")) {
+      return json({ ok: false, error: "remote type does not look like an air conditioner" }, { status: 400 });
+    }
+    if (body.dryRun === true) {
+      return json({ ok: true, dryRun: true, action, deviceName: device.deviceName ?? "", deviceType: device.deviceType ?? "" });
+    }
+    try {
+      await sendSwitchBotCommand(env, device.deviceId, airconLike ? "turnOff" : "オフ", airconLike ? "command" : "customize");
+      return json({ ok: true, action, deviceName: device.deviceName ?? "", deviceType: device.deviceType ?? "" });
+    } catch (error) {
+      return json({ ok: false, error: error instanceof Error ? error.message.slice(0, 200) : "command failed" }, { status: 502 });
+    }
+  }
+
+  const devices = lists.deviceList ?? [];
   const matches = devices.filter(device =>
     (!deviceId || device.deviceId === deviceId) && (!deviceName || device.deviceName === deviceName));
   if (!matches.length) return json({ ok: false, error: "device not found" }, { status: 404 });
   if (matches.length > 1) return json({ ok: false, error: "device match is ambiguous" }, { status: 409 });
-  const device = matches[0]!;
-  const spec = LOCAL_COMMANDS[action as LocalCommandAction];
+  device = matches[0]!;
+  const spec = LOCAL_COMMANDS[action as Exclude<LocalCommandAction, "aircon_off">];
   const validType = spec.category === "plug"
     ? PLUG_TYPES.has(device.deviceType ?? "")
     : isVacuumType(device.deviceType ?? "");

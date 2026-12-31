@@ -15,6 +15,7 @@ export interface ApiDevice {
   deviceId: string;
   deviceName?: string;
   deviceType?: string;
+  remoteType?: string;
   hubDeviceId?: string;
   enableCloudService?: boolean;
 }
@@ -85,14 +86,21 @@ export async function switchBotApi<T>(env: SwitchBotEnv, path: string, init: Req
   return response.body;
 }
 
-export type SwitchBotCommand = "turnOn" | "turnOff" | "start" | "stop" | "dock";
+export type SwitchBotCommand = "turnOn" | "turnOff" | "start" | "stop" | "dock" | "オフ";
 const SWITCHBOT_COMMANDS = new Set<SwitchBotCommand>(["turnOn", "turnOff", "start", "stop", "dock"]);
 
-export async function sendSwitchBotCommand(env: SwitchBotEnv, deviceId: string, command: SwitchBotCommand): Promise<void> {
-  if (!SWITCHBOT_COMMANDS.has(command)) throw new Error("Unsupported SwitchBot command");
+export async function sendSwitchBotCommand(
+  env: SwitchBotEnv,
+  deviceId: string,
+  command: SwitchBotCommand,
+  commandType: "command" | "customize" = "command",
+): Promise<void> {
+  if (commandType !== "command" && commandType !== "customize") throw new Error("Unsupported SwitchBot command type");
+  if (commandType === "command" && !SWITCHBOT_COMMANDS.has(command)) throw new Error("Unsupported SwitchBot command");
+  if (commandType === "customize" && command !== "オフ") throw new Error("Unsupported SwitchBot custom command");
   await switchBotApi(env, `/devices/${encodeURIComponent(deviceId)}/commands`, {
     method: "POST",
-    body: JSON.stringify({ command, parameter: "default", commandType: "command" }),
+    body: JSON.stringify({ command, parameter: "default", commandType }),
   });
 }
 
