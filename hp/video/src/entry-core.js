@@ -452,7 +452,19 @@ export default {
               console.log('scheduled-resolution-retention', retention);
             }
             if (ng?.applied || retention?.deleted) await invalidateCaches(env);
-            else await invalidateAfterLiveness(env, result);
+            else {
+              await invalidateAfterLiveness(env, result);
+              // Publish metadata-only changes (e.g. duration backfill
+              // making anime rows ineligible) even when liveness and
+              // retention changed nothing this hour. The refresh is
+              // throttled and dirty-version gated, so an unchanged
+              // feed costs only head checks plus a one-row read.
+              await refreshFeedSnapshot(env).catch((error) => {
+                console.error('scheduled-feed-snapshot-refresh-failed', {
+                  error: String(error?.message || error)
+                });
+              });
+            }
             return result;
           })
           .catch((error) => {
