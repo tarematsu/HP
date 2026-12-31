@@ -251,7 +251,7 @@ async function commandDevices(env: SwitchBotEnv): Promise<ApiDevicesResponse> {
   return {
     deviceList: Array.isArray(result.deviceList) ? result.deviceList : [],
     infraredRemoteList: Array.isArray(result.infraredRemoteList)
-      ? result.infraredRemoteList.map(remote => ({ ...remote, deviceType: remote.remoteType ?? remote.deviceType }))
+      ? result.infraredRemoteList.map(remote => ({ ...remote, deviceType: remote.remoteType ?? remote.deviceType ?? "" }))
       : [],
   };
 }
@@ -260,19 +260,23 @@ async function commandDevices(env: SwitchBotEnv): Promise<ApiDevicesResponse> {
 export async function switchBotCommandDevices(baseEnv: Env): Promise<Response> {
   try {
     const { deviceList = [], infraredRemoteList = [] } = await commandDevices(baseEnv as SwitchBotEnv);
-    return json({ ok: true, devices: deviceList
-      .filter(device => PLUG_TYPES.has(device.deviceType ?? "") || isVacuumType(device.deviceType ?? ""))
-      .map(device => ({
-        deviceName: device.deviceName ?? "",
-        deviceType: device.deviceType ?? "",
-        cloudEnabled: device.enableCloudService ?? null,
-        kind: "device" as const,
-      })).concat(infraredRemoteList.map(device => ({
+    const devices: Array<{ deviceName: string; deviceType: string; cloudEnabled: boolean | null; kind: "device" | "remote" }> = [
+      ...deviceList
+        .filter(device => PLUG_TYPES.has(device.deviceType ?? "") || isVacuumType(device.deviceType ?? ""))
+        .map(device => ({
+          deviceName: device.deviceName ?? "",
+          deviceType: device.deviceType ?? "",
+          cloudEnabled: device.enableCloudService ?? null,
+          kind: "device" as const,
+        })),
+      ...infraredRemoteList.map(device => ({
         deviceName: device.deviceName ?? "",
         deviceType: device.deviceType ?? "",
         cloudEnabled: null,
         kind: "remote" as const,
-      }))) });
+      })),
+    ];
+    return json({ ok: true, devices });
   } catch (error) {
     return json({ ok: false, error: error instanceof Error ? error.message.slice(0, 200) : "device list failed" }, { status: 502 });
   }
