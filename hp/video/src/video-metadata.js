@@ -337,15 +337,6 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
   // a pending daily wrap still happens once the queue drains.
   if (queuedCount >= 240) return 0;
   const queuedAtMs = Date.parse(queuedAt);
-  if (Number.isFinite(queuedAtMs)) {
-    const persisted = Number(queued?.empty_scan_at || 0);
-    const lastEmpty = persisted > 0 ? persisted : LAST_EMPTY_PROBE_SCAN_BY_DB.get(db);
-    if (lastEmpty != null
-        && queuedAtMs - lastEmpty >= 0
-        && queuedAtMs - lastEmpty < PROBE_ENQUEUE_EMPTY_BACKOFF_MS) {
-      return 0;
-    }
-  }
   let cursorId = nonNegativeInteger(queued?.cursor_id);
   let fullScanAt = nonNegativeInteger(queued?.full_scan_at);
   if (cursorAvailable && Number.isFinite(queuedAtMs)
@@ -359,6 +350,48 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
   // The limit is the queue's remaining capacity, capped per run;
   // inserted === limit therefore means "stopped early", not "done".
   const limit = Math.min(NATIVE_PROBE_TASK_LIMIT, 240 - queuedCount);
+  const animeStatement = db.prepare(
+    `INSERT OR IGNORE INTO video_metadata_probe_queue (
+       video_id, media_url, queued_at, attempt_count
+     )
+     SELECT video.id, video.media_url, ?, 0
+       FROM video_metadata AS metadata INDEXED BY idx_video_metadata_classification
+       INNER JOIN videos AS video ON video.id = metadata.video_id
+      WHERE video.status = 'active'
+        AND video.media_url LIKE 'https://video.twimg.com/%'
+        AND metadata.classification = 'anime'
+        AND metadata.duration_ms IS NULL
+        AND (metadata.native_probe_at IS NULL
+          OR julianday('now') - julianday(metadata.native_probe_at) >= 7)
+        AND NOT EXISTS (
+          SELECT 1 FROM video_metadata_probe_queue AS queued
+           WHERE queued.video_id = video.id
+        )
+      ORDER BY video.id
+      LIMIT ?${cursorAvailable ? '\n     RETURNING video_id' : ''}`
+  );
+  let animeInserted;
+  if (cursorAvailable) {
+    const result = await animeStatement.bind(queuedAt, limit).all();
+    animeInserted = (result?.results || []).length;
+  } else {
+    const result = await animeStatement.bind(queuedAt, limit).run();
+    animeInserted = Number(result?.meta?.changes || 0);
+  }
+  if (animeInserted >= limit) return animeInserted;
+  // The empty-scan backoff only skips the general candidate scan;
+  // anime duration backfill above always runs (a marker recorded
+  // before anime rows became probe-eligible must not stall it).
+  if (Number.isFinite(queuedAtMs)) {
+    const persisted = Number(queued?.empty_scan_at || 0);
+    const lastEmpty = persisted > 0 ? persisted : LAST_EMPTY_PROBE_SCAN_BY_DB.get(db);
+    if (lastEmpty != null
+        && queuedAtMs - lastEmpty >= 0
+        && queuedAtMs - lastEmpty < PROBE_ENQUEUE_EMPTY_BACKOFF_MS) {
+      return animeInserted;
+    }
+  }
+  const generalLimit = limit - animeInserted;
   const statement = db.prepare(
     `INSERT OR IGNORE INTO video_metadata_probe_queue (
        video_id, media_url, queued_at, attempt_count
@@ -387,22 +420,22 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
   let inserted;
   let maxEnqueuedId = 0;
   if (cursorAvailable) {
-    const result = await statement.bind(queuedAt, cursorId, limit).all();
+    const result = await statement.bind(queuedAt, cursorId, generalLimit).all();
     const rows = result?.results || [];
     inserted = rows.length;
     for (const row of rows) {
       maxEnqueuedId = Math.max(maxEnqueuedId, nonNegativeInteger(row?.video_id));
     }
   } else {
-    const result = await statement.bind(queuedAt, limit).run();
+    const result = await statement.bind(queuedAt, generalLimit).run();
     inserted = Number(result?.meta?.changes || 0);
   }
   if (Number.isFinite(queuedAtMs)) {
-    if (inserted === 0) {
+    if (animeInserted + inserted === 0) {
       // Back off even when the queue still holds rows: a stuck/slow
       // queue plus no new candidates otherwise rescans every hour.
       LAST_EMPTY_PROBE_SCAN_BY_DB.set(db, queuedAtMs);
-    } else if (inserted > 0) {
+    } else if (animeInserted + inserted > 0) {
       LAST_EMPTY_PROBE_SCAN_BY_DB.delete(db);
     }
   }
@@ -412,12 +445,12 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
     // so jump to the pre-scan MAX(id) snapshot and only new videos
     // are walked until the next daily wrap. The empty-scan marker
     // rides along in the same single-row update.
-    const nextCursorId = inserted >= limit
+    const nextCursorId = inserted >= generalLimit
       ? maxEnqueuedId
       : nonNegativeInteger(queued?.max_video_id);
     const emptyScanAt = !Number.isFinite(queuedAtMs)
       ? nonNegativeInteger(queued?.empty_scan_at)
-      : inserted === 0 ? queuedAtMs : 0;
+      : animeInserted + inserted === 0 ? queuedAtMs : 0;
     await db.prepare(
       `UPDATE d1_maintenance_state
           SET probe_empty_scan_at = ?, probe_cursor_id = ?,
@@ -425,9 +458,9 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
         WHERE id = 1`
     ).bind(emptyScanAt, nextCursorId, fullScanAt).run().catch(() => {});
   } else if (Number.isFinite(queuedAtMs)) {
-    await persistEmptyProbeScanMarker(db, inserted === 0 ? queuedAtMs : 0);
+    await persistEmptyProbeScanMarker(db, animeInserted + inserted === 0 ? queuedAtMs : 0);
   }
-  return inserted;
+  return animeInserted + inserted;
 }
 
 export async function handleVideoMetadataTasks(request, env) {
@@ -690,16 +723,16 @@ export async function processVideoMetadataProbeQueue(env, fetchImpl = fetch) {
     }
   };
 
-  for (const row of rows) {
+  const processRow = async row => {
     try {
       const head = await fetchProbeRange(fetchImpl, row.url, `bytes=0-${PROBE_RANGE_BYTES - 1}`);
       if (head.status === 404 || head.status === 410) {
         await deleteRow(row);
-        continue;
+        return;
       }
       if (!head.bytes) {
         await failRow(row);
-        continue;
+        return;
       }
       let parsed = parseMp4(head.bytes);
       let sizeBytes = head.sizeBytes;
@@ -709,7 +742,7 @@ export async function processVideoMetadataProbeQueue(env, fetchImpl = fetch) {
           fetchImpl, row.url, `bytes=${tailStart}-${sizeBytes - 1}`);
         if (tail.status === 404 || tail.status === 410) {
           await deleteRow(row);
-          continue;
+          return;
         }
         if (tail.bytes) {
           const tailParsed = parseMp4(tail.bytes);
@@ -728,7 +761,7 @@ export async function processVideoMetadataProbeQueue(env, fetchImpl = fetch) {
       const boundedSize = boundedProbeInteger(sizeBytes, 1, 1099511627776);
       if (width == null && height == null && durationMs == null && boundedSize == null) {
         await failRow(row);
-        continue;
+        return;
       }
       const bitrateBps = boundedSize != null && durationMs != null
         ? boundedProbeInteger(Math.round((boundedSize * 8 * 1000) / durationMs), 1, 1000000000)
@@ -746,7 +779,7 @@ export async function processVideoMetadataProbeQueue(env, fetchImpl = fetch) {
       });
       if (!item) {
         await failRow(row);
-        continue;
+        return;
       }
       await persistVideoMetadata(db, [item]);
       await deleteRow(row);
@@ -754,7 +787,15 @@ export async function processVideoMetadataProbeQueue(env, fetchImpl = fetch) {
     } catch {
       await failRow(row).catch(() => {});
     }
-  }
+  };
+  let nextRow = 0;
+  const workerCount = Math.min(6, rows.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextRow < rows.length) {
+      const row = rows[nextRow++];
+      await processRow(row);
+    }
+  }));
 
   if (updated > 0) await refreshFeedSnapshot(env);
   return { processed: rows.length, updated, failed, deleted };

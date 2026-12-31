@@ -153,7 +153,7 @@ test('liveness enqueues only a bounded set of active TwiVideo rows missing basic
           if (sql.includes('INSERT OR IGNORE INTO video_metadata_probe_queue')) {
             captured = { sql, bindings };
           }
-          return { async run() { return { meta: { changes: 6 } }; } };
+          return { async run() { return { meta: { changes: sql.includes("metadata.classification = 'anime'") ? 0 : 6 } }; } };
         }
       };
     }
@@ -389,8 +389,12 @@ test('probe enqueue backs off after an empty scan with an empty queue', async ()
       return {
         bind() {
           return {
-            async all() { scans += 1; return { results: [] }; },
+            async all() {
+              if (sql.includes("metadata.classification = 'anime'")) return { results: [] };
+              scans += 1; return { results: [] };
+            },
             async run() {
+              if (sql.includes("metadata.classification = 'anime'")) return { meta: { changes: 0 } };
               if (sql.includes('probe_empty_scan_at')) markerWrites += 1;
               else scans += 1;
               return { meta: { changes: 0 } };
@@ -425,7 +429,15 @@ test('persisted empty-scan marker skips the scan in a fresh isolate', async () =
       }
       return {
         bind() {
-          return { async run() { scans += 1; return { meta: { changes: 0 } }; } };
+          return {
+            // Anime duration backfill always runs; the marker only
+            // skips the general candidate scan.
+            async all() {
+              if (sql.includes("metadata.classification = 'anime'")) return { results: [] };
+              scans += 1; return { results: [] };
+            },
+            async run() { scans += 1; return { meta: { changes: 0 } }; }
+          };
         },
       };
     },
@@ -443,8 +455,12 @@ test('probe enqueue backs off after an empty scan even with a non-empty queue', 
         return { async first() { return { count: 5, empty_scan_at: 0 }; } };
       }
       return { bind() { return {
-        async all() { scans += 1; return { results: [] }; },
+        async all() {
+          if (sql.includes("metadata.classification = 'anime'")) return { results: [] };
+          scans += 1; return { results: [] };
+        },
         async run() {
+          if (sql.includes("metadata.classification = 'anime'")) return { meta: { changes: 0 } };
           if (sql.includes('probe_empty_scan_at')) markerWrites += 1; else scans += 1;
           return { meta: { changes: 0 } };
         }
@@ -462,11 +478,13 @@ test('probe enqueue backs off after an empty scan even with a non-empty queue', 
 // from `state`, returns queued scan id batches via RETURNING, and
 // applies the single-row state update back onto `state`.
 function probeEnqueueDb({ count = 0, emptyScanAt = 0, cursorId = 0,
-  fullScanAt = 0, maxVideoId = 0, scanBatches = [] } = {}) {
+  fullScanAt = 0, maxVideoId = 0, scanBatches = [], animeBatches = [] } = {}) {
   const state = { count, emptyScanAt, cursorId, fullScanAt, maxVideoId };
   const scans = [];
+  const calls = [];
   const db = {
     prepare(sql) {
+      calls.push(sql);
       if (sql.includes('AS cursor_id')) {
         return {
           async first() {
@@ -483,6 +501,12 @@ function probeEnqueueDb({ count = 0, emptyScanAt = 0, cursorId = 0,
       return {
         bind(...bindings) {
           if (sql.includes('INSERT OR IGNORE INTO video_metadata_probe_queue')) {
+            if (sql.includes("metadata.classification = 'anime'")) {
+              return { async all() {
+                const ids = animeBatches.shift() || [];
+                return { results: ids.map(video_id => ({ video_id })) };
+              } };
+            }
             scans.push({ sql, bindings });
             return {
               async all() {
@@ -501,10 +525,29 @@ function probeEnqueueDb({ count = 0, emptyScanAt = 0, cursorId = 0,
       };
     }
   };
-  return { db, state, scans };
+  return { db, state, scans, calls };
 }
 
 const idRange = (start, length) => Array.from({ length }, (_, index) => start + index);
+
+test('probe enqueue prioritizes duration-missing anime, then scans general candidates with remaining capacity', async () => {
+  const { db, scans, calls } = probeEnqueueDb({
+    maxVideoId: 999, animeBatches: [[11, 12]], scanBatches: [[20, 21, 22]]
+  });
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-18T12:00:00.000Z'), 5);
+  const animeSql = calls.find(sql => sql.includes("metadata.classification = 'anime'"));
+  assert.match(animeSql, /metadata\.duration_ms IS NULL/);
+  assert.doesNotMatch(animeSql, /source_account IS NULL/);
+  assert.match(animeSql, /idx_video_metadata_classification/);
+  assert.equal(scans.length, 1);
+  assert.equal(scans[0].bindings[2], 58);
+});
+
+test('probe enqueue skips general scan when anime fills available capacity', async () => {
+  const { db, scans } = probeEnqueueDb({ count: 220, maxVideoId: 999, animeBatches: [idRange(1, 20)] });
+  assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-18T12:00:00.000Z'), 20);
+  assert.equal(scans.length, 0);
+});
 
 test('probe enqueue advances and persists the cursor after a full batch', async () => {
   const now = '2026-12-18T12:00:00.000Z';
@@ -600,14 +643,17 @@ test('probe enqueue falls back to the unbounded scan before the cursor migration
       return {
         bind(...bindings) {
           calls.push({ sql, bindings });
-          return { async run() { return { meta: { changes: 3 } }; } };
+          return { async run() {
+            return { meta: { changes: sql.includes("metadata.classification = 'anime'") ? 0 : 3 } };
+          } };
         }
       };
     }
   };
   const now = '2026-12-18T12:00:00.000Z';
   assert.equal(await enqueueVideoMetadataProbeTasks(db, now), 3);
-  const [scan, marker] = calls;
+  const [animeScan, scan, marker] = calls;
+  assert.match(animeScan.sql, /metadata\.classification = 'anime'/);
   assert.doesNotMatch(scan.sql, /video\.id > \?/);
   assert.doesNotMatch(scan.sql, /RETURNING/);
   assert.deepEqual(scan.bindings, [now, 60]);
