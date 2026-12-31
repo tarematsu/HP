@@ -537,7 +537,7 @@ async function loadVoiceState(
           && typeof c.text === "string")
         // Legacy emotion and clip metadata is stripped on load.
         .map(c => {
-          const row = c as Record<string, unknown>;
+          const row = c as unknown as Record<string, unknown>;
           const { audio: _legacyAudio, irodori: _legacyPlan, ...plain } = row;
           return plain as unknown as FelisVoiceChunk;
         })
