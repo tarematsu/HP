@@ -103,9 +103,7 @@ final class XxxPlayer {
     private boolean playerLoaded;
     // xxx-black-v1: black-screen self-recovery. The
     // watchdog probes page readiness while the player
-    // shows; bounded auto-reloads, then a native reload
-    // button instead of a dead black tab.
-    private TextView recoveryView;
+    // shows and performs bounded auto-reloads.
     private int playerReloadAttempts;
     private int playerNotReadyStreak;
     private double lastProbeVideoTime = -1;
@@ -170,24 +168,6 @@ final class XxxPlayer {
         root.addView(privacyOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        recoveryView = new TextView(activity);
-        recoveryView.setText("再読み込み");
-        recoveryView.setTextSize(15);
-        recoveryView.setTextColor(0xddffffff);
-        recoveryView.setGravity(Gravity.CENTER);
-        recoveryView.setBackgroundColor(0x882563eb);
-        recoveryView.setPadding(dp(28), dp(14), dp(28), dp(14));
-        recoveryView.setClickable(true);
-        recoveryView.setFocusable(true);
-        recoveryView.setVisibility(View.GONE);
-        recoveryView.setOnClickListener(
-                v -> reloadPlayerManually());
-        FrameLayout.LayoutParams recoveryLp =
-                new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        recoveryLp.gravity = Gravity.CENTER;
-        root.addView(recoveryView, recoveryLp);
     }
 
     // ---- xxx-black-v1: black-screen self-recovery ----
@@ -195,13 +175,11 @@ final class XxxPlayer {
     private void reloadPlayerManually() {
         playerReloadAttempts = 0;
         playerNotReadyStreak = 0;
-        hideRecovery();
         reloadPlayer();
     }
 
     private void reloadPlayer() {
         if (!ensurePlayerView() || root == null) return;
-        hideRecovery();
         setPrivacyOverlayVisible(false);
         webView.setVisibility(View.VISIBLE);
         webView.bringToFront();
@@ -213,18 +191,6 @@ final class XxxPlayer {
         webView.loadUrl(playerUrl());
         webView.requestFocus();
         schedulePlayerWatchdog();
-    }
-
-    private void hideRecovery() {
-        if (recoveryView != null) {
-            recoveryView.setVisibility(View.GONE);
-        }
-    }
-
-    private void showRecovery() {
-        if (recoveryView == null || root == null) return;
-        recoveryView.setVisibility(View.VISIBLE);
-        recoveryView.bringToFront();
     }
 
     private void schedulePlayerWatchdog() {
@@ -239,7 +205,6 @@ final class XxxPlayer {
         }
         playerNotReadyStreak = 0;
         lastProbeVideoTime = -1;
-        hideRecovery();
     }
 
     /**
@@ -248,8 +213,7 @@ final class XxxPlayer {
      * an active video with frames / advancing time all
      * count as ready (the user sees something and can
      * act). Anything else for two consecutive probes
-     * (~20s) auto-reloads, bounded; after that the
-     * native reload button appears. Never runs while
+     * (~20s) auto-reloads, bounded. Never runs while
      * manga / novel / fullscreen custom view shows.
      */
     private void probePlayerReady() {
@@ -318,7 +282,6 @@ final class XxxPlayer {
         if (ready) {
             playerNotReadyStreak = 0;
             playerReloadAttempts = 0;
-            hideRecovery();
             return;
         }
         // An error message is visible UI, not black:
@@ -339,12 +302,10 @@ final class XxxPlayer {
         if (playerReloadAttempts < 2) {
             playerReloadAttempts++;
             reloadPlayer();
-        } else {
-            showRecovery();
         }
     }
 
-    /** Main-frame load failure: bounded retry, then UI. */
+    /** Main-frame load failure: bounded retry. */
     private void onPlayerLoadError() {
         if (!authenticated || !foreground
                 || mangaPage >= 1 || novelOpen) {
@@ -360,8 +321,6 @@ final class XxxPlayer {
                     }
                 }, 1500);
             }
-        } else {
-            showRecovery();
         }
     }
 
@@ -1640,10 +1599,8 @@ final class XxxPlayer {
             onConfigurationChanged();
         }
 
-        // xxx-black-v1: a failed main-frame load used to
-        // strand the tab on the black WebView background
-        // with playerLoaded already true. Retry bounded,
-        // then show the native reload button.
+        // xxx-black-v1: retry failed main-frame loads a
+        // bounded number of times.
         @Override
         public void onReceivedError(WebView view,
                 WebResourceRequest request,
@@ -1694,7 +1651,6 @@ final class XxxPlayer {
             if (webView == view) webView = null;
             cancelPlayerWatchdog();
             privacyOverlay = null;
-            recoveryView = null;
             playerLoaded = false;
             root = null;
             // Rebuild on next entry; leave the tab now.

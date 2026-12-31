@@ -5,6 +5,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.fail;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.os.Looper;
@@ -340,15 +341,12 @@ public class MainActivityLayoutTest {
                         "playerLoaded");
         loadedField.setAccessible(true);
         assertTrue(loadedField.getBoolean(player));
-        java.lang.reflect.Field recoveryField =
-                XxxPlayer.class.getDeclaredField(
-                        "recoveryView");
-        recoveryField.setAccessible(true);
-        android.view.View recovery =
-                (android.view.View) recoveryField.get(player);
-        assertNotNull(recovery);
-        assertEquals(android.view.View.GONE,
-                recovery.getVisibility());
+        try {
+            XxxPlayer.class.getDeclaredField("recoveryView");
+            fail("XxxPlayer must not expose a recovery button");
+        } catch (NoSuchFieldException expected) {
+            // The recovery button was removed.
+        }
         player.lock();
         assertEquals(android.view.View.VISIBLE,
                 overlay.getVisibility());

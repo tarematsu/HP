@@ -357,6 +357,9 @@ check "manga no intervention" "MANGA_CLEAN_JS|MANGA_INJECT_JS|MANGA2_GUARD_JS|hp
 check "xxx black watchdog" "probePlayerReady" XxxPlayer.java present
 check "xxx black load error" "onReceivedError" XxxPlayer.java present
 check "xxx black recovery" "reloadPlayerManually" XxxPlayer.java present
+check "xxx black recovery view absent" "recoveryView" XxxPlayer.java absent
+check "xxx black reload label absent" "再読み込み" XxxPlayer.java absent
+check "xxx black reload background absent" "0x882563eb" XxxPlayer.java absent
 check "gemma only models" "llm-gemma-only-v1" LlmViewer.java present
 check "qwen deleted" "qwen35" LlmViewer.java absent
 check "neutrino deleted" "neutrino2" LlmViewer.java absent
