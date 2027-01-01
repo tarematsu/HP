@@ -5,6 +5,7 @@ import { fetchStationhead } from "./spotify_source";
 import { runStationheadHealthMonitor } from "./stationhead_health";
 import { configuredIds, loadSwitchBotSnapshot } from "./switchbot_api";
 import { fetchSwitchBotOptimized } from "./switchbot_poll";
+import { writeMyHomeSwitchBotMirror } from "./myhome";
 import { failSafeSwitchBotState } from "./switchbot_state";
 import type { SwitchBotEnv } from "./switchbot_types";
 import { runUpdateCheck } from "./update_check";
@@ -149,6 +150,7 @@ async function executeRuntimeJob(env: Env, job: RuntimeJob): Promise<JobExecutio
   let success = false;
   let message: string | undefined;
   let sourceFailureRecorded = false;
+  let switchbotMirrored = false;
   try {
     if (job.name === "cleanup") await cleanupExpiredData(env);
     else if (job.name === "update_check") await runUpdateCheck(env);
@@ -161,6 +163,12 @@ async function executeRuntimeJob(env: Env, job: RuntimeJob): Promise<JobExecutio
       const result: SourceResult = job.name === "switchbot"
         ? await fetchSwitchBotOptimized(env)
         : await executeSource(job.name, env);
+      // myhome-backup-v1: mirror before the D1 write so a D1
+      // outage (read/write limit) cannot starve the backup route.
+      if (job.name === "switchbot" && result.payload) {
+        await writeMyHomeSwitchBotMirror(env, result.payload as import("./switchbot_types").SwitchBotState, result.observedAt);
+        switchbotMirrored = true;
+      }
       await updateState(env, result);
     }
     success = true;
@@ -172,9 +180,16 @@ async function executeRuntimeJob(env: Env, job: RuntimeJob): Promise<JobExecutio
         const now = Date.now();
         const snapshot = await loadSwitchBotSnapshot(switchbotEnv);
         const controlPlugIds = configuredIds(switchbotEnv.SWITCHBOT_CONTROL_PLUG_IDS);
+        const failSafe = failSafeSwitchBotState(snapshot.state, now, controlPlugIds, message);
+        // Fresh fetch already mirrored: keep it instead of the
+        // fail-safe view when only the D1 write failed.
+        if (!switchbotMirrored) {
+          await writeMyHomeSwitchBotMirror(env,
+            failSafe as import("./switchbot_types").SwitchBotState, now);
+        }
         await updateState(env, {
           source: "switchbot",
-          payload: failSafeSwitchBotState(snapshot.state, now, controlPlugIds, message),
+          payload: failSafe,
           observedAt: now,
         }, undefined, snapshot.row);
       } else if (!NON_SOURCE_JOBS.has(job.name) && !sourceFailureRecorded) {

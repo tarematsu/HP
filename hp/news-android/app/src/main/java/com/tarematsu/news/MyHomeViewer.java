@@ -94,19 +94,26 @@ final class MyHomeViewer {
             try {
                 String bearer = Pairing.bearer(activity);
                 if (!bearer.isEmpty()) {
-                    HttpURLConnection conn = (HttpURLConnection) new URL(Routes.cloudBase() + "/v1/myhome").openConnection();
-                    conn.setRequestMethod("GET");
-                    conn.setRequestProperty("Authorization", "Bearer " + bearer);
-                    conn.setConnectTimeout(6000); conn.setReadTimeout(6000);
-                    try {
-                        if (conn.getResponseCode() == 200) {
-                            try (InputStream in = conn.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-                                byte[] b = new byte[4096]; int n;
-                                while ((n = in.read(b)) >= 0) out.write(b, 0, n);
-                                nextCloud = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
+                    String[] paths = {"/v1/myhome", "/v1/myhome/backup"};
+                    for (int pathIndex = 0; pathIndex < paths.length && nextCloud == null; pathIndex++) {
+                        // myhome-backup-v1: only request the D1-free route after the primary route fails.
+                        HttpURLConnection conn = null;
+                        try {
+                            conn = (HttpURLConnection) new URL(Routes.cloudBase() + paths[pathIndex]).openConnection();
+                            conn.setRequestMethod("GET");
+                            conn.setRequestProperty("Authorization", "Bearer " + bearer);
+                            conn.setConnectTimeout(6000); conn.setReadTimeout(6000);
+                            if (conn.getResponseCode() == 200) {
+                                try (InputStream in = conn.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                                    byte[] b = new byte[4096]; int n;
+                                    while ((n = in.read(b)) >= 0) out.write(b, 0, n);
+                                    nextCloud = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
+                                }
                             }
-                        }
-                    } finally { conn.disconnect(); }
+                        } catch (Exception ignored) {
+                            // Continue to the D1-free route if the primary request throws.
+                        } finally { if (conn != null) conn.disconnect(); }
+                    }
                 }
             } catch (Exception ignored) { }
             final JSONObject l = nextLan, c = nextCloud;

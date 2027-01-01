@@ -37,6 +37,7 @@ check "home confirm dialog" "confirmHomeAction" MainActivity.java present
 check "myhome cloud stale-state merge" "myhome-cloud-state-v1" MyHomeViewer.java present
 check "myhome tab" "MyHomeViewer.SOURCE" MainActivity.java present
 check "myhome cloud route" '"/v1/myhome"' MyHomeViewer.java present
+check "myhome-backup-v1" "myhome-backup-v1" MyHomeViewer.java present
 check "myhome polling stops" "myhome-poll-stop-v1" MyHomeViewer.java present
 check "myhome motion last detection" "myhome-motion-last-v1" MyHomeViewer.java present
 check "rooted voice player" "static MediaPlayer currentPlayer" FelisInbox.java present

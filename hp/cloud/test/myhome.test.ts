@@ -1,8 +1,52 @@
 import { describe, expect, it } from "vitest";
-import { mergeMyHomePayload, myHomePayload, sanitizeMyHomeState } from "../src/myhome";
+import { mergeMyHomePayload, myHomePayload, readMyHome, readMyHomeBackup, sanitizeMyHomeState, writeMyHomeSwitchBotMirror, MYHOME_SWITCHBOT_MIRROR_KEY } from "../src/myhome";
 import type { SwitchBotState } from "../src/switchbot_types";
 
 describe("myhome read model", () => {
+  const state = { observedAt: 123, presence: "home", devices: [
+    { deviceId: "secret-id", deviceName: "Desk", deviceType: "Plug", power: "on", watts: 12, observedAt: 123 },
+  ] } as unknown as SwitchBotState;
+  const object = (value: unknown) => ({ json: async () => value });
+
+  it("returns R2 home state when D1 read throws", async () => {
+    const env = { DB: { prepare: () => { throw new Error("D1 unavailable"); } }, DATA_BUCKET: {
+      get: async (key: string) => key === "myhome/home-state.json" ? object({ tv: "on", presence: "home" }) : null,
+    } } as never;
+    const response = await readMyHome(env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ home: { tv: "on", presence: "home" }, devices: [], switchbotSource: "unavailable" });
+  });
+
+  it("uses sanitized SwitchBot mirror when D1 read throws", async () => {
+    const mirrored = myHomePayload(state, 123);
+    const env = { DB: { prepare: () => { throw new Error("D1 unavailable"); } }, DATA_BUCKET: {
+      get: async (key: string) => key === MYHOME_SWITCHBOT_MIRROR_KEY ? object(mirrored) : null,
+    } } as never;
+    const response = await readMyHome(env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ devices: [{ name: "Desk" }], switchbotSource: "r2-mirror" });
+  });
+
+  it("backup reads home and mirror without touching D1", async () => {
+    const mirrored = myHomePayload(state, 123);
+    const env = { DB: { prepare: () => { throw new Error("must not read D1"); } }, DATA_BUCKET: {
+      get: async (key: string) => key === MYHOME_SWITCHBOT_MIRROR_KEY ? object(mirrored)
+        : key === "myhome/home-state.json" ? object({ tv: "on" }) : null,
+    } } as never;
+    const response = await readMyHomeBackup(env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ devices: [{ name: "Desk" }], home: { tv: "on" } });
+  });
+
+  it("writes only the sanitized SwitchBot payload to R2", async () => {
+    let saved = "";
+    const env = { DATA_BUCKET: { put: async (_key: string, value: string) => { saved = value; } } } as never;
+    await writeMyHomeSwitchBotMirror(env, state, 123);
+    expect(saved).not.toContain("secret-id");
+    expect(saved).toContain('"name":"Desk"');
+    expect(saved).not.toContain("deviceId");
+  });
+
   it("sanitizes provider ids and sums powered plug readings", () => {
     const state = {
       provider: "provider-id-secret", observedAt: 100, presence: "home",

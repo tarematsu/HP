@@ -6,6 +6,7 @@ import {
 import { applyAwayControls, deriveSwitchBotState } from "./switchbot_state";
 import { isVacuumType, PLUG_TYPES } from "./switchbot_types";
 import { updateState, type StateRow } from "./snapshot";
+import { writeMyHomeSwitchBotMirror } from "./myhome";
 import type { Env } from "./sources";
 import type { DeviceState, SwitchBotEnv } from "./switchbot_types";
 
@@ -195,6 +196,8 @@ export async function handleSwitchBotWebhook(request: Request, baseEnv: Env): Pr
     return new Response(null, { status: 204 });
   }
   await applyAwayControls(env, previous, next);
+  // myhome-backup-v1: mirror before the D1 write (see scheduler).
+  await writeMyHomeSwitchBotMirror(env, next, now);
   await updateState(env, { source: "switchbot", payload: next, observedAt: now }, undefined, snapshot.row);
   return new Response(null, { status: 204 });
 }
