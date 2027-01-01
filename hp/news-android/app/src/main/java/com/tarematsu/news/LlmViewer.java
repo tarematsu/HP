@@ -118,12 +118,11 @@ final class LlmViewer {
     private static final String[][] MODELS = {
             {"gemma4", "Gemma-4-26B-A4B Plato"},
     };
-    // llm-anima-orig-v1: four image picker rows.
+    // llm-anima-cpu-del-v1: three image picker rows.
     // Unknown/deleted ids fall back to MOSS-Image.
     private static final String[][] IMAGE_MODELS = {
             // llm-moss-image-v1: MOSS-Image SFT
             {"moss-image", "MOSS-Image"},
-            {"anima", "anima-cpu"},
             {"anima-orig", "Anima"},
     };
     private TextView modelSelector;
@@ -819,14 +818,6 @@ final class LlmViewer {
     // per-model image presets.
     private void applyImagePreset() {
         switch (imageModel) {
-            case "anima":
-                imageSizeValues = new String[]{
-                        "832x1216", "1024x1024",
-                        "1216x832"};
-                imageStepValues = new int[]{4, 6, 8};
-                selectedSize = "832x1216";
-                selectedSteps = 4;
-                break;
             case "anima-orig":
                 imageSizeValues = new String[]{
                         "832x1216", "1024x1024",
@@ -859,11 +850,9 @@ final class LlmViewer {
         // llm-charref-v1 + llm-anima-v1:
         // per-model guided reference defaults.
         if (charRefOn) {
-            if ("anima".equals(imageModel)
-                    || "anima-orig".equals(imageModel)) {
+            if ("anima-orig".equals(imageModel)) {
                 selectedSize = "832x1216";
-                selectedSteps = "anima-orig".equals(imageModel)
-                        ? 8 : 4;
+                selectedSteps = 8;
             } else {
                 selectedSize = "672x896";
                 selectedSteps = 25;
@@ -972,20 +961,16 @@ final class LlmViewer {
         if (on) {
             // Reference replaces img2img attach.
             clearAttachment();
-            if ("anima".equals(imageModel)
-                    || "anima-orig".equals(imageModel)) {
+            if ("anima-orig".equals(imageModel)) {
                 selectedSize = "832x1216";
-                selectedSteps = "anima-orig".equals(imageModel)
-                        ? 8 : 4;
+                selectedSteps = 8;
             } else {
                 selectedSize = "672x896";
                 selectedSteps = 25;
             }
-        } else if ("anima".equals(imageModel)
-                || "anima-orig".equals(imageModel)) {
+        } else if ("anima-orig".equals(imageModel)) {
             selectedSize = "832x1216";
-            selectedSteps = "anima-orig".equals(imageModel)
-                    ? 8 : 4;
+            selectedSteps = 8;
         } else {
             selectedSize = "1024x1024";
             selectedSteps = 8;
