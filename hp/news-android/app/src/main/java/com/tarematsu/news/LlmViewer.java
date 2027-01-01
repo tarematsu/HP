@@ -2287,33 +2287,6 @@ final class LlmViewer {
                 if (fresh != null) {
                     mergeMessages(fresh,
                             viaLocal ? "local" : "cloud");
-                    // Only rows in this LAN response can
-                    // speak; merged history is never replayed.
-                    if (viaLocal) {
-                        long sentAt = lastChatSentAt;
-                        boolean home = TrustedWifi
-                                .homeLanAllowed(activity);
-                        long now = System.currentTimeMillis();
-                        for (int i = 0; i < fresh.length(); i++) {
-                            JSONObject row =
-                                    fresh.optJSONObject(i);
-                            if (row == null
-                                    || !"assistant".equals(
-                                        row.optString("role", ""))
-                                    || !"chat".equals(
-                                        row.optString("kind", ""))) {
-                                continue;
-                            }
-                            long replyTs = row.optLong("ts", 0);
-                            if (FelisInbox.llmVoiceAllowed(
-                                    sentAt, replyTs, now, true,
-                                    home, FelisInbox.voiceEnabled(
-                                            activity))) {
-                                FelisInbox.speakLocalLlm(
-                                        activity, row, home, sentAt);
-                            }
-                        }
-                    }
                 }
                 seq = Math.max(seq, result.optLong("seq", seq));
                 JSONObject p = result.optJSONObject("power");

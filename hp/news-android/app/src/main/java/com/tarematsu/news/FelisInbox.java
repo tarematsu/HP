@@ -281,12 +281,6 @@ final class FelisInbox {
     // (legacy payload) cannot prove staleness and plays;
     // small future skew (tablet/server clock) plays too.
     static final long VOICE_FRESH_MS = 90_000;
-    // llm-voice-home-v1: a user is waiting for the local
-    // answer; allow the complete streamed reply to finish.
-    static final long LLM_VOICE_FRESH_MS = 600_000;
-    private static final java.util.LinkedHashSet<String>
-            llmSpokenIds = new java.util.LinkedHashSet<>();
-
     // notif-fresh-drop-v1 (2026-12-30 user request):
     // notifications clogged, then arrived all at
     // once. Anything that did not arrive in realtime
@@ -308,81 +302,6 @@ final class FelisInbox {
         if (ts <= 0) return false;
         long age = now - ts;
         return age <= VOICE_FRESH_MS && age >= -30_000;
-    }
-
-    /** Pure gate for locally fetched LLM replies. Kept
-     *  separate so route, home, toggle and send-age rules
-     *  can be covered without Android network state. */
-    static boolean llmVoiceAllowed(long sentAt,
-            long replyTs, long now, boolean viaLocal,
-            boolean homeAllowed, boolean voiceAllowed) {
-        return viaLocal && homeAllowed && voiceAllowed
-                && sentAt > 0 && replyTs > 0
-                && replyTs >= sentAt - 5_000
-                && now >= sentAt
-                && now - sentAt <= 600_000;
-    }
-
-    /** Queue read-time LAN plans through the existing
-     *  on-device chibi stream. IDs live in RAM only, so
-     *  reopening history never causes a replay. */
-    static void speakLocalLlm(Context context,
-            JSONObject message, boolean homeAllowed,
-            long sentAt) {
-        if (context == null || message == null
-                || !"assistant".equals(
-                    message.optString("role", ""))
-                || !"chat".equals(
-                    message.optString("kind", ""))) return;
-        long now = System.currentTimeMillis();
-        long ts = message.optLong("ts", 0);
-        if (!llmVoiceAllowed(sentAt, ts, now, true,
-                homeAllowed, voiceEnabled(context))) return;
-        String messageId = message.optString("id", "");
-        org.json.JSONArray voice =
-                message.optJSONArray("voice");
-        if (messageId.isEmpty() || voice == null
-                || voice.length() == 0) return;
-        String streamId = "llm-local:" + messageId;
-        synchronized (FelisInbox.class) {
-            if (llmSpokenIds.contains(messageId)) return;
-            llmSpokenIds.add(messageId);
-            while (llmSpokenIds.size() > 50) {
-                java.util.Iterator<String> it =
-                        llmSpokenIds.iterator();
-                if (!it.hasNext()) break;
-                it.next();
-                it.remove();
-            }
-        }
-        Context app = context.getApplicationContext();
-        int idx = 0;
-        for (int i = 0; i < voice.length() && idx < 40; i++) {
-            JSONObject item = voice.optJSONObject(i);
-            if (item == null) continue;
-            String text = item.optString("text", "");
-            if (text.isEmpty()) continue;
-            JSONObject chunk = new JSONObject();
-            try {
-                chunk.put("id", streamId);
-                chunk.put("idx", idx++);
-                chunk.put("text", text);
-                chunk.put("ts", ts);
-            } catch (org.json.JSONException ignored) {
-                continue;
-            }
-            handleVoiceChunk(app, chunk, false, true);
-        }
-    }
-
-    static boolean voiceFreshForId(String id,
-            long ts, long now) {
-        if (ts <= 0) return false;
-        long age = now - ts;
-        long window = id != null
-                && id.startsWith("llm-local:")
-                ? LLM_VOICE_FRESH_MS : VOICE_FRESH_MS;
-        return age <= window && age >= -30_000;
     }
 
     private static int cloudCheckCounter;
@@ -1078,16 +997,12 @@ final class FelisInbox {
             String id, int idx, int gen, long vseq, long ts,
             String text) {
         if (gen != voiceGeneration) return;  // superseded
-        // llm-voice-home-v1: local LLM tails use the
-        // full waiting-tab window; main chat stays 90s.
-        long freshness = id.startsWith("llm-local:")
-                ? LLM_VOICE_FRESH_MS : VOICE_FRESH_MS;
-        long deadline = ts + freshness;
+        long deadline = ts + VOICE_FRESH_MS;
         java.io.File file =
                 ChibiTts.synthesize(app, text, deadline);
         // Synthesis that dragged past the freshness
         // window is discarded, not read late.
-        if (file != null && !voiceFreshForId(id, ts,
+        if (file != null && !voiceFresh(ts,
                 System.currentTimeMillis())) {
             file.delete();
             file = null;

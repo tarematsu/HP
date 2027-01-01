@@ -360,11 +360,11 @@ if grep -qF "delivered-idle wait label"     app/src/test/java/com/tarematsu/news
 else
   echo "FAIL llm waiting Robolectric coverage"; fail=1
 fi
-# llm-voice-home-v1: only LAN LLM replies enter chibi voice.
-check "llm local voice inbox" "speakLocalLlm" FelisInbox.java present
-check "llm local voice viewer" "speakLocalLlm" LlmViewer.java present
-check "llm local voice stream id" "llm-local:" FelisInbox.java present
-check "llm send state labels" "送信中..." LlmViewer.java present
+# llm-voice-remove-v1: local LLM read-aloud is removed.
+check "llm local voice inbox removed" "speakLocalLlm" FelisInbox.java absent
+check "llm local voice gate removed" "llmVoiceAllowed" FelisInbox.java absent
+check "llm local voice viewer removed" "speakLocalLlm" LlmViewer.java absent
+check "llm local voice viewer gate removed" "llmVoiceAllowed" LlmViewer.java absent
 check "llm pull refresh" "llm-pullrefresh-v1" LlmViewer.java present
 check "llm pull refresh force" "forceRefreshStatus" LlmViewer.java present
 check "llm image preset" "llm-image-preset-v1" LlmViewer.java present

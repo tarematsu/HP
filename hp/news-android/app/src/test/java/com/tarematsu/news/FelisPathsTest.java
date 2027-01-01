@@ -75,25 +75,6 @@ public class FelisPathsTest {
     }
 
     @Test
-    public void localLlmVoiceGateRequiresRecentLocalHomeChat() {
-        long now = 1_000_000;
-        long sent = now - 30_000;
-        assertTrue(FelisInbox.llmVoiceAllowed(
-                sent, sent - 5_000, now, true, true, true));
-        assertFalse(FelisInbox.llmVoiceAllowed(
-                sent, sent - 5_001, now, true, true, true));
-        assertFalse(FelisInbox.llmVoiceAllowed(
-                sent, sent, now, false, true, true));
-        assertFalse(FelisInbox.llmVoiceAllowed(
-                sent, sent, now, true, false, true));
-        assertFalse(FelisInbox.llmVoiceAllowed(
-                sent, sent, now, true, true, false));
-        assertFalse(FelisInbox.llmVoiceAllowed(
-                now - 600_001, now - 600_001, now,
-                true, true, true));
-    }
-
-    @Test
     public void notificationReplyActionAndPrivateBody()
             throws Exception {
         callPrivate("notifyMessage",
