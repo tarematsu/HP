@@ -333,7 +333,7 @@ export async function switchBotCommand(request: Request, baseEnv: Env): Promise<
           results.push({ deviceName: name, result: "skipped-unknown" });
           continue;
         }
-        if (watts > 10) {
+        if (watts >= 100) {
           results.push({ deviceName: name, result: "skipped-watts", watts });
           continue;
         }

@@ -52,7 +52,7 @@ function mockAwayApi(watts?: number) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("SwitchBot tablet commands", () => {
-  it("keeps the washing machine on above 10W", async () => {
+  it("keeps the washing machine on at 100W or more", async () => {
     const fetchMock = mockAwayApi(100);
     const response = await switchBotCommand(request({ action: "away_plugs_off" }), env);
     expect(response.status).toBe(200);
@@ -69,6 +69,16 @@ describe("SwitchBot tablet commands", () => {
     await expect(response.json()).resolves.toEqual({ ok: true, action: "away_plugs_off", pending: false, results: [
       { deviceName: "居室", result: "off" }, { deviceName: "キッチン", result: "off" },
       { deviceName: "洗濯機", result: "off", watts: 5 },
+    ] });
+    expect(fetchMock.mock.calls.filter(call => String(call[0]).includes("/commands"))).toHaveLength(3);
+  });
+
+  it("turns off the washing machine at 50W", async () => {
+    const fetchMock = mockAwayApi(50);
+    const response = await switchBotCommand(request({ action: "away_plugs_off" }), env);
+    await expect(response.json()).resolves.toEqual({ ok: true, action: "away_plugs_off", pending: false, results: [
+      { deviceName: "居室", result: "off" }, { deviceName: "キッチン", result: "off" },
+      { deviceName: "洗濯機", result: "off", watts: 50 },
     ] });
     expect(fetchMock.mock.calls.filter(call => String(call[0]).includes("/commands"))).toHaveLength(3);
   });
