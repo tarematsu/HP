@@ -290,6 +290,54 @@ const PROBE_ENQUEUE_EMPTY_BACKOFF_MS = 6 * 60 * 60_000;
 const PROBE_FULL_SCAN_INTERVAL_MS = 24 * 60 * 60_000;
 const LAST_EMPTY_PROBE_SCAN_BY_DB = new WeakMap();
 
+export function buildAnimeProbeEnqueueSql({ returning = true } = {}) {
+  return `INSERT OR IGNORE INTO video_metadata_probe_queue (
+       video_id, media_url, queued_at, attempt_count
+     )
+     SELECT video.id, video.media_url, ?, 0
+       FROM video_metadata AS metadata INDEXED BY idx_video_metadata_classification
+       CROSS JOIN videos AS video ON video.id = metadata.video_id
+      WHERE metadata.classification = 'anime'
+        AND metadata.analysis_state = 'complete'
+        AND video.status = 'active'
+        AND video.media_url LIKE 'https://video.twimg.com/%'
+        AND metadata.duration_ms IS NULL
+        AND (metadata.native_probe_at IS NULL
+          OR julianday('now') - julianday(metadata.native_probe_at) >= 7)
+        AND NOT EXISTS (
+          SELECT 1 FROM video_metadata_probe_queue AS queued
+           WHERE queued.video_id = video.id
+        )
+      ORDER BY metadata.video_id
+      LIMIT ?${returning ? '\n     RETURNING video_id' : ''}`;
+}
+
+export function buildGeneralProbeEnqueueSql({ cursorAvailable = true } = {}) {
+  return `INSERT OR IGNORE INTO video_metadata_probe_queue (
+       video_id, media_url, queued_at, attempt_count
+     )
+     SELECT video.id, video.media_url, ?, 0
+       FROM videos AS video
+       LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
+      WHERE video.status = 'active'
+        ${cursorAvailable ? 'AND video.id > ?' : ''}
+        AND video.media_url LIKE 'https://video.twimg.com/%'
+        AND (metadata.video_id IS NULL
+          OR metadata.width IS NULL
+          OR metadata.height IS NULL
+          OR metadata.size_bytes IS NULL
+          OR metadata.duration_ms IS NULL)
+        AND metadata.source_account IS NULL
+        AND (metadata.video_id IS NULL OR metadata.native_probe_at IS NULL
+          OR julianday('now') - julianday(metadata.native_probe_at) >= 7)
+        AND NOT EXISTS (
+          SELECT 1 FROM video_metadata_probe_queue AS queued
+           WHERE queued.video_id = video.id
+        )
+      ORDER BY video.id
+      LIMIT ?${cursorAvailable ? '\n     RETURNING video_id' : ''}`;
+}
+
 async function persistEmptyProbeScanMarker(db, atMs) {
   await db.prepare(
     'UPDATE d1_maintenance_state SET probe_empty_scan_at = ? WHERE id = 1'
@@ -350,26 +398,14 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
   // The limit is the queue's remaining capacity, capped per run;
   // inserted === limit therefore means "stopped early", not "done".
   const limit = Math.min(NATIVE_PROBE_TASK_LIMIT, 240 - queuedCount);
-  const animeStatement = db.prepare(
-    `INSERT OR IGNORE INTO video_metadata_probe_queue (
-       video_id, media_url, queued_at, attempt_count
-     )
-     SELECT video.id, video.media_url, ?, 0
-       FROM video_metadata AS metadata INDEXED BY idx_video_metadata_classification
-       INNER JOIN videos AS video ON video.id = metadata.video_id
-      WHERE video.status = 'active'
-        AND video.media_url LIKE 'https://video.twimg.com/%'
-        AND metadata.classification = 'anime'
-        AND metadata.duration_ms IS NULL
-        AND (metadata.native_probe_at IS NULL
-          OR julianday('now') - julianday(metadata.native_probe_at) >= 7)
-        AND NOT EXISTS (
-          SELECT 1 FROM video_metadata_probe_queue AS queued
-           WHERE queued.video_id = video.id
-        )
-      ORDER BY video.id
-      LIMIT ?${cursorAvailable ? '\n     RETURNING video_id' : ''}`
-  );
+  if (Number.isFinite(queuedAtMs)) {
+    const persisted = Number(queued?.empty_scan_at || 0);
+    const lastEmpty = persisted > 0 ? persisted : LAST_EMPTY_PROBE_SCAN_BY_DB.get(db);
+    if (lastEmpty != null
+        && queuedAtMs - lastEmpty >= 0
+        && queuedAtMs - lastEmpty < PROBE_ENQUEUE_EMPTY_BACKOFF_MS) return 0;
+  }
+  const animeStatement = db.prepare(buildAnimeProbeEnqueueSql({ returning: cursorAvailable }));
   let animeInserted;
   if (cursorAvailable) {
     const result = await animeStatement.bind(queuedAt, limit).all();
@@ -379,44 +415,8 @@ export async function enqueueVideoMetadataProbeTasks(db, queuedAt = new Date().t
     animeInserted = Number(result?.meta?.changes || 0);
   }
   if (animeInserted >= limit) return animeInserted;
-  // The empty-scan backoff only skips the general candidate scan;
-  // anime duration backfill above always runs (a marker recorded
-  // before anime rows became probe-eligible must not stall it).
-  if (Number.isFinite(queuedAtMs)) {
-    const persisted = Number(queued?.empty_scan_at || 0);
-    const lastEmpty = persisted > 0 ? persisted : LAST_EMPTY_PROBE_SCAN_BY_DB.get(db);
-    if (lastEmpty != null
-        && queuedAtMs - lastEmpty >= 0
-        && queuedAtMs - lastEmpty < PROBE_ENQUEUE_EMPTY_BACKOFF_MS) {
-      return animeInserted;
-    }
-  }
   const generalLimit = limit - animeInserted;
-  const statement = db.prepare(
-    `INSERT OR IGNORE INTO video_metadata_probe_queue (
-       video_id, media_url, queued_at, attempt_count
-     )
-     SELECT video.id, video.media_url, ?, 0
-       FROM videos AS video
-       LEFT JOIN video_metadata AS metadata ON metadata.video_id = video.id
-      WHERE video.status = 'active'
-        ${cursorAvailable ? 'AND video.id > ?' : ''}
-        AND video.media_url LIKE 'https://video.twimg.com/%'
-        AND (metadata.video_id IS NULL
-          OR metadata.width IS NULL
-          OR metadata.height IS NULL
-          OR metadata.size_bytes IS NULL
-          OR metadata.duration_ms IS NULL)
-        AND metadata.source_account IS NULL
-        AND (metadata.video_id IS NULL OR metadata.native_probe_at IS NULL
-          OR julianday('now') - julianday(metadata.native_probe_at) >= 7)
-        AND NOT EXISTS (
-          SELECT 1 FROM video_metadata_probe_queue AS queued
-           WHERE queued.video_id = video.id
-        )
-      ORDER BY video.id
-      LIMIT ?${cursorAvailable ? '\n     RETURNING video_id' : ''}`
-  );
+  const statement = db.prepare(buildGeneralProbeEnqueueSql({ cursorAvailable }));
   let inserted;
   let maxEnqueuedId = 0;
   if (cursorAvailable) {

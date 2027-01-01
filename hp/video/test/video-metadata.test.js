@@ -10,6 +10,12 @@ import {
   parseMp4Metadata,
   processVideoMetadataProbeQueue
 } from '../src/video-metadata.js';
+import { buildAnimeProbeEnqueueSql, buildGeneralProbeEnqueueSql } from '../src/video-metadata.js';
+
+let DatabaseSync = null;
+try {
+  ({ DatabaseSync } = await import('node:sqlite'));
+} catch {}
 
 test('accepts native metadata with anime/other classification only after completed analysis', () => {
   const items = normalizeVideoMetadataPayload({
@@ -408,7 +414,7 @@ test('probe enqueue backs off after an empty scan with an empty queue', async ()
   assert.equal(scans, 1);
   assert.equal(markerWrites, 1);
   // The hourly liveness cadence stays inside the backoff window, so
-  // the candidate scan is skipped entirely.
+  // both the anime and general candidate scans are skipped entirely.
   assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T01:00:00.000Z'), 0);
   assert.equal(scans, 1);
   // After the window a fresh scan runs again.
@@ -418,6 +424,7 @@ test('probe enqueue backs off after an empty scan with an empty queue', async ()
 
 test('persisted empty-scan marker skips the scan in a fresh isolate', async () => {
   let scans = 0;
+  let animeScans = 0;
   const db = {
     prepare(sql) {
       if (sql.includes('AS empty_scan_at')) {
@@ -430,10 +437,11 @@ test('persisted empty-scan marker skips the scan in a fresh isolate', async () =
       return {
         bind() {
           return {
-            // Anime duration backfill always runs; the marker only
-            // skips the general candidate scan.
             async all() {
-              if (sql.includes("metadata.classification = 'anime'")) return { results: [] };
+              if (sql.includes("metadata.classification = 'anime'")) {
+                animeScans += 1;
+                return { results: [] };
+              }
               scans += 1; return { results: [] };
             },
             async run() { scans += 1; return { meta: { changes: 0 } }; }
@@ -444,6 +452,7 @@ test('persisted empty-scan marker skips the scan in a fresh isolate', async () =
   };
   assert.equal(await enqueueVideoMetadataProbeTasks(db, '2026-12-17T03:00:00.000Z'), 0);
   assert.equal(scans, 0);
+  assert.equal(animeScans, 0);
 });
 
 test('probe enqueue backs off after an empty scan even with a non-empty queue', async () => {
@@ -541,6 +550,46 @@ test('probe enqueue prioritizes duration-missing anime, then scans general candi
   assert.match(animeSql, /idx_video_metadata_classification/);
   assert.equal(scans.length, 1);
   assert.equal(scans[0].bindings[2], 58);
+});
+
+test('probe enqueue query plans use bounded indexed lookups', {
+  skip: DatabaseSync ? false : 'node:sqlite unavailable'
+}, () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(`
+    CREATE TABLE videos (
+      id INTEGER PRIMARY KEY, status TEXT NOT NULL, media_url TEXT NOT NULL
+    );
+    CREATE TABLE video_metadata (
+      video_id INTEGER PRIMARY KEY, width INTEGER, height INTEGER,
+      duration_ms INTEGER, size_bytes INTEGER, source_account TEXT,
+      classification TEXT CHECK (classification IN ('anime', 'other')),
+      analysis_state TEXT NOT NULL DEFAULT 'pending'
+        CHECK (analysis_state IN ('pending', 'complete', 'failed')),
+      native_probe_at TEXT,
+      CHECK ((analysis_state = 'complete' AND classification IS NOT NULL)
+          OR (analysis_state <> 'complete' AND classification IS NULL))
+    );
+    CREATE INDEX idx_video_metadata_classification
+      ON video_metadata(classification, analysis_state, video_id);
+    CREATE TABLE video_metadata_probe_queue (
+      video_id INTEGER PRIMARY KEY, media_url TEXT NOT NULL,
+      queued_at TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+  const explain = (sql, bindings) => sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...bindings)
+    .map(row => row.detail).join('\n');
+
+  const animePlan = explain(buildAnimeProbeEnqueueSql(), ['now', 60]);
+  assert.match(animePlan, /SEARCH metadata USING INDEX idx_video_metadata_classification/);
+  assert.match(animePlan, /SEARCH video USING INTEGER PRIMARY KEY \(rowid=\?\)/);
+  assert.doesNotMatch(animePlan, /SCAN video\b|USE TEMP B-TREE/);
+
+  const generalPlan = explain(buildGeneralProbeEnqueueSql(), ['now', 0, 60]);
+  assert.match(generalPlan, /SEARCH video USING INTEGER PRIMARY KEY \(rowid>\?\)/);
+  assert.match(generalPlan, /SEARCH metadata USING INTEGER PRIMARY KEY \(rowid=\?\)/);
+  assert.doesNotMatch(generalPlan, /SCAN video\b|USE TEMP B-TREE/);
+  sqlite.close();
 });
 
 test('probe enqueue skips general scan when anime fills available capacity', async () => {
