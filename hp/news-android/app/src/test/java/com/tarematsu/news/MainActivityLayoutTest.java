@@ -1117,7 +1117,7 @@ public class MainActivityLayoutTest {
                         .ShadowAlertDialog
                         .getLatestAlertDialog()
                         .getListView();
-        assertEquals("gemma + moss + anima models", 3,
+        assertEquals("gemma + moss + anima + krea2 models", 4,
                 pickerList.getCount());
         pickerList.getOnItemClickListener()
                 .onItemClick(pickerList, null, 1, 1);
@@ -1278,7 +1278,7 @@ public class MainActivityLayoutTest {
                         .ShadowAlertDialog
                         .getLatestAlertDialog()
                         .getListView();
-        assertEquals("gemma + moss + anima models", 3,
+        assertEquals("gemma + moss + anima + krea2 models", 4,
                 list.getCount());
         assertTrue(list.getAdapter().getItem(1)
                 .toString()
@@ -1286,6 +1286,8 @@ public class MainActivityLayoutTest {
         // llm-anima-cpu-del-v1 picker order.
         assertTrue(list.getAdapter().getItem(2)
                 .toString().contains("Anima"));
+        assertTrue(list.getAdapter().getItem(3)
+                .toString().contains("Krea-2"));
         // llm-seamless-v1: no confirm, immediate.
         list.getOnItemClickListener().onItemClick(
                 list, null, 1, 1);

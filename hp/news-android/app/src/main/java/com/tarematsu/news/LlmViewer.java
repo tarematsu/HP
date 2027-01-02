@@ -124,6 +124,8 @@ final class LlmViewer {
             // llm-moss-image-v1: MOSS-Image SFT
             {"moss-image", "MOSS-Image"},
             {"anima-orig", "Anima"},
+            // llm-krea2-nsfw-v1: Krea 2 Turbo + NSFW V5.
+            {"krea2-nsfw", "Krea-2"},
     };
     private TextView modelSelector;
     // llm-log-transition-v1: session counters are
@@ -826,6 +828,14 @@ final class LlmViewer {
                 selectedSize = "832x1216";
                 selectedSteps = 8;
                 break;
+            case "krea2-nsfw":
+                // llm-krea2-nsfw-v1: Krea 2 Turbo Q4_K_S + NSFW V5.
+                imageSizeValues = new String[]{
+                        "832x1216", "1024x1024", "1216x832"};
+                imageStepValues = new int[]{8, 10, 12};
+                selectedSize = "832x1216";
+                selectedSteps = 8;
+                break;
             case "moss-image":
                 // llm-moss-speed-v1: DMD turbo
                 // preset 1024x1024 / 8 steps.
@@ -849,8 +859,9 @@ final class LlmViewer {
         }
         // llm-charref-v1 + llm-anima-v1:
         // per-model guided reference defaults.
-        if (charRefOn) {
-            if ("anima-orig".equals(imageModel)) {
+        if (charRefOn && !"krea2-nsfw".equals(imageModel)) {
+            if ("anima-orig".equals(imageModel)
+                    || "krea2-nsfw".equals(imageModel)) {
                 selectedSize = "832x1216";
                 selectedSteps = 8;
             } else {
@@ -961,14 +972,16 @@ final class LlmViewer {
         if (on) {
             // Reference replaces img2img attach.
             clearAttachment();
-            if ("anima-orig".equals(imageModel)) {
+            if ("anima-orig".equals(imageModel)
+                    || "krea2-nsfw".equals(imageModel)) {
                 selectedSize = "832x1216";
                 selectedSteps = 8;
             } else {
                 selectedSize = "672x896";
                 selectedSteps = 25;
             }
-        } else if ("anima-orig".equals(imageModel)) {
+        } else if ("anima-orig".equals(imageModel)
+                || "krea2-nsfw".equals(imageModel)) {
             selectedSize = "832x1216";
             selectedSteps = 8;
         } else {
@@ -1538,6 +1551,9 @@ final class LlmViewer {
         charRefToggle.setContentDescription(
                 "キャラ参照のオンオフ");
         charRefRow.addView(charRefToggle, weight());
+        boolean supportsCharRef = !"krea2-nsfw".equals(imageModel);
+        charRefThumb.setVisibility(supportsCharRef ? View.VISIBLE : View.GONE);
+        charRefToggle.setVisibility(supportsCharRef ? View.VISIBLE : View.GONE);
         charRefRow.addView(spacer());
         // llm-uimerge-v1: merged resolution/steps
         // chip where the reference pick button
@@ -1650,8 +1666,10 @@ final class LlmViewer {
         // reference image as the attachment with
         // the charRef flag; img2img is not mixed.
         boolean useCharRef = charRefOn
+                && !"krea2-nsfw".equals(imageModel)
                 && !charRefBase64.isEmpty();
-        if (charRefOn && !useCharRef) {
+        if (charRefOn && !"krea2-nsfw".equals(imageModel)
+                && !useCharRef) {
             Toast.makeText(activity,
                     "参照画像を読み込み中だよ",
                     Toast.LENGTH_SHORT).show();

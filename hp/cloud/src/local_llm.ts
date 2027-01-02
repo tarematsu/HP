@@ -221,7 +221,8 @@ function sanitizePower(raw: unknown): LocalLlmPower {
     // sanitize to "".
     model: p.model === "gemma4" ? "gemma4"
       : p.model === "moss-image" ? "moss-image"
-      : p.model === "anima-orig" ? "anima-orig" : "",
+      : p.model === "anima-orig" ? "anima-orig"
+      : p.model === "krea2-nsfw" ? "krea2-nsfw" : "",
   };
 }
 
@@ -267,7 +268,8 @@ async function load(env: Env): Promise<{
       // falls back to moss-image.
       selectedImageModel:
         parsed.selectedImageModel === "anima-orig"
-          ? "anima-orig" : "moss-image",
+          ? "anima-orig" : parsed.selectedImageModel === "krea2-nsfw"
+            ? "krea2-nsfw" : "moss-image",
     },
     etag: typeof object.etag === "string"
       ? object.etag : null,
@@ -441,7 +443,8 @@ export async function receiveLocalLlm(
   // deleted/unknown image ids go to moss-image.
   const requestedImageModel = body.imageModel ?? body.selectedImageModel;
   const imageModel = requestedImageModel === "anima-orig"
-    ? "anima-orig" : "moss-image";
+    ? "anima-orig" : requestedImageModel === "krea2-nsfw"
+      ? "krea2-nsfw" : "moss-image";
   if (kind === "power"
       && !["on", "off", "status", "switch",
           // llm-power-toggle-v1: PC and LLM separate.
@@ -743,7 +746,8 @@ export async function receiveLocalLlmJob(
     }
     if (typeof body.selectedImageModel === "string") {
       state.selectedImageModel = body.selectedImageModel === "anima-orig"
-        ? "anima-orig" : "moss-image";
+        ? "anima-orig" : body.selectedImageModel === "krea2-nsfw"
+          ? "krea2-nsfw" : "moss-image";
     }
     // llm-keep-log-v1: clear sentinel ignored.
     if (!id) return { ok: true };

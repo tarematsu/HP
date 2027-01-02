@@ -356,6 +356,8 @@ check "llm image preset" "llm-image-preset-v1" LlmViewer.java present
 check "llm moss image" "llm-moss-image-v1" LlmViewer.java present
 check "llm anima-cpu deleted" "llm-anima-cpu-del-v1" LlmViewer.java present
 check "llm anima original" "llm-anima-orig-v1" LlmViewer.java present
+check "llm krea2 nsfw" "llm-krea2-nsfw-v1" LlmViewer.java present
+check "krea2 picker id" "krea2-nsfw" LlmViewer.java present
 check "moss only image" "llm-moss-only-v1" LlmViewer.java present
 check "moss speed" "llm-moss-speed-v1" LlmViewer.java present
 check "llm charref" "llm-charref-v1" LlmViewer.java present
