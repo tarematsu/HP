@@ -157,11 +157,16 @@ interface FelisInboxState {
 // Long-poll change check (2026-12-26 CPU fix): the loops
 // below re-read and JSON-parsed the full R2 state (up to
 // 200 messages) every 300ms for up to 25s — ~83 parses
-// per held request, which is what pushed homepanel-cloud
-// over the CPU limit (260 sampled "Worker exceeded CPU
-// time limit" errors, all on the felis-inbox polls).
+// per held request, which pushed homepanel-cloud over the
+// CPU limit. As of 2027-01-02, observed 8,843 exceeded
+// resource events in 72h; 3,220 exceededCpu events in the
+// latest 36h sample, mostly inbox and reply long-polls.
+//
+// Poll cadence is now 1s (about 50 iterations per 50s
+// request), reducing R2 head() checks by roughly 3x. Wake
+// latency increases by about 350ms on average.
 // Instead, head() the object each tick and only reload
-// when its etag changed: same 300ms wake latency and
+// when its etag changed: wake latency follows the 1s tick and
 // same R2 op count (head and get are both Class B),
 // but the body parse happens once per actual change.
 // A change landing between head and get leaves the cache
@@ -173,11 +178,10 @@ interface FelisInboxState {
 // (2026-12-27): phone, tablet bridge, and relay hold
 // ~17 concurrent long-polls on average, and each one
 // head()ing every 300ms plus re-parsing the full state
-// on every change kept exceededCpu errors coming
-// (181 sampled/24h, latest that morning) even after
-// the per-request etag fix. Concurrent polls now share
+// on every change kept exceededCpu errors coming even
+// after the per-request etag fix. Concurrent polls now share
 // one head/parse per key per tick window; a check
-// younger than 250ms is reused outright.
+// younger than 900ms is reused outright.
 // Read paths never mutate the cached values (they
 // filter/map into new arrays), so sharing is safe.
 // The bucket identity guards test mocks and any future
@@ -233,7 +237,7 @@ async function pollRefresh<T>(
     sharedPollCaches.set(key, cache as PollCache<unknown>);
   }
   const fresh = () => cache.loaded
-    && Date.now() - cache.checkedAt < 250;
+    && Date.now() - cache.checkedAt < 900;
   if (fresh()) return cache.value as T;
   if (cache.refreshingSince
       && Date.now() - cache.refreshingSince < 1000) {
@@ -888,9 +892,8 @@ export async function readFelisInbox(
   const hasVafter = params.has("vafter");
   const vafter = Number(params.get("vafter") ?? "0");
   // Long poll (2026-12-24 lag reduction): wait up to `wait`
-  // seconds (clamped 50, load-reduction-v1: Wi-Fi apps hold
-  // 50s to halve resident wakeups) for a newer message,
-  // re-checking R2 every 300ms via head/etag (pollRefresh).
+  // seconds (clamped 50) for a newer message, re-checking
+  // R2 every 1s via head/etag (pollRefresh).
   const waitSec = Math.min(50, Math.max(0,
     Number(params.get("wait") ?? "0") || 0));
   const deadline = Date.now() + waitSec * 1000;
@@ -930,7 +933,7 @@ export async function readFelisInbox(
         voiceSeq: voice.seq, voice: chunks });
     }
     await new Promise(r => setTimeout(r,
-      Math.min(300, deadline - Date.now())));
+      Math.min(1000, deadline - Date.now())));
   }
 }
 
@@ -1102,7 +1105,7 @@ export async function readFelisReplies(
         activityTs: activity?.ts ?? 0, lastFelisTs });
     }
     await new Promise(r => setTimeout(r,
-      Math.min(300, deadline - Date.now())));
+      Math.min(1000, deadline - Date.now())));
   }
 }
 
@@ -1205,7 +1208,7 @@ export async function readFelisHistory(
       });
     }
     await new Promise(r => setTimeout(r,
-      Math.min(300, deadline - Date.now())));
+      Math.min(1000, deadline - Date.now())));
   }
 }
 

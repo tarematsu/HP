@@ -138,7 +138,7 @@ describe("felis inbox", () => {
   it("long-poll ticks head/etag instead of re-parsing R2",
     async () => {
       // 2026-12-26 CPU fix: a held poll must not get+parse
-      // the full state every 300ms tick; only etag changes
+      // the full state every 1s tick; only etag changes
       // reload the body.
       const store = new Map<string, unknown>();
       const versions = new Map<string, number>();
@@ -183,11 +183,11 @@ describe("felis inbox", () => {
       const result = await (await pending).json() as
         { messages: Array<{ id: string }> };
       expect(result.messages.map(m => m.id)).toEqual(["lp2"]);
-      // ~5 ticks happened; body loads stay at seed-change
+      // One or two ticks happened; body loads stay at seed-change
       // level (state + voice once, state again on change,
       // plus the post's own loads), far below one get per
       // tick per object (~12 without the etag cache).
-      expect(heads).toBeGreaterThanOrEqual(6);
+      expect(heads).toBeGreaterThanOrEqual(2);
       expect(gets).toBeLessThanOrEqual(6);
     });
 
@@ -195,7 +195,7 @@ describe("felis inbox", () => {
     async () => {
       // 2026-12-27 CPU fix: concurrent long-polls share
       // the isolate cache, so a second reader inside the
-      // tick window adds no head/get of its own.
+      // 900ms freshness window adds no head/get of its own.
       const store = new Map<string, unknown>();
       const versions = new Map<string, number>();
       let gets = 0;
@@ -343,7 +343,7 @@ describe("felis inbox", () => {
       await readFelisInbox(get(0), env);
       // Let the shared check go stale, then hang the next
       // refresh's head as a dead creator would.
-      await new Promise(r => setTimeout(r, 300));
+      await new Promise(r => setTimeout(r, 1000));
       heads = 0;
       gate = () => {};
       const creator = readFelisInbox(get(0), env);

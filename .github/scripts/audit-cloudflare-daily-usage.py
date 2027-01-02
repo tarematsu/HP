@@ -28,6 +28,7 @@ LIMITS = {
     "queueOperations": int(os.environ.get("DAILY_QUEUE_BUDGET", "0")),
 }
 OUT = Path(os.environ.get("DAILY_USAGE_OUTPUT_DIR", "daily-usage"))
+CPU_EXCEEDED_LIMIT = 0  # any exceededCpu event is actionable
 DB_RE = re.compile(r'"database_id"\s*:\s*"([0-9a-fA-F-]{36})"')
 QUEUE_RE = re.compile(r'"(?:queue|dead_letter_queue)"\s*:\s*"([^"]+)"')
 DAY_SECONDS = 24 * 60 * 60
@@ -127,6 +128,58 @@ def number(value: Any) -> int:
     return cloudflare_api.int_number(value)
 
 
+def exceeded_cpu_payload(start: dt.datetime, end: dt.datetime, workers: tuple[str, ...]) -> dict[str, Any]:
+    return {
+        "queryId": "github-actions-daily-exceeded-cpu-by-worker",
+        "dry": True,
+        "view": "calculations",
+        "limit": 2000,
+        "ignoreSeries": True,
+        "timeframe": {"from": int(start.timestamp() * 1000), "to": int(end.timestamp() * 1000)},
+        "parameters": {
+            "view": "calculations", "limit": 2000, "datasets": [],
+            "filterCombination": "and",
+            "filters": [
+                {"kind": "group", "filterCombination": "or", "filters": [
+                    {"kind": "filter", "key": "$workers.scriptName", "operation": "eq", "type": "string", "value": worker}
+                    for worker in workers
+                ]},
+                {"kind": "filter", "key": "$workers.outcome", "operation": "eq", "type": "string", "value": "exceededCpu"},
+            ],
+            "calculations": [{"operator": "count", "alias": "exceeded_cpu_events"}],
+            "groupBys": [{"type": "string", "value": "$workers.scriptName"}],
+        },
+    }
+
+
+def exceeded_cpu_counts(data: dict[str, Any], workers: tuple[str, ...]) -> dict[str, int]:
+    counts = {worker: 0 for worker in workers}
+    for calculation in (((data.get("result") or {}).get("calculations")) or []):
+        if not isinstance(calculation, dict) or calculation.get("alias") != "exceeded_cpu_events":
+            continue
+        for aggregate_row in calculation.get("aggregates") or []:
+            if not isinstance(aggregate_row, dict):
+                continue
+            groups = aggregate_row.get("groups") or {}
+            if isinstance(groups, list):
+                groups = {str(item.get("key")): item.get("value") for item in groups if isinstance(item, dict)}
+            worker = str(groups.get("$workers.scriptName") or "") if isinstance(groups, dict) else ""
+            if worker in counts:
+                value = aggregate_row.get("value", aggregate_row.get("count", 0))
+                counts[worker] += number(value)
+    return counts
+
+
+def fetch_exceeded_cpu(account: str, start: dt.datetime, end: dt.datetime, workers: tuple[str, ...]) -> dict[str, int]:
+    endpoint = f"{API}/accounts/{account}/workers/observability/telemetry/query"
+    data = cloudflare_api.request_json(
+        endpoint, token=TOKEN, user_agent="github-actions-daily-exceeded-cpu",
+        method="POST", payload=exceeded_cpu_payload(start, end, workers),
+        timeout=45, detail_limit=2000,
+    )
+    return exceeded_cpu_counts(data, workers)
+
+
 def aggregate(
     row: dict[str, Any],
     workers: tuple[str, ...],
@@ -218,6 +271,18 @@ def self_test() -> int:
     assert text.count("workersInvocationsAdaptive") == 2
     assert "queueMessageOperationsAdaptiveGroups" in text
     assert variables == {"w0": "a", "w1": "b"}
+    cpu_payload = exceeded_cpu_payload(
+        dt.datetime(2026, 7, 23, tzinfo=dt.timezone.utc),
+        dt.datetime(2026, 7, 24, tzinfo=dt.timezone.utc), ("a", "b"),
+    )
+    assert cpu_payload["parameters"]["calculations"] == [{"operator": "count", "alias": "exceeded_cpu_events"}]
+    cpu_counts = exceeded_cpu_counts({"result": {"calculations": [{
+        "alias": "exceeded_cpu_events", "aggregates": [
+            {"groups": {"$workers.scriptName": "a"}, "value": 3},
+            {"groups": [{"key": "$workers.scriptName", "value": "b"}], "count": 1},
+        ],
+    }]}}, ("a", "b"))
+    assert cpu_counts == {"a": 3, "b": 1}
     actual = aggregate(
         {
             "w0": [{"sum": {"requests": 10, "errors": 1}}],
@@ -303,6 +368,12 @@ def main() -> int:
     if len(accounts) != 1:
         raise RuntimeError(f"Expected one GraphQL account row, got {len(accounts)}")
     actual = aggregate(accounts[0], WORKERS, dbs, queue_ids)
+    today_cpu = fetch_exceeded_cpu(ACCOUNT, start, now, WORKERS)
+    yesterday_start = start - dt.timedelta(days=1)
+    yesterday_end = start - dt.timedelta(milliseconds=1)
+    yesterday_cpu = fetch_exceeded_cpu(ACCOUNT, yesterday_start, yesterday_end, WORKERS)
+    today_cpu_total = sum(today_cpu.values())
+    yesterday_cpu_total = sum(yesterday_cpu.values())
     projection = projection_metadata(now)
     usage = project_daily_usage(actual, projection, REQUEST_RESERVE)
     violations, violation_sources = evaluate(actual, usage, LIMITS, projection["enforceProjected"])
@@ -313,8 +384,15 @@ def main() -> int:
         "usage": usage,
         "projection": projection,
         "limits": LIMITS,
-        "violations": violations,
+        "violations": violations + (["exceededCpu"] if today_cpu_total else []),
         "violationSources": violation_sources,
+        "cpuExceeded": {
+            "todayUtc": today_cpu_total,
+            "previousDayUtc": yesterday_cpu_total,
+            "perWorkerTodayUtc": today_cpu,
+            "perWorkerPreviousDayUtc": yesterday_cpu,
+            "limit": CPU_EXCEEDED_LIMIT,
+        },
         "source": "Cloudflare GraphQL usage query plus configured Queue metadata lookup",
     }
     OUT.mkdir(parents=True, exist_ok=True)
@@ -361,11 +439,24 @@ def main() -> int:
             f"{max(0, limit - projected_value):,} | {status} |"
         )
     summary = "\n".join(lines) + "\n"
+    cpu_delta = today_cpu_total - yesterday_cpu_total
+    cpu_rows = [
+        "", "### Workers CPU exceeded resources (UTC day)", "",
+        f"- Limit: **0/day** · today: **{today_cpu_total:,}** · previous day: **{yesterday_cpu_total:,}** · delta: **{cpu_delta:+,}** · status: **{'WARNING' if today_cpu_total else 'OK'}**",
+        "", "| Worker | Today UTC | Previous day UTC | Change |", "|---|---:|---:|---:|",
+    ]
+    for worker in WORKERS:
+        today_value = today_cpu.get(worker, 0)
+        previous_value = yesterday_cpu.get(worker, 0)
+        cpu_rows.append(f"| `{worker}` | {today_value:,} | {previous_value:,} | {today_value - previous_value:+,} |")
+    summary += "\n".join(cpu_rows) + "\n"
     (OUT / "summary.md").write_text(summary)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
             output.write(summary)
     print("DAILY_USAGE=" + json.dumps(report, separators=(",", ":")))
+    if today_cpu_total:
+        print(f"::warning title=Cloudflare CPU exceeded events::todayUtc={today_cpu_total} previousDayUtc={yesterday_cpu_total} delta={today_cpu_total - yesterday_cpu_total}")
     for key in violations:
         source = violation_sources[key]
         actual_value = measured_value(actual, key)
@@ -375,7 +466,7 @@ def main() -> int:
             f"{labels[key]}={value} {source} limit={LIMITS[key]} "
             f"actual={actual_value} projected={usage[key]}"
         )
-    return 1 if violations else 0
+    return 1 if violations or today_cpu_total else 0
 
 
 if __name__ == "__main__":

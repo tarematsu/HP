@@ -20,6 +20,7 @@ CONFIGS = tuple(
     if value.strip()
 )
 OUT = Path(os.environ.get("FREE_TIER_USAGE_OUTPUT_DIR", "free-tier-usage"))
+STORAGE_LIMIT_BYTES = 5_000_000_000
 ZERO_UUID = cloudflare_api.ZERO_UUID
 UUID_RE = cloudflare_api.UUID_RE
 
@@ -189,6 +190,8 @@ def render_d1_storage(storage: dict[str, Any]) -> str:
         "- Source: Cloudflare D1 Database API `file_size` (no SQL query executed)",
         f"- Configured databases: `{storage.get('databaseCount', 0)}` · size available: `{storage.get('availableCount', 0)}`",
         _total_line(storage),
+        f"- Included allowance: **5.000 GB** (`{STORAGE_LIMIT_BYTES:,}` bytes) · usage: **{(100 * int(storage.get('totalBytes') or 0) / STORAGE_LIMIT_BYTES):.2f}%** · previous-day delta: **unavailable** (D1 Database API exposes current `file_size`, not a daily history series)",
+        f"- Budget status: **{'VIOLATION' if storage.get('complete') and int(storage.get('totalBytes') or 0) >= STORAGE_LIMIT_BYTES else 'WARNING' if storage.get('complete') and int(storage.get('totalBytes') or 0) >= STORAGE_LIMIT_BYTES * 0.8 else 'OK' if storage.get('complete') else 'UNKNOWN'}**",
         "",
         "| Database | Binding(s) | Current size | Bytes |",
         "|---|---|---:|---:|",
@@ -261,6 +264,8 @@ def self_test() -> int:
     assert "Current configured D1 total: **168.00 MB**" in markdown
     assert "stationhead-buddies" in markdown
     assert "no SQL query executed" in markdown
+    assert "Included allowance: **5.000 GB**" in markdown
+    assert "previous-day delta: **unavailable**" in markdown
 
     placeholder = [{
         "databaseId": ZERO_UUID,

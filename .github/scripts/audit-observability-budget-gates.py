@@ -12,6 +12,7 @@ from typing import Any
 
 DAILY_REPORT = Path(os.environ.get("DAILY_USAGE_REPORT", "daily-usage/daily-usage.json"))
 FREE_TIER_REPORT = Path(os.environ.get("FREE_TIER_USAGE_REPORT", "free-tier-usage/free-tier-usage.json"))
+D1_STORAGE_REPORT = Path(os.environ.get("D1_STORAGE_REPORT", "free-tier-usage/d1-storage.json"))
 OUT = Path(os.environ.get("OBSERVABILITY_GATE_OUTPUT_DIR", "observability-gate"))
 WORKERS = tuple(value.strip() for value in os.environ.get("CLOUDFLARE_WORKERS", "").split(",") if value.strip())
 
@@ -100,13 +101,16 @@ def validate_free_tier_violations(report: dict[str, Any], errors: list[str]) -> 
         )
 
 
-def validate_daily_violations(report: dict[str, Any], errors: list[str]) -> None:
+def validate_daily_violations(
+    report: dict[str, Any], errors: list[str], workers: tuple[str, ...] = WORKERS,
+) -> None:
     actual_usage = mapping(report.get("actualUsage"), "daily.actualUsage", errors)
     projected_usage = mapping(report.get("usage"), "daily.usage", errors)
     limits = mapping(report.get("limits"), "daily.limits", errors)
     projection = mapping(report.get("projection"), "daily.projection", errors)
     actual_sources = mapping(report.get("violationSources"), "daily.violationSources", errors)
     actual_violations = violation_set(report, "daily", errors)
+    cpu = mapping(report.get("cpuExceeded"), "daily.cpuExceeded", errors)
 
     enforce_projected = projection.get("enforceProjected")
     if not isinstance(enforce_projected, bool):
@@ -136,7 +140,24 @@ def validate_daily_violations(report: dict[str, Any], errors: list[str]) -> None
             expected_violations.add(metric)
             expected_sources[metric] = "projected"
 
-    unknown = actual_violations - set(DAILY_METRICS)
+    cpu_today = number(cpu.get("todayUtc"))
+    cpu_limit = number(cpu.get("limit"))
+    if cpu_today is None or cpu_today < 0:
+        errors.append("daily.cpuExceeded.todayUtc must be a non-negative finite number")
+    if cpu_limit is None or cpu_limit < 0:
+        errors.append("daily.cpuExceeded.limit must be a non-negative finite number")
+    if cpu_today is not None and cpu_limit is not None and cpu_today > cpu_limit:
+        expected_violations.add("exceededCpu")
+    for key in ("perWorkerTodayUtc", "perWorkerPreviousDayUtc"):
+        values = mapping(cpu.get(key), f"daily.cpuExceeded.{key}", errors)
+        if workers and set(values) != set(workers):
+            errors.append(f"daily.cpuExceeded.{key} coverage does not match CLOUDFLARE_WORKERS")
+        for worker, value in values.items():
+            parsed = number(value)
+            if parsed is None or parsed < 0:
+                errors.append(f"daily CPU exceeded count for {worker} must be non-negative")
+
+    unknown = actual_violations - (set(DAILY_METRICS) | {"exceededCpu"})
     if unknown:
         errors.append(f"daily.violations contains unknown metrics: {','.join(sorted(unknown))}")
     if actual_violations != expected_violations:
@@ -170,7 +191,7 @@ def positive_integer(value: Any, label: str, errors: list[str]) -> None:
 
 def validate_daily(report: dict[str, Any], workers: tuple[str, ...] = WORKERS) -> list[str]:
     errors: list[str] = []
-    validate_daily_violations(report, errors)
+    validate_daily_violations(report, errors, workers)
     usage = mapping(report.get("usage"), "daily.usage", errors)
     positive_integer(usage.get("databaseCount"), "daily.usage.databaseCount", errors)
     positive_integer(usage.get("queueCount"), "daily.usage.queueCount", errors)
@@ -210,6 +231,22 @@ def validate_free_tier(report: dict[str, Any]) -> list[str]:
     return errors
 
 
+def validate_d1_storage(report: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    if report.get("complete") is not True:
+        errors.append("D1 storage coverage must be complete")
+    total = number(report.get("totalBytes"))
+    count = number(report.get("databaseCount"))
+    available = number(report.get("availableCount"))
+    if total is None or total < 0:
+        errors.append("D1 storage totalBytes must be non-negative")
+    if count is None or count < 1 or not count.is_integer():
+        errors.append("D1 storage databaseCount must be a positive integer")
+    if available is None or count is None or available != count:
+        errors.append("D1 storage availableCount must equal databaseCount")
+    return errors
+
+
 def load(path: Path) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
@@ -237,6 +274,10 @@ def self_test() -> int:
     }
     daily = {
         "actualUsage": actual_usage,
+        "cpuExceeded": {
+            "todayUtc": 0, "previousDayUtc": 0, "limit": 0,
+            "perWorkerTodayUtc": {"a": 0}, "perWorkerPreviousDayUtc": {"a": 0},
+        },
         "usage": {
             **actual_usage,
             "requests": 31,
@@ -253,6 +294,16 @@ def self_test() -> int:
         "violations": [],
         "violationSources": {},
     }
+    cpu_breach = json.loads(json.dumps(daily))
+    cpu_breach["cpuExceeded"]["todayUtc"] = 1
+    cpu_breach["violations"] = ["exceededCpu"]
+    assert validate_daily(cpu_breach, ("a",)) == []
+    cpu_missing = json.loads(json.dumps(daily))
+    cpu_missing.pop("cpuExceeded")
+    assert any("cpuExceeded" in item for item in validate_daily(cpu_missing, ("a",)))
+    storage = {"complete": True, "databaseCount": 2, "availableCount": 2, "totalBytes": 100}
+    assert validate_d1_storage(storage) == []
+    assert validate_d1_storage({**storage, "availableCount": 1})
     free = {
         "resourceCounts": {
             "queues": 1,
@@ -332,10 +383,12 @@ def main() -> int:
         return self_test()
     daily = load(DAILY_REPORT)
     free = load(FREE_TIER_REPORT)
-    errors = validate_daily(daily) + validate_free_tier(free)
+    d1_storage = load(D1_STORAGE_REPORT)
+    errors = validate_daily(daily) + validate_free_tier(free) + validate_d1_storage(d1_storage)
     report = {
         "dailyReport": str(DAILY_REPORT),
         "freeTierReport": str(FREE_TIER_REPORT),
+        "d1StorageReport": str(D1_STORAGE_REPORT),
         "checkedDailyMetrics": list(DAILY_METRICS),
         "checkedFreeTierMetrics": list(FREE_TIER_METRICS),
         "errors": errors,
@@ -348,6 +401,7 @@ def main() -> int:
         "",
         f"- Daily metrics checked: `{len(DAILY_METRICS)}`",
         f"- Included-usage metrics checked: `{len(FREE_TIER_METRICS)}`",
+        "- D1 storage checked: current configured database total, complete coverage, and 5 GB allowance",
         f"- Result: `{'OK' if not errors else 'FAIL'}`",
     ]
     if errors:

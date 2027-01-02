@@ -563,14 +563,20 @@ def main() -> int:
         "- Daily meters: projected from 00:00 UTC to 24 hours",
         "- Monthly and storage meters: unprojected observed values",
         "",
-        "| Metric | Actual to date | Budget value | Basis | Limit | Status |",
-        "|---|---:|---:|---|---:|---|",
+        "| Metric | Actual to date | Budget value | Usage | Previous-day delta | Basis | Limit | Status |",
+        "|---|---:|---:|---:|---:|---|---:|---|",
     ]
     for key, limit in LIMITS.items():
+        budget_value = usage[key]
+        usage_percent = "UNKNOWN" if key in unavailable else f"{100 * float(budget_value) / float(limit):.2f}%"
+        status = (
+            "UNKNOWN" if key in unavailable else "VIOLATION" if key in violations
+            else "WARNING" if float(budget_value) >= float(limit) * 0.8
+            else ("WARMUP" if key in _DAILY_RATE_METRICS and not projection["enforceProjected"] and float(budget_value) >= float(limit) else "OK")
+        )
         lines.append(
-            f"| {key} | {display_usage(actual[key])} | {display_usage(usage[key])} | {usage_basis(key)} | "
-            f"{limit:,} | "
-            f"{'UNKNOWN' if key in unavailable else 'VIOLATION' if key in violations else ('WARMUP' if key in _DAILY_RATE_METRICS and not projection['enforceProjected'] and float(usage[key]) >= float(limit) else 'OK')} |"
+            f"| {key} | {display_usage(actual[key])} | {display_usage(budget_value)} | {usage_percent} | unavailable (no daily history query) | {usage_basis(key)} | "
+            f"{limit:,} | {status} |"
         )
 
     lines.extend(["", "### R2 storage measurement coverage", "",
@@ -584,6 +590,14 @@ def main() -> int:
                   f"- Namespaces with complete samples: {do_storage['namespaceCount']}",
                   f"- Sample window: {do_storage['observedFrom'] or 'unavailable'} to {do_storage['observedTo'] or 'unavailable'}",
                   f"- Missing namespace samples: {do_storage['missingNamespaceCount']}"])
+    lines.extend([
+        "", "### Free-tier metrics unavailable", "",
+        "| Metric | Allowance | Current | Usage | Previous-day delta | Reason |",
+        "|---|---:|---:|---:|---:|---|",
+        "| Workers AI Neurons | 10,000/day | unavailable | unavailable | unavailable | No Workers AI usage field is exposed by the analytics query used by this audit; this run does not have a verified AI usage endpoint contract. |",
+        "| Pages builds | 500/month | unavailable | unavailable | unavailable | Pages build usage is not returned by the Workers/D1 GraphQL analytics query; deployment workflow run count is not equivalent to Cloudflare Pages builds. |",
+        "| Pages requests | plan-dependent | unavailable | unavailable | unavailable | Pages request analytics are separate from the configured Worker invocation dataset used here. |",
+    ])
     if unavailable:
         lines.append("\nUnavailable storage metrics: " + ", ".join(unavailable))
 
@@ -630,6 +644,12 @@ def main() -> int:
             f"actual={actual[key]} budgetValue={usage[key]} "
             f"basis={usage_basis(key)} limit={LIMITS[key]}"
         )
+    for key, limit in LIMITS.items():
+        if key not in unavailable and key not in violations and float(usage[key]) >= float(limit) * 0.8:
+            print(
+                f"::warning title=Cloudflare free-tier budget at 80%::{key} "
+                f"usage={usage[key]} limit={limit}"
+            )
     for key in unavailable:
         print(f"::error title=Cloudflare storage measurement unavailable::{key}: no complete storage sample")
     return 1 if violations or unavailable else 0
