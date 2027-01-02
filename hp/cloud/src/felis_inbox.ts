@@ -727,34 +727,6 @@ export async function receiveFelisInbox(
     // (phone-local notification listener; chatter gone).
     // Accept-and-drop: no R2 write, bridge does not error.
     return json({ ok: true, dropped: true });
-    const idx = typeof body.idx === "number"
-      && Number.isInteger(body.idx) && body.idx >= 0
-      && body.idx < MAX_VOICE_CHUNKS ? body.idx : -1;
-    if (idx < 0 || text.length > MAX_VOICE_CHUNK_TEXT_CHARS) {
-      return json({ error: "idx/text invalid" },
-        { status: 400 });
-    }
-    if (!env.DATA_BUCKET) {
-      return json({ error: "no bucket" }, { status: 503 });
-    }
-    const voice = await loadVoiceState(env);
-    const dupe = voice.chunks.find(
-      c => c.id === id && c.idx === idx);
-    if (dupe) {
-      return json({ ok: true, vseq: dupe.vseq,
-        deduped: true });
-    }
-    voice.seq += 1;
-    const chunk: FelisVoiceChunk = {
-      vseq: voice.seq, id, idx, text, ts,
-    };
-    voice.chunks.push(chunk);
-    voice.chunks = voice.chunks.slice(-MAX_VOICE_CHUNKS);
-    await env.DATA_BUCKET.put(VOICE_KEY,
-      JSON.stringify(voice), {
-        httpMetadata: { contentType: "application/json" },
-      });
-    return json({ ok: true, vseq: voice.seq });
   }
   if (body.partial === true) {
     const rev = typeof body.rev === "number" ? body.rev : ts;
