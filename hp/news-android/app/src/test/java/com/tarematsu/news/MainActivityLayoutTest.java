@@ -5636,14 +5636,9 @@ public class MainActivityLayoutTest {
                 "felis-inbox", 4400));
         assertFalse(MailNotifier.isStaleMailNotification(
                 null, 100_777));
-        // Felis and mail live in separate shade sections:
-        // distinct channels, group keys, and summary IDs
-        // (2026-12-25 user request). The mail group summary
-        // is not a stale stacked mail notification.
+        // Mail keeps its own notification channel and IDs.
         assertTrue(!MailNotifier.CHANNEL_ID
                 .equals(FelisInbox.CHANNEL_ID));
-        assertTrue(!MailNotifier.GROUP_KEY
-                .equals(FelisInbox.GROUP_KEY));
         assertTrue(MailNotifier.SUMMARY_ID
                 != FelisInbox.SUMMARY_ID);
         assertTrue(MailNotifier.SUMMARY_ID
@@ -7033,11 +7028,8 @@ public class MainActivityLayoutTest {
                 card, dec28, "2026-12-28") == -54875);
         assertTrue(NewsStore.oliveNormalUnpaidYen(
                 card, dec28, "2026-12-27") == -(54875 + 4648));
-        // Stamp segment before its text: pending stamp
-        // pairs within 2 minutes only.
-        assertTrue(FelisInbox.pendingStampFresh(1000, 2000));
-        assertFalse(FelisInbox.pendingStampFresh(
-                1000, 1000 + 2 * 60 * 1000L));
+        // Stamp marker parser still recognizes bundled
+        // Felis stamp names.
         assertEquals("thanks-2", FelisInbox.stampName(
                 "![thanks-2.webp](sandbox://workspace/"
                 + "felis-stamps/thanks-2.webp)"));

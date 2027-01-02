@@ -86,22 +86,7 @@
             android:exported="false"
             android:noHistory="true"
             android:theme="@android:style/Theme.NoDisplay" />
-        <!-- Felis notification reply: not exported, only
-             this app's RemoteInput PendingIntent reaches it. -->
-        <activity
-            android:name=".FelisReplyActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:noHistory="true"
-            android:theme="@android:style/Theme.NoDisplay" />
-        <!-- Felis notification trampoline: not exported,
-             tap opens the Muse app. -->
-        <activity
-            android:name=".FelisNotificationActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:noHistory="true"
-            android:theme="@android:style/Theme.NoDisplay" />
+
         <provider
             android:name=".ApkProvider"
             android:authorities="com.tarematsu.news.apkprovider"

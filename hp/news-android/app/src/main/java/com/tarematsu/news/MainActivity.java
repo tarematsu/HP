@@ -391,8 +391,7 @@ public class MainActivity extends Activity {
     static final String XXX_SOURCE = "XXX";
     // Bottom-tab order: 家計簿 / 天気 / ニュース / メール /
     // カクヨム / XXX (フェリス tab removed 2026-12-28;
-    // read-aloud + realtime reception stay in FelisInbox,
-    // and a Felis notification tap still opens Muse).
+    // read-aloud + realtime reception stay in FelisInbox).
     static final String MUSE_APP_PACKAGE = "com.facebook.aura";
     static final String[] SOURCES = {
         "資産", "天気", NEWS_SOURCE,
@@ -661,9 +660,6 @@ public class MainActivity extends Activity {
             kakuyomuViewer.showRestored();
             return;
         }
-        boolean openMuse = FelisNotificationActivity
-                .consumePending(this,
-                        System.currentTimeMillis());
         if (!isKnownSource(selectedSource)) {
             selectedSource = DEFAULT_SOURCE;
         }
@@ -693,7 +689,6 @@ public class MainActivity extends Activity {
         showList();
         loadCategoryAsync(true);
         preloadMailCache();
-        if (openMuse) openMuseApp();
     }
 
     /**
@@ -922,11 +917,6 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (FelisNotificationActivity.consumePending(
-                this, System.currentTimeMillis())) {
-            openMuseApp();
-            return;
-        }
         long notifiedUid = MailNotificationActivity
                 .consumePending(this,
                         System.currentTimeMillis());
@@ -1059,10 +1049,6 @@ public class MainActivity extends Activity {
         TrustedWifi.wifiSsids(this);
         if (screen == Screen.MYHOME && myHomeViewer != null) {
             myHomeViewer.show();
-        }
-        if (FelisNotificationActivity.consumePending(
-                this, System.currentTimeMillis())) {
-            openMuseApp();
         }
         if (xxxPlayer != null) {
             // pauseTimers() is process-wide: always resume
@@ -3569,7 +3555,7 @@ public class MainActivity extends Activity {
         return nav;
     }
 
-    /** Felis notification tap: open Muse, store if absent. */
+    /** Muse app shortcut: open Muse, store if absent. */
     void openMuseApp() {
         Intent intent = getPackageManager()
                 .getLaunchIntentForPackage(MUSE_APP_PACKAGE);

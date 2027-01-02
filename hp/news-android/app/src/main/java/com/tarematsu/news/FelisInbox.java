@@ -1,14 +1,8 @@
 package com.tarematsu.news;
 
-import android.app.Notification;
-import android.app.NotificationChannel;
 import android.app.NotificationManager;
-import android.app.PendingIntent;
-import android.app.RemoteInput;
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -31,11 +25,8 @@ import java.util.function.BooleanSupplier;
  * Realtime Felis reception + read-aloud only
  * (2026-12-28 user request): long-poll the cloud
  * inbox for NEW messages after the saved cursor
- * (no chat history loaded), notify + speak each
- * with bundled on-device chibi-tts. Tap opens the Muse app; the
- * notification reply action posts back into the
- * main chat via the cloud reply queue (restored
- * 2026-12-28). No chat tab/history.
+ * (no chat history loaded), speaks each with bundled
+ *  on-device chibi-tts. No chat tab/history or notifications.
  */
 final class FelisInbox {
     private static final String PREFS = "felis-inbox";
@@ -60,7 +51,7 @@ final class FelisInbox {
     private static final String KEY_LAST_VOICE_ERROR =
             "lastVoiceError";
     private static final String TAG = "FelisInbox";
-    // Notification-reply outbox: persisted before posting
+    // Reply outbox: persisted before sending
     // so a failed/killed attempt retries with the same id
     // (cloud dedupes) from the resident poll loop. A JSON
     // queue (not a single slot) so rapid replies cannot
@@ -69,40 +60,11 @@ final class FelisInbox {
     private static final String KEY_OUTBOX_QUEUE = "outboxQueue";
     private static final String KEY_OUTBOX_ID = "outboxId";
     private static final String KEY_OUTBOX_TEXT = "outboxText";
-    // Set while a "送信できなかった" notification is up, so
-    // a later successful retry dismisses exactly that
-    // notification instead of leaving a stale failure (or
-    // cancelling a fresh Felis message).
-    private static final String KEY_OUTBOX_FAILED =
-            "outboxFailedShown";
-    // Last notification-reply outcome, shown in settings
-    // so a dead reply path is diagnosable on device
-    // instead of silent (2026-12-25: reply was dead for
-    // versions with no visible trace anywhere).
+    // Last queued-reply outcome for diagnostics.
     private static final String KEY_LAST_REPLY_STATUS =
             "lastReplyStatus";
-    // Chat text right before an image, so an
-    // image-only follow-up notification can show
-    // image + that text together instead of only
-    // the image (2026-12-29 user request).
-    private static final String KEY_LAST_NOTIF_TEXT =
-            "lastNotifText";
-    private static final String KEY_LAST_NOTIF_STAMP =
-            "last_notif_stamp";
-    private static final String KEY_PENDING_STAMP =
-            "pending_notif_stamp";
-    private static final String KEY_PENDING_STAMP_AT =
-            "pending_notif_stamp_at";
-    private static final String KEY_PENDING_IMAGE =
-            "pending_notif_image";
-    private static final String KEY_PENDING_WINDOW =
-            "pending_notif_window";
     private static final String KEY_DELIVERED_IDS =
             "delivered_notif_ids";
-    private static final String KEY_LAST_NOTIF_ID =
-            "last_notif_id";
-    private static final String KEY_LAST_NOTIF_AT =
-            "lastNotifAt";
 
     static void recordReplyStatus(Context context,
             String status) {
@@ -116,12 +78,7 @@ final class FelisInbox {
     }
 
  
-     static final String CHANNEL_ID = "felis-inbox";
-    // Distinct channel + group from mail so the shade shows
-    // Felis and mail in separate sections (2026-12-25 user
-    // request); channels alone still auto-group by app.
-    static final String GROUP_KEY = "felis";
-    // Notification tap opens the Muse app.
+    static final String CHANNEL_ID = "felis-inbox";
     static final int NOTIFICATION_ID = 4400;
     static final int SUMMARY_ID = 4399;
     private static final long POLL_MS = 1_000;
@@ -222,6 +179,7 @@ final class FelisInbox {
      *  service. Returns when keepRunning goes false. */
     static void pollLoop(Context context,
             BooleanSupplier keepRunning) {
+        clearLegacyChatNotifications(context);
         while (keepRunning.getAsBoolean()) {
             long waitMs = POLL_MS;
             try {
@@ -234,7 +192,7 @@ final class FelisInbox {
                 }
             } catch (Throwable e) {
                 // An Error must not kill the poll thread and
-                // silently end notification+voice reception.
+                // silently end reception + read-aloud.
                 waitMs = BACKOFF_MS;
             }
             try {
@@ -254,6 +212,7 @@ final class FelisInbox {
      *  No-op while unpaired; reception stays gated on
      *  the enabled toggle, reply sending does not. */
     static void checkOnce(Context context) {
+        clearLegacyChatNotifications(context);
         try {
             if (Pairing.isPaired(context)) {
                 if (enabled(context)) {
@@ -276,20 +235,19 @@ final class FelisInbox {
     // tts-stale-drop-v1: read-aloud is realtime only. A
     // message/chunk whose ts is older than this when it
     // reaches the phone (poll failure + backoff, fallback
-    // job, process restart) is notification-only; the
+    // job, process restart) is too late; the
     // voice is discarded, never read late. Missing ts
     // (legacy payload) cannot prove staleness and plays;
     // small future skew (tablet/server clock) plays too.
     static final long VOICE_FRESH_MS = 90_000;
     // notif-fresh-drop-v1 (2026-12-30 user request):
-    // notifications clogged, then arrived all at
-    // once. Anything that did not arrive in realtime
-    // is abandoned entirely -- no notification, no
-    // voice -- instead of bursting late. The cursor
+    // delayed messages arrived in a batch. Anything
+    // outside the realtime window is abandoned entirely
+    // instead of being read aloud late. The cursor
     // still advances and the id is marked delivered,
     // so neither route can resurrect it. History /
-    // archive keep the text; only the realtime alert
-    // is dropped. Missing ts cannot prove freshness
+    // archive keep the text; realtime voice is skipped.
+    // Missing ts cannot prove freshness
     // and is abandoned too (every current producer
     // stamps ts; continuation updates it).
     static final long NOTIF_FRESH_MS = 180_000;
@@ -305,6 +263,28 @@ final class FelisInbox {
     }
 
     private static int cloudCheckCounter;
+
+    /** Remove Felis chat notices and their old channel; other
+     *  app notifications are unaffected. */
+    private static void clearLegacyChatNotifications(
+            Context context) {
+        NotificationManager manager = context.getSystemService(
+                NotificationManager.class);
+        if (manager == null) return;
+        manager.cancel(NOTIFICATION_ID);
+        manager.cancel(SUMMARY_ID);
+        manager.deleteNotificationChannel(CHANNEL_ID);
+        prefs(context).edit()
+                .remove("lastNotifText")
+                .remove("last_notif_stamp")
+                .remove("pending_notif_stamp")
+                .remove("pending_notif_stamp_at")
+                .remove("pending_notif_image")
+                .remove("pending_notif_window")
+                .remove("last_notif_id")
+                .remove("lastNotifAt")
+                .apply();
+    }
 
     private static void pollOnce(Context context)
             throws Exception {
@@ -487,7 +467,7 @@ final class FelisInbox {
         long maxSeq = lastSeq;
         // tts-stale-drop-v1: in a recovered batch only the
         // last fresh speakable message reads aloud; older
-        // ones are notification-only instead of each
+        // earlier rows skip speech instead of each
         // interrupting the previous clip in turn.
         int lastSpeakable = -1;
         if (messages != null) {
@@ -507,39 +487,6 @@ final class FelisInbox {
                                 m.optString("speaker"))) {
                     lastSpeakable = i;
                 }
-            }
-        }
-        // notif-fresh-drop-v1: a recovered batch
-        // alerts at most once. Earlier fresh rows
-        // update the shade silently (stamp/image
-        // pairing state still processed); only the
-        // last alertable row alerts.
-        int lastAlertable = -1;
-        if (messages != null) {
-            long now = System.currentTimeMillis();
-            for (int i = 0; i < messages.length(); i++) {
-                JSONObject m = messages.optJSONObject(i);
-                if (m == null
-                        || m.optString("text", "").isEmpty()
-                        || "sakura".equals(
-                                m.optString("speaker"))
-                        || "alt-sakura".equals(
-                                m.optString("speaker"))
-                        || !notificationFresh(
-                                m.optLong("ts", 0), now)) {
-                    continue;
-                }
-                boolean renotify = m.optBoolean(
-                        "renotify", false);
-                String mid = m.optString("id", "");
-                if (!renotify && !mid.isEmpty()
-                        && seenDelivered(context, mid)) {
-                    continue;
-                }
-                if (renotify && seenDelivered(context, mid)) {
-                    continue;  // silent re-post, no alert
-                }
-                lastAlertable = i;
             }
         }
         if (messages != null) {
@@ -573,13 +520,8 @@ final class FelisInbox {
                         if (renotify
                                 && seenDelivered(
                                         context, mid)) {
-                            // Renotify of a heard reply:
-                            // re-post without re-reading.
-                            notifyMessage(context, text,
-                                    routeForSpeaker(
-                                            message.optString(
-                                                    "speaker")),
-                                    true, mid);
+                            // The row was already read;
+                            // advance the cursor silently.
                         } else if (!renotify
                                 && !mid.isEmpty()
                                 && seenDelivered(
@@ -600,8 +542,7 @@ final class FelisInbox {
                                             message.optString(
                                                     "speaker")),
                                     local, speak,
-                                    message.optLong("ts", 0),
-                                    i >= lastAlertable);
+                                    message.optLong("ts", 0));
                             markDelivered(context, mid);
                         }
                     }
@@ -617,7 +558,7 @@ final class FelisInbox {
 
 
 
-    /** Reply destination for a notification: Workers AI
+    /** Reply destination for queued replies: Workers AI
      *  messages (irregular chatter) reply to Workers AI,
      *  everything else to the main chat (2026-12-29). */
     static String routeForSpeaker(String speaker) {
@@ -627,10 +568,9 @@ final class FelisInbox {
     }
 
     /** Last delivered message ids (bounded), so a cloud
-     *  renotify of an already-heard reply re-posts the
-     *  notification without re-reading, while a renotify
-     *  whose original never reached the phone is treated
-     *  as a fresh delivery. Persisted: survives restart. */
+     *  renotify of an already-heard reply does not re-read,
+     *  while a renotify whose original never reached the
+     *  phone is treated as a fresh delivery. Persisted: survives restart. */
     static boolean seenDelivered(Context context,
             String id) {
         if (id == null || id.isEmpty()) return false;
@@ -685,25 +625,12 @@ final class FelisInbox {
             String rawText, int voiceChunks,
             String route, boolean localAudio, boolean speak,
             long ts) {
-        deliver(context, id, rawText, voiceChunks,
-                route, localAudio, speak, ts, true);
-    }
-
-    private static void deliver(Context context, String id,
-            String rawText, int voiceChunks,
-            String route, boolean localAudio, boolean speak,
-            long ts, boolean alert) {
         if (isAudioOnly(rawText)) return;
         String text = displayText(rawText);
-        if (text.isEmpty()) text = "新しいメッセージ";
-        // notif-fresh-drop-v1: superseded rows in a
-        // recovered batch update silently; only the
-        // last alertable row alerts (updateOnly).
-        notifyMessage(context, rawText, route, !alert, id);
         // A stream that started fresh keeps playing even
         // if its final lands late; merge before the stale
-        // gate. Stale/superseded otherwise: notification
-        // only, and never interrupt a fresh clip for it.
+        // gate. Stale/superseded rows never interrupt a
+        // fresh clip.
         if (voiceChunks > 0 && mergeStreamedVoice(
                 id, voiceChunks)) {
             return;
@@ -803,27 +730,6 @@ final class FelisInbox {
         if (video) return "動画が届いたよ";
         if (file) return "ファイルが届いたよ";
         return "";
-    }
-
-    static String notificationText(String raw) {
-        String out = displayText(raw);
-        String prev;
-        do {
-            prev = out;
-            out = out.replaceAll("［[^［］]*］", "")
-                    .replaceAll("【[^【】]*】", "")
-                    .replaceAll("\\[[^\\[\\]]*\\]", "");
-        } while (!out.equals(prev));
-        return out.replaceAll("(?m)^\\s*```.*$", "")
-                .replaceAll("(?m)^#{1,6}\\s+", "")
-                .replaceAll("(?m)^>\\s?", "")
-                .replaceAll("(?m)^\\s*[-*+]\\s+", "")
-                .replaceAll("\\*\\*|__|~~|`", "")
-                .replaceAll("(?<!\\*)\\*(?!\\*)", "")
-                .replaceAll("[ \\t]+", " ")
-                .replaceAll("(?m)^[ \\t]+|[ \\t]+$", "")
-                .replaceAll("\\n{3,}", "\n\n")
-                .trim();
     }
 
     // Chibi playback queue. Synthesis runs on the
@@ -1550,566 +1456,27 @@ final class FelisInbox {
         }
     }
 
-    /** Collapsed: image as the large icon beside the
-     *  text. Expanded: BigPicture image with the chat
-     *  フェリス as the big title and the chat text once
-     *  as the summary under it (title+summary both=text
-     *  duplicated the sentence, 2026-12-29)
-     *  (2026-12-29: picture alone hid the text).
-     *  No image: BigText as before. */
-    private static Notification.Builder styled(
-            Context context, Notification.Builder builder,
-            String text, Icon icon) {
-        if (icon == null) {
-            return builder.setStyle(
-                    new Notification.BigTextStyle()
-                            .bigText(text));
-        }
-        return builder.setLargeIcon(icon)
-                .setStyle(new Notification.BigPictureStyle()
-                        .bigPicture(icon)
-                        .bigLargeIcon(icon)
-                        .setBigContentTitle("フェリス")
-                        .setSummaryText(text));
-    }
+    // Legacy notification entry points are inert. Keeping these signatures
+    // lets the delivery and compatibility paths stay independent of UI.
+    private static void notifyMessage(Context context, String rawText) {}
 
-    private static Icon stampIcon(Context context,
-            String stamp) {
-        int res = stampRes(stamp);
-        return res == 0 ? null
-                : Icon.createWithResource(context, res);
-    }
+    private static void notifyMessage(Context context, String rawText,
+            String route) {}
 
-    /** Last sandbox image ref in the raw text, as the
-     *  workspace-relative path the cloud attachment
-     *  endpoint expects. Stamps are bundled, skip them. */
-    static String imageRef(String raw) {
-        if (raw == null) return null;
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("sandbox://(?:workspace/)?"
-                        + "([^\\s<>\")]+?\\."
-                        + "(?:png|jpe?g|gif|webp))",
-                        java.util.regex.Pattern
-                                .CASE_INSENSITIVE)
-                .matcher(raw);
-        String found = null;
-        while (m.find()) {
-            String ref = m.group(1);
-            if (stampName(ref) == null) {
-                found = ref;
-            }
-        }
-        if (found != null) return found;
-        m = java.util.regex.Pattern.compile(
-                "\\[image:[^\\s\\]]+\\s+([^\\]]+?)\\]")
-                .matcher(raw);
-        while (m.find()) {
-            String ref = m.group(1).trim()
-                    .replaceFirst("^sandbox://", "")
-                    .replaceFirst("^workspace/", "");
-            if (stampName(ref) == null) {
-                found = ref;
-            }
-        }
-        return found;
-    }
+    private static void notifyMessage(Context context, String rawText,
+            String route, boolean updateOnly) {}
 
-    /** Bounded freshness: zero/future timestamps (clock
-     *  skew, unset prefs) are never fresh. */
-    static boolean freshWithin(long at, long now,
-            long windowMs) {
-        return at > 0 && now - at >= 0
-                && now - at < windowMs;
-    }
+    private static void notifyMessage(Context context, String rawText,
+            String route, boolean updateOnly, String messageId) {}
 
-    /** Pending stamp pairs only with the text right
-     *  after it (2 minutes), never a later reply. */
-    static boolean pendingStampFresh(long at, long now) {
-        return freshWithin(at, now, 2 * 60 * 1000L);
-    }
+    static void notifySending(Context context) {}
 
-    /** Same-reply segment match for the sticky stamp.
-     *  Bare contains on short text attached the previous
-     *  reply's stamp to short new replies ("うん" inside
-     *  the old text); require a real overlap. */
-    static boolean stickyMatch(String text, String prev) {
-        if (text == null || prev == null
-                || text.isEmpty() || prev.isEmpty()) {
-            return false;
-        }
-        if (text.equals(prev)) return true;
-        int shorter = Math.min(text.length(),
-                prev.length());
-        if (shorter < 8) return false;
-        return text.startsWith(prev)
-                || prev.startsWith(text)
-                || text.contains(prev)
-                || prev.contains(text);
-    }
+    static void notifySendFailed(Context context, String text) {}
 
-    /** Generic lock-screen version: no body, no image. */
-    private static Notification publicVersion(
-            Context context) {
-        return new Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_message)
-                .setContentTitle("フェリス")
-                .setContentText("新しいメッセージ")
-                .build();
-    }
+    static void notifySendFailed(Context context, String text,
+            String detail) {}
 
-    static boolean isImageOnlyText(String text) {
-        return text == null || text.isEmpty()
-                || "画像が届いたよ".equals(text);
-    }
-
-    /** Fetch a general chat image from the paired cloud
-     *  attachment store, downsampled for a notification.
-     *  Runs on the poll thread; any failure returns null
-     *  and the text notification still goes out. */
-    private static Icon fetchImageIcon(Context context,
-            String ref) {
-        if (ref == null) return null;
-        HttpURLConnection conn = null;
-        try {
-            String url = Routes.felisInboxUrl()
-                    + "/attachment?path="
-                    + java.net.URLEncoder.encode(ref,
-                            StandardCharsets.UTF_8.name());
-            conn = (HttpURLConnection)
-                    new URL(url).openConnection();
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent",
-                    NewsStore.UA);
-            conn.setRequestProperty("Authorization",
-                    "Bearer " + Pairing.bearer(context));
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(8000);
-            if (conn.getResponseCode() != 200) return null;
-            byte[] bytes;
-            try (InputStream in = conn.getInputStream()) {
-                bytes = NewsStore.readAll(in,
-                        8 * 1024 * 1024);
-            }
-            android.graphics.BitmapFactory.Options bounds =
-                    new android.graphics.BitmapFactory
-                            .Options();
-            bounds.inJustDecodeBounds = true;
-            android.graphics.BitmapFactory.decodeByteArray(
-                    bytes, 0, bytes.length, bounds);
-            int sample = 1;
-            while (Math.max(bounds.outWidth,
-                    bounds.outHeight) / sample > 1024) {
-                sample *= 2;
-            }
-            android.graphics.BitmapFactory.Options opts =
-                    new android.graphics.BitmapFactory
-                            .Options();
-            opts.inSampleSize = sample;
-            android.graphics.Bitmap bitmap =
-                    android.graphics.BitmapFactory
-                            .decodeByteArray(bytes, 0,
-                                    bytes.length, opts);
-            return bitmap == null ? null
-                    : Icon.createWithBitmap(bitmap);
-        } catch (Exception e) {
-            return null;
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-    }
-
-    /** Image for this message: whichever of stamp /
-     *  general image comes last in the raw text wins,
-     *  falling back to the other if fetching fails. A
-     *  pending general image (image segment landed
-     *  before its text) arrives via imgRef. */
-    private static Icon messageIcon(Context context,
-            String rawText, String stamp, String imgRef) {
-        int stampPos = rawText == null ? -1
-                : rawText.lastIndexOf("felis-stamps/");
-        int imgPos = imgRef == null || rawText == null ? -1
-                : rawText.lastIndexOf(imgRef);
-        if (imgRef != null && stamp != null
-                && imgPos < stampPos) {
-            Icon icon = stampIcon(context, stamp);
-            return icon != null ? icon
-                    : fetchImageIcon(context, imgRef);
-        }
-        if (imgRef != null) {
-            Icon icon = fetchImageIcon(context, imgRef);
-            return icon != null ? icon
-                    : stampIcon(context, stamp);
-        }
-        return stampIcon(context, stamp);
-    }
-
-    private static void notifyMessage(
-            Context context, String rawText) {
-        notifyMessage(context, rawText, "main", false);
-    }
-
-    private static void notifyMessage(
-            Context context, String rawText, String route) {
-        notifyMessage(context, rawText, route, false);
-    }
-
-    /** Pairing state machine (2026-12-29 audit). One
-     *  reply can arrive as text+image together, text then
-     *  image, image then text, or growing segments; the
-     *  notification must end as latest text + latest
-     *  image, alerting once. Pending image/stamp is
-     *  consumed by exactly the next non-image message
-     *  (attached if fresh, discarded if not) so it can
-     *  never leak onto a later reply. State is committed
-     *  synchronously: a process kill or restart between
-     *  segments must not drop the pairing. */
-    private static void notifyMessage(
-            Context context, String rawText, String route,
-            boolean updateOnly) {
-        notifyMessage(context, rawText, route, updateOnly,
-                "");
-    }
-
-    private static void notifyMessage(
-            Context context, String rawText, String route,
-            boolean updateOnly, String messageId) {
-        long now = System.currentTimeMillis();
-        String text = notificationText(rawText);
-        String stamp = stampName(rawText);
-        String imgRef = imageRef(rawText);
-        boolean imageOnly = isImageOnlyText(text);
-        boolean update = updateOnly;
-        boolean sticky = false;
-        String pendingImage = null;
-        long lastAt = prefs(context).getLong(
-                KEY_LAST_NOTIF_AT, 0);
-        String prev = prefs(context).getString(
-                KEY_LAST_NOTIF_TEXT, "");
-        if ((stamp != null || imgRef != null) && imageOnly) {
-            // Image segment: pair with the text right
-            // before it if that text is still the open
-            // reply (10 min), and remember it briefly for
-            // the text right after (the measured reverse
-            // order). Already paired with prev: shorter
-            // pending window, it is probably prev's image.
-            boolean pairedPrev = !prev.isEmpty()
-                    && freshWithin(lastAt, now,
-                            10 * 60 * 1000L);
-            SharedPreferences.Editor pendingEdit =
-                    prefs(context).edit()
-                    .putString(KEY_PENDING_STAMP,
-                            stamp == null ? "" : stamp)
-                    .putString(KEY_PENDING_IMAGE,
-                            imgRef == null ? "" : imgRef)
-                    .putLong(KEY_PENDING_STAMP_AT, now)
-                    .putLong(KEY_PENDING_WINDOW,
-                            pairedPrev ? 60 * 1000L
-                                    : 2 * 60 * 1000L);
-            if (pairedPrev && stamp != null) {
-                // Record the stamp as the open reply's
-                // sticky stamp. Without this the final
-                // text segment (every continuation now
-                // renotifies) overwrote the stamp
-                // notification stamp-less: KEY_LAST_NOTIF_
-                // STAMP still held "" from the text
-                // segment (2026-12-29 regression).
-                pendingEdit.putString(KEY_LAST_NOTIF_STAMP,
-                        stamp).putLong(KEY_LAST_NOTIF_AT,
-                        now);
-            }
-            pendingEdit.commit();
-            if (pairedPrev) {
-                text = prev;
-                update = true;
-            } else {
-                text = "";
-            }
-        } else {
-            String pendingStamp = prefs(context).getString(
-                    KEY_PENDING_STAMP, "");
-            String pendingImg = prefs(context).getString(
-                    KEY_PENDING_IMAGE, "");
-            long pendingAt = prefs(context).getLong(
-                    KEY_PENDING_STAMP_AT, 0);
-            long pendingWindow = prefs(context).getLong(
-                    KEY_PENDING_WINDOW, 2 * 60 * 1000L);
-            if (!pendingStamp.isEmpty()
-                    || !pendingImg.isEmpty()) {
-                prefs(context).edit()
-                        .remove(KEY_PENDING_STAMP)
-                        .remove(KEY_PENDING_IMAGE)
-                        .remove(KEY_PENDING_STAMP_AT)
-                        .remove(KEY_PENDING_WINDOW)
-                        .commit();
-                if (!imageOnly && freshWithin(pendingAt,
-                        now, pendingWindow)) {
-                    if (stamp == null
-                            && !pendingStamp.isEmpty()) {
-                        stamp = pendingStamp;
-                        update = true;
-                    }
-                    if (imgRef == null
-                            && !pendingImg.isEmpty()) {
-                        pendingImage = pendingImg;
-                        update = true;
-                    }
-                }
-            }
-            if (stamp == null && imgRef == null
-                    && pendingImage == null && !imageOnly
-                    && !text.isEmpty()) {
-                // Sticky stamp: a text-only segment of
-                // the same reply must not erase the stamp
-                // already shown. Window anchored at the
-                // stamp's arrival (not refreshed by reuse,
-                // so segments cannot extend it forever).
-                String prevStamp = prefs(context).getString(
-                        KEY_LAST_NOTIF_STAMP, "");
-                boolean sameMessage = messageId != null
-                        && !messageId.isEmpty()
-                        && messageId.equals(prefs(context)
-                                .getString(KEY_LAST_NOTIF_ID,
-                                        ""));
-                if (!prevStamp.isEmpty()
-                        && freshWithin(lastAt, now,
-                                10 * 60 * 1000L)
-                        && (sameMessage
-                                || stickyMatch(text, prev))) {
-                    stamp = prevStamp;
-                    sticky = true;
-                    update = true;
-                }
-            }
-            if (!imageOnly && !text.isEmpty()) {
-                SharedPreferences.Editor edit =
-                        prefs(context).edit()
-                                .putString(
-                                        KEY_LAST_NOTIF_TEXT,
-                                        text)
-                                .putString(
-                                        KEY_LAST_NOTIF_STAMP,
-                                        stamp == null ? ""
-                                                : stamp)
-                                .putString(KEY_LAST_NOTIF_ID,
-                                        messageId == null
-                                                ? "" : messageId);
-                if (!sticky) {
-                    edit.putLong(KEY_LAST_NOTIF_AT, now);
-                }
-                edit.commit();
-            } else if (!freshWithin(lastAt, now,
-                    30 * 60 * 1000L) && !prev.isEmpty()) {
-                // Do not retain private chat text in
-                // prefs past its pairing usefulness.
-                prefs(context).edit()
-                        .remove(KEY_LAST_NOTIF_TEXT)
-                        .remove(KEY_LAST_NOTIF_STAMP)
-                        .remove(KEY_LAST_NOTIF_ID)
-                        .remove(KEY_LAST_NOTIF_AT)
-                        .commit();
-            }
-        }
-        ensureChannel(context);
-        Intent open = new Intent(context,
-                FelisNotificationActivity.class);
-        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent pending = PendingIntent.getActivity(
-                context, 4401, open,
-                PendingIntent.FLAG_UPDATE_CURRENT
-                        | PendingIntent.FLAG_IMMUTABLE);
-        Icon icon = messageIcon(context, rawText, stamp,
-                imgRef != null ? imgRef : pendingImage);
-        if (text.isEmpty() && icon == null) {
-            text = "新しいメッセージ";
-        }
-        Notification notification = styled(context,
-                new Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_message)
-                .setContentTitle("フェリス")
-                .setContentText(text), text, icon)
-                .addAction(replyAction(context, "child", route))
-                .setAutoCancel(true)
-                .setOnlyAlertOnce(update)
-                .setGroup(GROUP_KEY)
-                .setGroupAlertBehavior(
-                        Notification.GROUP_ALERT_CHILDREN)
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setPublicVersion(publicVersion(context))
-                .setContentIntent(pending)
-                .build();
-        NotificationManager manager = context.getSystemService(
-                NotificationManager.class);
-        if (manager != null) {
-            postGroupSummary(context, manager, text, icon,
-                    route, update);
-            manager.notify(NOTIFICATION_ID, notification);
-        }
-    }
-
-    /** Silent group summary enabling the Felis section.
-     *  It carries the same reply action and tap target as
-     *  the child: collapsed, the summary is what the shade
-     *  shows, and a reply button that only exists after
-     *  expanding reads as "cannot reply" (2026-12-25). */
-    private static void postGroupSummary(
-            Context context, NotificationManager manager) {
-        postGroupSummary(context, manager,
-                "新しいメッセージ", null, "main", true);
-    }
-
-    private static void postGroupSummary(
-            Context context, NotificationManager manager,
-            String text, Icon icon, String route,
-            boolean update) {
-        Intent open = new Intent(context,
-                FelisNotificationActivity.class);
-        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        manager.notify(SUMMARY_ID,
-                styled(context,
-                        new Notification.Builder(
-                                context, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_stat_message)
-                        .setContentTitle("フェリス")
-                        .setContentText(text), text, icon)
-                        .addAction(replyAction(context, "summary", route))
-                        .setContentIntent(PendingIntent.getActivity(
-                                context, 4401, open,
-                                PendingIntent.FLAG_UPDATE_CURRENT
-                                        | PendingIntent
-                                                .FLAG_IMMUTABLE))
-                        .setGroup(GROUP_KEY)
-                        .setGroupSummary(true)
-                        .setGroupAlertBehavior(
-                                Notification.GROUP_ALERT_CHILDREN)
-                        .setAutoCancel(true)
-                        .setOnlyAlertOnce(update)
-                        // No timeout: the child has none,
-                        // and an expired summary orphaned
-                        // it. Both persist until dismissed
-                        // like a normal message.
-                        .setVisibility(
-                                Notification.VISIBILITY_PRIVATE)
-                        .setPublicVersion(
-                                publicVersion(context))
-                        .build());
-    }
-
- 
- 
- 
- 
- 
-
-    /** Notification reply (2026-12-24 user request): type
-     *  into the notification, the text goes to the cloud
-     *  reply queue and the tablet bridge posts it into the
-     *  main chat. The PendingIntent must be mutable for
-     *  RemoteInput results to be filled in. It targets an
-     *  activity, not a broadcast receiver: the receiver
-     *  path silently failed to send on the real device
-     *  (2026-12-25 report). */
-    private static Notification.Action replyAction(
-            Context context, String surface) {
-        return replyAction(context, surface, "main");
-    }
-
-    private static Notification.Action replyAction(
-            Context context, String surface, String route) {
-        Intent reply = new Intent(
-                context, FelisReplyActivity.class);
-        reply.setAction(FelisReplyActivity.ACTION_REPLY);
-        // Unique identity per surface: PendingIntent
-        // equality ignores extras, so child/summary/failed
-        // sharing one PI let the RemoteInput fill-in land
-        // on the wrong (already-consumed) intent and the
-        // typed reply never arrived (2026-12-25 report,
-        // still failing after the NoDisplay fix).
-        reply.setData(android.net.Uri.parse(
-                "felis://reply/" + surface + "/" + route));
-        reply.putExtra(FelisReplyActivity.KEY_ROUTE, route);
-        reply.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int requestCode = ("summary".equals(surface) ? 4403
-                : "failed".equals(surface) ? 4404 : 4402)
-                + ("workers".equals(route) ? 10 : 0);
-        PendingIntent pending = PendingIntent.getActivity(
-                context, requestCode, reply,
-                PendingIntent.FLAG_UPDATE_CURRENT
-                        | PendingIntent.FLAG_MUTABLE);
-        RemoteInput input = new RemoteInput.Builder(
-                FelisReplyActivity.KEY_REPLY_TEXT)
-                .setLabel("フェリスに返信")
-                .setAllowFreeFormInput(true)
-                .build();
-        return new Notification.Action.Builder(
-                R.drawable.ic_stat_message, "返信", pending)
-                .addRemoteInput(input)
-                .setAllowGeneratedReplies(false)
-                .setSemanticAction(Notification.Action
-                        .SEMANTIC_ACTION_REPLY)
-                .build();
-    }
-
-    static void notifySending(Context context) {
-        ensureChannel(context);
-        NotificationManager manager = context.getSystemService(
-                NotificationManager.class);
-        if (manager == null) return;
-        postGroupSummary(context, manager);
-        manager.notify(NOTIFICATION_ID,
-                new Notification.Builder(context, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_stat_message)
-                        .setContentTitle("フェリス")
-                        .setContentText("送信中…")
-                        .setOnlyAlertOnce(true)
-                        .setPublicVersion(
-                                publicVersion(context))
-                        .setGroup(GROUP_KEY)
-                        .setGroupAlertBehavior(
-                                Notification.GROUP_ALERT_CHILDREN)
-                        .setVisibility(
-                                Notification.VISIBILITY_PRIVATE)
-                        .build());
-    }
-
-    static void notifySendFailed(Context context, String text) {
-        notifySendFailed(context, text, "");
-    }
-
-    static void notifySendFailed(
-            Context context, String text, String detail) {
-        ensureChannel(context);
-        NotificationManager manager = context.getSystemService(
-                NotificationManager.class);
-        if (manager == null) return;
-        postGroupSummary(context, manager);
-        manager.notify(NOTIFICATION_ID,
-                new Notification.Builder(context, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_stat_message)
-                        .setContentTitle("フェリス")
-                        .setContentText("送信できなかった"
-                                + (detail.isEmpty() ? ""
-                                        : " (" + detail + ")")
-                                + ": " + text)
-                        .setPublicVersion(
-                                publicVersion(context))
-                        .addAction(replyAction(context, "failed"))
-                        .setGroup(GROUP_KEY)
-                        .setGroupAlertBehavior(
-                                Notification.GROUP_ALERT_CHILDREN)
-                        .setVisibility(
-                                Notification.VISIBILITY_PRIVATE)
-                        .build());
-    }
-
-    /** Persist a notification reply before posting it.
-     *  The id prefix is "notif-" (in-app sends use
-     *  "reply-") so the cloud queue shows which path a
-     *  message actually took when diagnosing. */
+    /** Persist a queued reply before sending it. */
     static synchronized void enqueueReply(
             Context context, String text) {
         enqueueReply(context, text, "main");
@@ -2126,8 +1493,6 @@ final class FelisInbox {
                 "workers".equals(route)
                         ? "workers" : "main"});
         writeOutbox(context, queue);
-        prefs(context).edit()
-                .remove(KEY_OUTBOX_FAILED).commit();
     }
 
     /** Queued outbox entries as {id, text} pairs, oldest
@@ -2230,54 +1595,17 @@ final class FelisInbox {
             queue.remove(0);
             writeOutbox(context, queue);
         }
-        if (prefs(context).getBoolean(KEY_OUTBOX_FAILED,
-                false)) {
-            prefs(context).edit()
-                    .remove(KEY_OUTBOX_FAILED).commit();
-            NotificationManager manager =
-                    context.getSystemService(
-                            NotificationManager.class);
-            if (manager != null) {
-                manager.cancel(NOTIFICATION_ID);
-                manager.cancel(SUMMARY_ID);
-            }
-        }
         return "";
     }
 
-    /** Drain on a fresh thread and settle the shade
-     *  notification with the result: dismissed on success,
-     *  "送信できなかった (detail)" on failure (the entry
-     *  stays queued for the poll-loop/job retry, whose
-     *  eventual success dismisses the failure notice).
-     *  The reply activity must finish synchronously (see
-     *  FelisReplyActivity), so the post cannot live there;
-     *  this thread plus the persisted queue is the path. */
+    /** Drain queued replies asynchronously and record status. */
     static Thread drainOutboxAsync(Context context) {
         Context app = context.getApplicationContext();
         Thread thread = new Thread(() -> {
-            java.util.List<String> pending =
-                    pendingOutboxTexts(app);
             String detail = drainOutbox(app);
             recordReplyStatus(app, detail.isEmpty()
-                    ? "通知返信を送信した"
-                    : "通知返信の送信に失敗: " + detail);
-            NotificationManager manager =
-                    app.getSystemService(
-                            NotificationManager.class);
-            if (manager == null) return;
-            if (detail.isEmpty()) {
-                manager.cancel(NOTIFICATION_ID);
-                manager.cancel(SUMMARY_ID);
-            } else {
-                prefs(app).edit()
-                        .putBoolean(KEY_OUTBOX_FAILED, true)
-                        .commit();
-                notifySendFailed(app,
-                        pending.isEmpty() ? ""
-                                : pending.get(0),
-                        detail);
-            }
+                    ? "返信を送信した"
+                    : "返信の送信に失敗: " + detail);
         }, "felis-reply");
         thread.start();
         return thread;
@@ -2356,20 +1684,5 @@ final class FelisInbox {
         }
     }
 
-
-    private static void ensureChannel(Context context) {
-        NotificationManager manager = context.getSystemService(
-                NotificationManager.class);
-        if (manager == null) return;
-        NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "フェリス",
-                NotificationManager.IMPORTANCE_DEFAULT);
-        channel.setDescription(
-                "フェリスの返答を受信して読み上げ");
-        channel.setShowBadge(false);
-        channel.setLockscreenVisibility(
-                Notification.VISIBILITY_PRIVATE);
-        manager.createNotificationChannel(channel);
-    }
 
 }

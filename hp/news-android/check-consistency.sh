@@ -84,15 +84,7 @@ check "voice stream chunks" "handleVoiceChunk" FelisInbox.java present
 check "voice stream order" "streamDrainOrder" FelisInbox.java present
 check "voice stream merge" "mergeStreamedVoice" FelisInbox.java present
 check "voice stream vafter" "vafter" FelisInbox.java present
-# Notification taps go through non-exported trampolines.
-check "felis trampoline" "FelisNotificationActivity" FelisInbox.java present
-check "no openMuse extra trust" "EXTRA_OPEN_MUSE, true" FelisInbox.java absent
-# Notification reply path (2026-12-25: reply dead through
-# 1.8.236 because R8 renamed FelisReplyActivity /
-# FelisNotificationActivity -- no keep rules -- while the
-# manifest still named them; cloud queue had zero notif-
-# posts). Every manifest component needs a keep rule;
-# publish-update.sh also gates on the names in the dex.
+# Chat notification reply and tap activities were removed with the UI.
 for component in $(grep -oP 'android:name="\.\K[A-Za-z0-9_]+' \
     app/src/main/AndroidManifest.xml | sort -u); do
   if grep -q "^-keep class com.tarematsu.news.$component " \
@@ -112,13 +104,6 @@ check "crash handler main" "CrashLog.install" MainActivity.java present
 check "crash handler service" "CrashLog.install" MailIdleService.java present
 check "crash shown in settings" "直近の異常終了" MainActivity.java present
 check "crash commit not apply" ".commit()" CrashLog.java present
-# Notification tap must reach the Felis tab at once:
-# singleTask Main + NEW_TASK trampoline, onResume
-# consumes a tap that missed onNewIntent, and the tab
-# renders the latest slice before the full history.
-check "main singleTask" "singleTask" ../../../../AndroidManifest.xml present
-check "trampoline new task" "FLAG_ACTIVITY_NEW_TASK" FelisNotificationActivity.java present
-check "resume consumes felis tap" "FelisNotificationActivity.consumePending" MainActivity.java present
 # Matcher StringBuilder overloads are API 34+ and
 # legal since minSdk 34 (2026-12-28); the old
 # StringBuffer-only check is retired. The API-level
@@ -288,10 +273,9 @@ check "reply outbox drain" "drainOutbox" FelisInbox.java present
 check "realtime poll" "pollOnce(context)" FelisInbox.java present
 check "voice stream vafter2" "vafter" FelisInbox.java present
 check "audio-only no notify2" "isAudioOnly(rawText)" FelisInbox.java present
-check "notification plain text" "notificationText" FelisInbox.java present
-check "notification reply action" "replyAction(context" FelisInbox.java present
-check "notification reply outbox" "drainOutbox" FelisInbox.java present
-check "notification reply activity" "FelisReplyActivity" FelisInbox.java present
+check "chat notifications absent" "manager.notify(" FelisInbox.java absent
+check "legacy chat notices cleared" "deleteNotificationChannel" FelisInbox.java present
+check "read aloud final text" "speakFinalText(context" FelisInbox.java present
 if grep -q "category.HOME" app/src/main/AndroidManifest.xml; then
   echo "FAIL launcher HOME still present"; fail=1
 else
