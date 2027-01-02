@@ -1,14 +1,18 @@
-// xxx-black-v1: last-resort black-screen recovery for
+// xxx-black-v2: last-resort black-screen recovery for
 // the web player. Classic script (CSP-safe, like
 // auth-pending.js) so it runs even when the module
 // scripts fail to load. If the page stays auth-pending,
 // or authenticated with no ready video and no message,
-// past a grace period, offer a reload button instead
-// of pure black. Hides itself as soon as the player
-// looks usable (gate, message, or ready video).
+// past a grace period, reload automatically (bounded:
+// at most 2 reloads per 10 minutes, tracked in
+// sessionStorage). No reload button is ever shown
+// (2027-01-02 user instruction: auto-recovery only,
+// including mid-playback stalls).
 (() => {
   const startedAt = Date.now();
-  let button = null;
+  const KEY = 'felis-player-auto-reloads';
+  const MAX_RELOADS = 2;
+  const WINDOW_MS = 10 * 60 * 1000;
 
   const usable = () => {
     const body = document.body;
@@ -33,32 +37,26 @@
     return Boolean(loader && !loader.hidden);
   };
 
-  const hide = () => {
-    if (button) button.hidden = true;
-  };
-
-  const show = () => {
-    if (!button) {
-      button = document.createElement('button');
-      button.type = 'button';
-      button.id = 'playerRecoveryButton';
-      button.textContent = '再読み込み';
-      button.addEventListener(
-        'click', () => location.reload());
-      document.body.appendChild(button);
-    }
-    button.hidden = false;
+  const autoReload = () => {
+    let stamps = [];
+    try {
+      stamps = JSON.parse(sessionStorage.getItem(KEY) || '[]')
+        .filter((t) => Date.now() - t < WINDOW_MS);
+    } catch {}
+    if (stamps.length >= MAX_RELOADS) return;
+    stamps.push(Date.now());
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify(stamps));
+    } catch {}
+    location.reload();
   };
 
   const check = () => {
-    if (usable()) {
-      hide();
-      return;
-    }
+    if (usable()) return;
     // A visible loader means work is in flight; give it
     // longer before calling the screen dead.
     const graceMs = loading() ? 45000 : 20000;
-    if (Date.now() - startedAt >= graceMs) show();
+    if (Date.now() - startedAt >= graceMs) autoReload();
   };
 
   window.setInterval(check, 5000);

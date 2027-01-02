@@ -14,25 +14,6 @@ body.is-auth-pending #player {
   transform: translate(-50%, -50%);
 }
 
-#playerRecoveryButton {
-  position: fixed;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 200;
-  padding: 14px 28px;
-  border: 0;
-  border-radius: 999px;
-  background: rgba(37, 99, 235, .88);
-  color: rgba(255, 255, 255, .92);
-  font-size: 15px;
-  cursor: pointer;
-}
-
-#playerRecoveryButton[hidden] {
-  display: none;
-}
-
 #tapFeedback[data-side="top"] {
   top: 18%;
 }

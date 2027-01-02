@@ -15,10 +15,13 @@ test('player watchdog is wired CSP-safely', async () => {
   assert.match(html,
     /<script src="\/player-watchdog\.js"><\/script>/);
   assert.doesNotMatch(html, /<script(?![^>]*\ssrc=)[^>]*>/i);
-  assert.match(watchdog, /playerRecoveryButton/);
+  // Auto-recovery only: no reload button ever (2027-01-02).
+  assert.doesNotMatch(watchdog, /playerRecoveryButton/);
+  assert.doesNotMatch(watchdog, /再読み込み/);
+  assert.doesNotMatch(critical, /#playerRecoveryButton/);
   assert.match(watchdog, /location\.reload\(\)/);
+  assert.match(watchdog, /MAX_RELOADS = 2/);
   assert.match(watchdog, /is-auth-pending/);
-  assert.match(critical, /#playerRecoveryButton/);
 });
 
 test('admin fetches are time-bounded', async () => {
