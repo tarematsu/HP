@@ -21,7 +21,7 @@ function countingDb() {
           return {
             results: [{
               id: 1,
-              mediaUrl: 'https://cdn.example/video/1280x720/1.mp4',
+              mediaUrl: 'https://cdn.example/video/1920x1080/1.mp4',
               firstSeenAt: new Date(Date.now() - 86_400_000).toISOString(),
               classification: null
             }]
