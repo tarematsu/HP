@@ -92,6 +92,19 @@
             android:authorities="com.tarematsu.news.apkprovider"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <!-- muse-notif-local-v1: Muse app notification
+             listener for phone-only read-aloud. User must
+             grant notification access in system settings;
+             only com.facebook.aura is read. -->
+        <service
+            android:name=".MuseNotificationListener"
+            android:exported="false"
+            android:label="フェリス（Muse通知読み上げ）"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <service
             android:name=".RefreshJobService"
             android:exported="true"

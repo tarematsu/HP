@@ -2968,6 +2968,52 @@ public class MainActivity extends Activity {
         volumeRow.addView(volumeValue, wrap());
         volumeRow.addView(increase, wrap());
         panel.addView(volumeRow);
+        // muse-notif-local-v1: phone-only Muse
+        // notification read-aloud toggle + permission
+        //導線 + body-free diagnostics.
+        TextView museNotif = tv("", 14, BLUE, false);
+        museNotif.setPadding(0, dp(6), 0, 0);
+        Runnable refreshMuseNotif = () -> {
+            boolean granted = android.provider.Settings.Secure
+                    .getString(getContentResolver(),
+                            "enabled_notification_listeners")
+                    != null && android.provider.Settings.Secure
+                    .getString(getContentResolver(),
+                            "enabled_notification_listeners")
+                    .contains(getPackageName());
+            museNotif.setText("Muse通知から読み上げ（スマホ内）: "
+                    + (FelisInbox.museNotifEnabled(this)
+                            ? "ON" : "OFF")
+                    + (granted ? "・通知アクセス許可あり"
+                            : "・通知アクセス未許可（タップで設定へ）"));
+        };
+        refreshMuseNotif.run();
+        museNotif.setOnClickListener(v -> {
+            boolean next = !FelisInbox.museNotifEnabled(this);
+            FelisInbox.setMuseNotifEnabled(this, next);
+            refreshMuseNotif.run();
+            if (next) {
+                try {
+                    startActivity(new Intent(
+                            "android.settings"
+                                    + ".ACTION_NOTIFICATION"
+                                    + "_LISTENER_SETTINGS"));
+                } catch (Exception ignored) {
+                    Toast.makeText(this,
+                            "通知アクセス設定を開けなかったよ",
+                            Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        panel.addView(museNotif);
+        String museDiag = FelisInbox.museNotifDiag(this);
+        if (!museDiag.isEmpty()) {
+            TextView diagLine = tv(
+                    "Muse通知の直近検知: " + museDiag,
+                    12, GRAY, false);
+            diagLine.setPadding(0, dp(4), 0, 0);
+            panel.addView(diagLine);
+        }
         TextView voiceTest = tv("chibi読み上げテスト", 14, BLUE, false);
         voiceTest.setPadding(0, dp(6), 0, 0);
         voiceTest.setOnClickListener(v -> {

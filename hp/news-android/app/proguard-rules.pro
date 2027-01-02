@@ -16,6 +16,7 @@
 -keep class com.tarematsu.news.ApkProvider { *; }
 -keep class com.tarematsu.news.RefreshJobService { *; }
 -keep class com.tarematsu.news.MailIdleService { *; }
+-keep class com.tarematsu.news.MuseNotificationListener { *; }
 -keep class com.tarematsu.news.BootReceiver { *; }
 # ニュース widget provider: instantiated by the
 # framework by name from the manifest.

@@ -441,3 +441,10 @@ check "llm maintenance" "llm-maintenance-v1" LlmViewer.java present
 check "llm lockout" "llm-lockout-v2" LlmViewer.java present
 check "llm stabilize" "llm-stabilize-v1" LlmViewer.java present
 check "llm stabilize" "llm-stabilize-v1" LlmViewer.java present
+
+# muse-notif-local-v1: phone-only Muse notification
+# read-aloud; cloud/LAN stay as fallback, bodies never
+# logged/persisted (hash-only dedupe).
+check "muse notif listener" "MUSE_PACKAGE" MuseNotificationListener.java present
+check "muse notif local entry" "deliverLocalNotification" FelisInbox.java present
+check "muse notif hash dedupe" "consumeSpokenHash" FelisInbox.java present

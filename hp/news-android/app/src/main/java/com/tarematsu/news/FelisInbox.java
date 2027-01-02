@@ -65,6 +65,16 @@ final class FelisInbox {
             "lastReplyStatus";
     private static final String KEY_DELIVERED_IDS =
             "delivered_notif_ids";
+    // muse-notif-local-v1: phone-only Muse-notification
+    // read-aloud. Only body hashes (never bodies) are kept
+    // for cross-route dedupe.
+    private static final String KEY_MUSE_NOTIF =
+            "museNotifLocal";
+    private static final String KEY_MUSE_NOTIF_DIAG =
+            "museNotifDiag";
+    private static final String KEY_SPOKEN_HASHES =
+            "spokenHashes";
+    private static volatile long localNotifSpokenAt;
 
     static void recordReplyStatus(Context context,
             String status) {
@@ -134,6 +144,126 @@ final class FelisInbox {
     static boolean voiceBusy() {
         return voicePlaying || currentPlayer != null
                 || !voiceQueue.isEmpty();
+    }
+
+    static boolean museNotifEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_MUSE_NOTIF, true);
+    }
+
+    static void setMuseNotifEnabled(Context context,
+            boolean value) {
+        prefs(context).edit()
+                .putBoolean(KEY_MUSE_NOTIF, value).apply();
+    }
+
+    /** Diagnostics without the body: length/source/result
+     *  plus time, shown in settings so the user can see
+     *  whether Muse notifications carry a full body. */
+    static void recordMuseNotifDiag(Context context,
+            String diag) {
+        String stamp = new java.text.SimpleDateFormat(
+                "HH:mm:ss", java.util.Locale.US).format(
+                new java.util.Date());
+        prefs(context).edit().putString(KEY_MUSE_NOTIF_DIAG,
+                stamp + " " + diag).apply();
+    }
+
+    static String museNotifDiag(Context context) {
+        return prefs(context).getString(
+                KEY_MUSE_NOTIF_DIAG, "");
+    }
+
+    static String textHash(String text) {
+        try {
+            byte[] digest = java.security.MessageDigest
+                    .getInstance("SHA-256").digest(
+                    text.getBytes(
+                            StandardCharsets.UTF_8));
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < 8; i++) {
+                out.append(String.format(
+                        java.util.Locale.US, "%02x",
+                        digest[i]));
+            }
+            return out.toString();
+        } catch (Exception e) {
+            return Integer.toHexString(text.hashCode());
+        }
+    }
+
+    /** Cross-route dedupe, consume-once: returns true when
+     *  the other route already spoke this exact text (the
+     *  entry is consumed, so a legit repeat later still
+     *  speaks). Otherwise records this route and returns
+     *  false. Entries expire after 10 minutes. */
+    static synchronized boolean consumeSpokenHash(
+            Context context, String hash, String source) {
+        long now = System.currentTimeMillis();
+        String raw = prefs(context).getString(
+                KEY_SPOKEN_HASHES, "");
+        StringBuilder kept = new StringBuilder();
+        boolean consumed = false;
+        for (String line : raw.split("\n")) {
+            String[] p = line.split("\\|");
+            if (p.length != 3) continue;
+            long expiry;
+            try {
+                expiry = Long.parseLong(p[1]);
+            } catch (Exception e) {
+                continue;
+            }
+            if (expiry <= now) continue;
+            if (!consumed && p[0].equals(hash)
+                    && !p[2].equals(source)) {
+                consumed = true;
+                continue;
+            }
+            if (p[0].equals(hash)
+                    && p[2].equals(source)) continue;
+            if (kept.length() > 0) kept.append("\n");
+            kept.append(line);
+        }
+        if (!consumed) {
+            if (kept.length() > 0) kept.append("\n");
+            kept.append(hash).append("|")
+                    .append(now + 600_000L).append("|")
+                    .append(source);
+        }
+        prefs(context).edit().putString(KEY_SPOKEN_HASHES,
+                kept.toString()).apply();
+        return consumed;
+    }
+
+    /** muse-notif-local-v1 entry: Muse app notification
+     *  body -> existing read-aloud. Same gates as the
+     *  cloud route (enabled, voice, trusted Wi-Fi, XXX,
+     *  90s freshness). Returns a diagnostic result word. */
+    static String deliverLocalNotification(Context context,
+            String rawText, long postTime) {
+        if (!enabled(context) || !museNotifEnabled(context)) {
+            return "skip-disabled";
+        }
+        String text = displayText(rawText);
+        if (text.isEmpty() || isAudioOnly(rawText)) {
+            return "skip-empty";
+        }
+        long ts = postTime > 0 ? postTime
+                : System.currentTimeMillis();
+        if (!voiceFresh(ts, System.currentTimeMillis())) {
+            return "skip-stale";
+        }
+        if (!voiceEnabled(context)) return "skip-voice-gate";
+        // Cloud/LAN stream already speaking: let that route
+        // finish; its final text dedupes against this one.
+        if (voiceBusy()) return "skip-voice-busy";
+        String hash = textHash(text);
+        if (consumeSpokenHash(context, hash, "local")) {
+            return "skip-duplicate";
+        }
+        localNotifSpokenAt = System.currentTimeMillis();
+        speakFinalText(context, "muse-notif-" + hash
+                + "-" + ts, text, true, ts);
+        return "spoken";
     }
 
     static void setVoiceEnabled(Context context, boolean value) {
@@ -636,6 +766,12 @@ final class FelisInbox {
             return;
         }
         if (!speak || !voiceEnabled(context)) return;
+        // muse-notif-local-v1: already read aloud from the
+        // Muse app notification on this phone.
+        if (consumeSpokenHash(context, textHash(text),
+                "cloud")) {
+            return;
+        }
         // chibi voice: chunks missed entirely (app
         // off / route switch) still read aloud: split
         // the final text here and synthesize each piece
@@ -831,6 +967,16 @@ final class FelisInbox {
             // Stale/superseded chunk: discard without
             // interrupting whatever is playing; step the
             // live stream over the gap if it is ours.
+            skipStreamChunk(id, idx);
+            return;
+        }
+        // muse-notif-local-v1: bridge chunks for the same
+        // reply landing right after a phone-local read must
+        // not restart it. 15s window; the final text still
+        // arrives via deliver() and dedupes by hash.
+        if (!id.startsWith("muse-notif-")
+                && System.currentTimeMillis()
+                        - localNotifSpokenAt < 15_000L) {
             skipStreamChunk(id, idx);
             return;
         }
