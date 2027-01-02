@@ -175,8 +175,8 @@ function makeHarness(options) {
     },
     oracle() {
       // Full-scan rows after the retention eligibility filter the
-      // snapshot publish applies (recent all resolutions, past
-      // near-Full-HD, anime HD+).
+      // snapshot publish applies (vertical/horizontal near-Full-HD,
+      // anime HD+).
       return sqlite.prepare(ACTIVE_PLAYBACK_ROWS_SQL).all()
         .filter((row) => isFeedEligibleVideo(
           row.mediaUrl, row.classification, row.firstSeenAt,

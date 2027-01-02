@@ -1,4 +1,4 @@
-import { isFeedEligibleVideo } from './video-orientation.js';
+import { inferVideoDimensions, isFeedEligibleVideo, isHdVideo } from './video-orientation.js';
 
 const ORIENTATION_PAYLOAD_SIZE = 1000;
 const ITEM_STATE_QUERY = `WITH incoming AS (
@@ -71,21 +71,33 @@ export async function filterExcludedItems(db, items, nowMs = Date.now()) {
   if (!items.length) {
     return { items: [], blockedCount: 0, deathCount: 0, retiredCount: 0 };
   }
+  // Fresh candidates have no classification yet: anime only needs
+  // the HD floor, so pre-filter only known below-HD dimensions.
+  // HD-but-below-near-FHD fresh items are inserted, then feed
+  // filtering excludes non-anime ones and the retention purge
+  // tombstones them once classification is known.
+  const incomingBelowFloor = new Set(items
+    .filter((item) => inferVideoDimensions(item.url) && !isHdVideo(item.url))
+    .map((item) => item.key));
+  items = items.filter((item) => !incomingBelowFloor.has(item.key));
+  if (!items.length) {
+    return { items: [], blockedCount: 0, deathCount: 0, retiredCount: incomingBelowFloor.size };
+  }
   // Collection-stage URL selection: a candidate whose URL (or
   // stored metadata) is below its retention floor is skipped here,
-  // and a purged
-  // candidate stays skipped via its tombstone, so neither can
-  // re-enter as a fresh "recent" item. New below-floor vertical or
-  // horizontal candidates are accepted and kept for their first 7 days.
-  const pastCutoff = new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString();
+  // and a purged candidate stays skipped via its tombstone, so neither can
+  // re-enter as a fresh "recent" item. Apply the floor to every
+  // existing item regardless of age; the query still performs one
+  // indexed canonical-key lookup per incoming candidate.
+  const existingCutoff = new Date(nowMs).toISOString();
   const byKey = new Map(items.map((item) => [item.key, item]));
   const stateStatements = orientationPayloads(items)
-    .map((payload) => db.prepare(ITEM_STATE_QUERY).bind(payload, pastCutoff));
+    .map((payload) => db.prepare(ITEM_STATE_QUERY).bind(payload, existingCutoff));
   const stateResults = await db.batch(stateStatements);
 
   const blockedKeys = new Set();
   const deathKeys = new Set();
-  const retiredKeys = new Set();
+  const retiredKeys = new Set(incomingBelowFloor);
   const orientationItems = [];
   for (const result of stateResults) {
     for (const row of result?.results || []) {
@@ -123,7 +135,7 @@ export async function filterExcludedItems(db, items, nowMs = Date.now()) {
 
   let blockedCount = 0;
   let deathCount = 0;
-  let retiredCount = 0;
+  let retiredCount = incomingBelowFloor.size;
   const eligible = [];
   for (const item of items) {
     if (blockedKeys.has(item.key)) {

@@ -53,7 +53,7 @@ function createRetentionDb(rows) {
 
 test('retention purge deletes past below-floor rows and tombstones them', async () => {
   const rows = [
-    // Recent SD: kept (all resolutions for 7 days).
+    // Recent SD: deleted under the near-Full-HD floor.
     { id: 1, mediaUrl: 'https://cdn.example/video/360x640/1.mp4', canonicalKey: 'k1', firstSeenAt: at(1), classification: null, width: null, height: null },
     // Past HD vertical: below near-Full-HD, deleted.
     { id: 2, mediaUrl: 'https://cdn.example/video/720x1280/2.mp4', canonicalKey: 'k2', firstSeenAt: at(30), classification: null, width: null, height: null },
@@ -71,19 +71,20 @@ test('retention purge deletes past below-floor rows and tombstones them', async 
   const db = createRetentionDb(rows);
   const result = await runResolutionRetention({ DB: db }, NOW);
   assert.deepEqual(result, {
-    ok: true, skipped: false, scanned: 7, deleted: 4, cycleComplete: true
+    ok: true, skipped: false, scanned: 7, deleted: 5, cycleComplete: true
   });
   const statements = db.batches[0];
   assert.equal(statements.length, 4);
-  assert.match(statements[0].args[1], /\[2,5,6,7\]/);
-  assert.equal(db.state.deletedTotal, 4);
+  assert.match(statements[0].args[1], /\[1,2,5,6,7\]/);
+  assert.equal(db.state.deletedTotal, 5);
   assert.equal(db.state.cursorId, 0);
   assert.equal(db.state.upperId, 0);
 });
 
-test('collection URL selection skips retired and past below-floor candidates', async () => {
+test('collection URL selection skips existing below-floor candidates at every age', async () => {
   const items = [
     { key: 'new-sd', url: 'https://cdn.example/video/360x640/a.mp4', orientation: 'vertical' },
+    { key: 'new-hd', url: 'https://cdn.example/video/720x1280/new.mp4', orientation: 'vertical' },
     { key: 'old-hd', url: 'https://cdn.example/video/720x1280/b.mp4', orientation: 'vertical' },
     { key: 'old-near', url: 'https://cdn.example/video/1078x1920/c.mp4', orientation: 'vertical' },
     { key: 'old-short-anime', url: 'https://cdn.example/video/1280x720/short.mp4', orientation: 'horizontal' },
@@ -114,8 +115,8 @@ test('collection URL selection skips retired and past below-floor candidates', a
     }
   };
   const result = await filterExcludedItems(db, items, NOW);
-  assert.deepEqual(result.items.map((item) => item.key), ['new-sd', 'old-near']);
-  assert.equal(result.retiredCount, 3);
+  assert.deepEqual(result.items.map((item) => item.key), ['new-hd', 'old-near']);
+  assert.equal(result.retiredCount, 4);
   assert.equal(result.blockedCount, 0);
   assert.equal(result.deathCount, 0);
 });

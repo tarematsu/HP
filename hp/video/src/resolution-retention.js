@@ -6,7 +6,7 @@ import { isFeedEligibleVideo } from './video-orientation.js';
 // reads already exclude them, so this only reclaims D1 rows and
 // stops liveness/metadata work on them. One cycle covers every
 // id that existed at cycle start; the next cycle starts the
-// following hour, so a video crossing the 7-day boundary or receiving
+// following hour, so a video crossing the 30-day boundary or receiving
 // short anime duration metadata is deleted within one cycle of becoming ineligible.
 export const RESOLUTION_RETENTION_BATCH_SIZE = 2000;
 

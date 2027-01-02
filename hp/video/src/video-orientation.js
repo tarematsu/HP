@@ -131,11 +131,11 @@ export function inferVideoOrientation(mediaUrl) {
   return dimensions && dimensions.height > dimensions.width ? 'vertical' : 'horizontal';
 }
 
-// Recent feeds hold videos first collected within the last 7 days;
+// Recent feeds hold videos first collected within the last 30 days;
 // past feeds hold everything older. first_seen_at is the collection
-// time, so a video moves recent -> past exactly 7 days after it was
+// time, so a video moves recent -> past exactly 30 days after it was
 // first collected, regardless of later re-collection.
-export const FEED_RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+export const FEED_RECENT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 // Anime keeps only duration > 61s; known duration <= 61000 is ineligible.
 // Unknown duration is kept until metadata probing fills duration_ms.
 export const ANIME_MIN_DURATION_MS = 61000;
@@ -145,9 +145,8 @@ export function isRecentFeedItem(firstSeenAt, nowMs = Date.now()) {
   return Number.isFinite(seenMs) && seenMs >= nowMs - FEED_RECENT_WINDOW_MS;
 }
 
-// Single retention rule (2026-12-29): recent vertical/horizontal
-// (first collected within 7 days, or age unknown) keep every
-// resolution; past vertical/horizontal keep near-Full-HD only;
+// Single retention rule (2027-01-02): vertical/horizontal
+// (recent, past, or age unknown) keep near-Full-HD only;
 // anime keeps HD or above and duration > 61s at any age. Known anime
 // durations <= 61000ms are below its floor; unknown durations are kept.
 // Everything below its floor
@@ -161,9 +160,6 @@ export function isFeedEligibleVideo(
     const duration = Number(durationMs);
     return isHdVideo(mediaUrl, width, height)
       && !(Number.isFinite(duration) && duration > 0 && duration <= ANIME_MIN_DURATION_MS);
-  }
-  if (firstSeenAt == null || isRecentFeedItem(firstSeenAt, nowMs)) {
-    return true;
   }
   return isNearFullHdVideo(mediaUrl, width, height);
 }
@@ -185,7 +181,7 @@ export function matchesVideoOrientationFilter(
   }
   if (classification === 'anime') return false;
   const past = normalized.endsWith('-past');
-  if (past && !isNearFullHdVideo(mediaUrl)) return false;
+  if (!isFeedEligibleVideo(mediaUrl, classification, firstSeenAt, nowMs, width, height, durationMs)) return false;
   const orientation = past ? normalized.slice(0, -'-past'.length) : normalized;
   if (inferVideoOrientation(mediaUrl) !== orientation) return false;
   // Without a first-seen time the age split cannot be decided; treat
@@ -207,7 +203,7 @@ export const FEED_SNAPSHOT_CATEGORIES = [
 
 // Returns null when the item is below its retention floor (past
 // vertical/horizontal = near-Full-HD only, anime = HD and >61s,
-// recent vertical/horizontal = every resolution), so category
+// recent vertical/horizontal = near-Full-HD only), so category
 // snapshots never publish it. The combined snapshot is the eligible superset;
 // read-time filtering enforces the same rule.
 export function feedSnapshotCategory(mediaUrl, classification, firstSeenAt, nowMs, width = null, height = null, durationMs = null) {
@@ -216,7 +212,7 @@ export function feedSnapshotCategory(mediaUrl, classification, firstSeenAt, nowM
   }
   if (classification === 'anime') return 'anime';
   const orientation = inferVideoOrientation(mediaUrl);
-  return isRecentFeedItem(firstSeenAt, nowMs)
+  return firstSeenAt == null || isRecentFeedItem(firstSeenAt, nowMs)
     ? orientation
     : `${orientation}-past`;
 }

@@ -20,8 +20,10 @@ const SNAPSHOT_KEY = 'video/active-playback/v1.json';
 // full scan. Content-unchanged refreshes do not rewrite the snapshot, so
 // its generatedAt goes stale and cannot throttle later scans by itself.
 const SNAPSHOT_REFRESH_MARKER_KEY = 'video/active-playback/v1.refresh.json';
-const SNAPSHOT_SCHEMA_VERSION = 7;
-const SNAPSHOT_READ_VERSIONS = new Set([4, 5, 6, 7]);
+// Schema 8 republishes the recent-window and resolution-floor rule change
+// through the next liveness refresh's full scan.
+const SNAPSHOT_SCHEMA_VERSION = 8;
+const SNAPSHOT_READ_VERSIONS = new Set([8]);
 const SNAPSHOT_CACHE_TTL_MS = 5 * 60_000;
 // Full active-video scan costs ~42k rows read per refresh; coalesce bursts.
 const SNAPSHOT_REFRESH_MIN_INTERVAL_MS = 5 * 60_000;
@@ -67,8 +69,8 @@ function validItem(value) {
 // full scan, incremental merge and read paths. v5 tuples and v4
 // object items remain readable for rollback safety.
 function decodeItem(item, version) {
-  if (version === 5 || version === 6 || version === 7) {
-    const expectedLength = version === 7 ? 7 : version === 6 ? 6 : 4;
+  if (version === 5 || version === 6 || version === 7 || version === 8) {
+    const expectedLength = version >= 7 ? 7 : version === 6 ? 6 : 4;
     if (!Array.isArray(item) || item.length !== expectedLength) return null;
     const [id, mediaUrl, firstSeenMs, flag, width, height, durationMs] = item;
     if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) return null;
@@ -215,7 +217,7 @@ export async function readFeedSnapshotPage(db, options, env = null) {
     item.mediaUrl, item.classification, item.firstSeenAt,
     Date.now(), item.width, item.height, item.durationMs));
   // Age split is re-checked at read time against now, so a video
-  // leaves the recent feed the moment it crosses 7 days even if the
+  // leaves the recent feed the moment it crosses 30 days even if the
   // snapshot was published before the boundary.
   const candidates = orientation === 'both'
     ? hdItems
@@ -329,8 +331,8 @@ async function publishCategorySnapshots(bucket, snapshot) {
   for (const category of FEED_SNAPSHOT_CATEGORIES) {
     // Each category feed includes ALL its videos (no
     // cap; resolution floors already narrowed it).
-    // Vertical and horizontal split into recent (<=7
-    // days since first collection) and past (>7 days);
+    // Vertical and horizontal split into recent (<=30
+    // days since first collection) and past (>30 days);
     // anime is unchanged. Order here is by id; playback
     // order is a simple uniform shuffle by seed.
     const items = snapshot.items

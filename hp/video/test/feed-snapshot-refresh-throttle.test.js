@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { publishFeedSnapshot, refreshFeedSnapshot } from '../src/feed-snapshot.js';
 
-test('v6 snapshot does not throttle the first v7 refresh', async () => {
+test('v6 snapshot does not throttle the first v8 refresh', async () => {
   let dbQueries = 0;
   const puts = [];
   const env = {
@@ -48,7 +48,7 @@ test('unchanged refresh updates the throttle marker so stale snapshot metadata c
           return {
             results: [{
               id: 1,
-              mediaUrl: 'https://cdn.example/video/1280x720/1.mp4',
+              mediaUrl: 'https://cdn.example/video/1920x1080/1.mp4',
               firstSeenAt: '2026-12-16T00:00:00.000Z',
               classification: null
             }]
@@ -143,7 +143,7 @@ test('refresh reuses primed fallback rows instead of repeating the full scan', a
   // only up to it, not up to the current version.
   primeActivePlaybackRows(db, [{
     id: 7,
-    mediaUrl: 'https://cdn.example/video/1280x720/7.mp4',
+    mediaUrl: 'https://cdn.example/video/1920x1080/7.mp4',
     firstSeenAt: generatedAt,
     classification: null,
   }], generatedAt, 7);
@@ -170,19 +170,19 @@ test('publish writes the snapshot body before the checkpoint marker', async () =
   const published = await publishFeedSnapshot({ DATA_BUCKET: bucket }, [
     {
       id: 1,
-      mediaUrl: 'https://cdn.example/video/1280x720/1.mp4',
+      mediaUrl: 'https://cdn.example/video/1920x1080/1.mp4',
       firstSeenAt: '2026-12-16T00:00:00.000Z',
       classification: null,
     },
     {
       id: 2,
-      mediaUrl: 'https://cdn.example/video/720x1280/2.mp4',
+      mediaUrl: 'https://cdn.example/video/1080x1920/2.mp4',
       firstSeenAt: '2026-12-16T00:00:00.000Z',
       classification: null,
     },
     {
       id: 3,
-      mediaUrl: 'https://cdn.example/video/1280x720/3.mp4',
+      mediaUrl: 'https://cdn.example/video/1920x1080/3.mp4',
       firstSeenAt: '2026-12-16T00:00:00.000Z',
       classification: 'anime',
     },
@@ -244,7 +244,7 @@ test('dirty-version gate skips the full scan when nothing feed-relevant changed'
         return { bind() { return { async run() {} }; } };
       }
       return { async all() { scans += 1; return { results: [{
-        id: 1, mediaUrl: 'https://cdn.example/video/1280x720/1.mp4',
+        id: 1, mediaUrl: 'https://cdn.example/video/1920x1080/1.mp4',
         firstSeenAt: '2026-12-16T00:00:00.000Z', classification: null,
       }] }; } };
     },
