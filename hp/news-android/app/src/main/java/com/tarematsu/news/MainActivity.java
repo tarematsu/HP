@@ -2918,12 +2918,16 @@ public class MainActivity extends Activity {
         voice.setPadding(0, dp(6), 0, 0);
         Runnable refreshVoice = () -> voice.setText(
                 "声で読み上げ: "
-                        + (FelisInbox.voiceEnabled(this)
-                                ? "ON" : "OFF"));
+                        + (FelisInbox.voicePrefEnabled(this)
+                                ? "ON" : "OFF")
+                        + (FelisInbox.voicePrefEnabled(this)
+                                && !FelisInbox.voiceEnabled(this)
+                                ? "（信頼Wi-Fi外のため現在は無音）"
+                                : ""));
         refreshVoice.run();
         voice.setOnClickListener(v -> {
             FelisInbox.setVoiceEnabled(this,
-                    !FelisInbox.voiceEnabled(this));
+                    !FelisInbox.voicePrefEnabled(this));
             refreshVoice.run();
         });
         panel.addView(voice);
@@ -3017,7 +3021,7 @@ public class MainActivity extends Activity {
         TextView voiceTest = tv("chibi読み上げテスト", 14, BLUE, false);
         voiceTest.setPadding(0, dp(6), 0, 0);
         voiceTest.setOnClickListener(v -> {
-            String message = !FelisInbox.voiceEnabled(this)
+            String message = !FelisInbox.voicePrefEnabled(this)
                     ? "声で読み上げがOFFだよ"
                     : ChibiTts.available(this)
                     ? "chibi読み上げテストを合成するよ（初回は少し待ってね）"

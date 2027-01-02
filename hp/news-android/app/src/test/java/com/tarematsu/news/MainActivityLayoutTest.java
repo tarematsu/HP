@@ -8416,6 +8416,25 @@ public class MainActivityLayoutTest {
     }
 
     @Test
+    public void voicePrefToggleIndependentOfGate() {
+        // 2027-01-02: on 4G the settings toggle was
+        // OFF-fixed because it flipped the gated
+        // voiceEnabled(). The raw pref must flip
+        // regardless of the speech gate.
+        android.content.Context ctx =
+                RuntimeEnvironment.getApplication();
+        boolean before = FelisInbox.voicePrefEnabled(ctx);
+        try {
+            FelisInbox.setVoiceEnabled(ctx, false);
+            assertFalse(FelisInbox.voicePrefEnabled(ctx));
+            FelisInbox.setVoiceEnabled(ctx, true);
+            assertTrue(FelisInbox.voicePrefEnabled(ctx));
+        } finally {
+            FelisInbox.setVoiceEnabled(ctx, before);
+        }
+    }
+
+    @Test
     public void xxxOpenSilencesAutoVoice() {
         // XXX open: no automatic speech (2026-12-26);
         // closing XXX restores the previous gate result.

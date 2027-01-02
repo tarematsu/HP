@@ -124,6 +124,14 @@ final class FelisInbox {
         return prefs(context).getBoolean(KEY_ENABLED, true);
     }
 
+    /** Raw user setting, gate-free: the settings toggle
+     *  displays and flips this. (2027-01-02 report: the
+     *  toggle showed/flipped the gated voiceEnabled(),
+     *  so on 4G it was OFF-fixed and unchangeable.) */
+    static boolean voicePrefEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_VOICE, true);
+    }
+
     static boolean voiceEnabled(Context context) {
         // Automatic read-aloud is Wi-Fi only: a trusted
         // SSID once one is registered, any Wi-Fi before
@@ -131,7 +139,7 @@ final class FelisInbox {
         // voice heard on 4G). The settings voice test
         // is manual and exempt.
         return !xxxOpen
-                && prefs(context).getBoolean(KEY_VOICE, true)
+                && voicePrefEnabled(context)
                 && TrustedWifi.speechAllowed(context);
     }
 
