@@ -82,8 +82,8 @@ check "no platform tts queue" "QUEUE_FLUSH|QUEUE_ADD" FelisInbox.java absent
 # idx order during generation and merge into the final.
 check "voice stream chunks" "handleVoiceChunk" FelisInbox.java present
 check "voice stream order" "streamDrainOrder" FelisInbox.java present
-check "voice stream merge" "mergeStreamedVoice" FelisInbox.java present
-check "voice stream vafter" "vafter" FelisInbox.java present
+check "voice stream merge deleted" "mergeStreamedVoice" FelisInbox.java absent
+check "voice stream vafter deleted" "vafter" FelisInbox.java absent
 # Chat notification reply and tap activities were removed with the UI.
 for component in $(grep -oP 'android:name="\.\K[A-Za-z0-9_]+' \
     app/src/main/AndroidManifest.xml | sort -u); do
@@ -270,8 +270,8 @@ check "no chat viewer" "MuseChatViewer" MainActivity.java absent
 check "no chat preload" "preloadChatCache" MainActivity.java absent
 check "reply send" "postReplyStatus" FelisInbox.java present
 check "reply outbox drain" "drainOutbox" FelisInbox.java present
-check "realtime poll" "pollOnce(context)" FelisInbox.java present
-check "voice stream vafter2" "vafter" FelisInbox.java present
+check "realtime poll deleted" "pollOnce(context)" FelisInbox.java absent
+check "voice stream vafter2 deleted" "vafter" FelisInbox.java absent
 check "audio-only no notify2" "isAudioOnly(rawText)" FelisInbox.java present
 check "chat notifications absent" "manager.notify(" FelisInbox.java absent
 check "legacy chat notices cleared" "deleteNotificationChannel" FelisInbox.java present
@@ -368,7 +368,7 @@ check "realistic deleted" "realistic-vision" LlmViewer.java absent
 check "cyberrealistic deleted" "cyberrealistic" LlmViewer.java absent
 check "chroma deleted" "\"chroma\"" LlmViewer.java absent
 check "llm status no model" "imageModelLabelFor" LlmViewer.java absent
-check "load reduction long poll" "load-reduction-v1" FelisInbox.java present
+check "load reduction long poll deleted" "load-reduction-v1" FelisInbox.java absent
 check "load reduction sync flex" "load-reduction-v1" MainActivity.java present
 check "tts stale drop" "tts-stale-drop-v1" FelisInbox.java present
 check "notif fresh drop" "notif-fresh-drop-v1" FelisInbox.java present
@@ -403,7 +403,7 @@ check "xxx anime renamed to a" "\"ア\"," XxxPlayer.java present
 check "sync strict post no cloud resend" "sync-strict-v1" LlmViewer.java present
 check "sync strict unified breaker" "breakerOpen" LocalDirect.java present
 check "sync strict home gate lan" "homeLanAllowed" LanDirect.java present
-check "sync strict cloud drain" "cloudCheckCounter" FelisInbox.java present
+check "sync strict cloud drain deleted" "cloudCheckCounter" FelisInbox.java absent
 check "llm avatar header" "llm-avatar-header-v1" LlmViewer.java present
 check "llm muse layout" "llm-muse-layout-v1" LlmViewer.java present
 check "llm header2" "llm-header2-v1" LlmViewer.java present

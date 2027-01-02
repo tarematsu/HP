@@ -723,6 +723,10 @@ export async function receiveFelisInbox(
   // posts are also fire-and-forget and can land out of
   // order. A shorter copy must never replace a longer one.
   if (body.voice_chunk === true) {
+    // no-cloud-voice-v2: streaming read-aloud deleted
+    // (phone-local notification listener; chatter gone).
+    // Accept-and-drop: no R2 write, bridge does not error.
+    return json({ ok: true, dropped: true });
     const idx = typeof body.idx === "number"
       && Number.isInteger(body.idx) && body.idx >= 0
       && body.idx < MAX_VOICE_CHUNKS ? body.idx : -1;
@@ -900,13 +904,12 @@ export async function readFelisInbox(
   const stateCache = makePollCache<FelisInboxState>();
   const voiceCache = makePollCache<FelisVoiceState>();
   for (;;) {
-    const [state, voice] = await Promise.all([
-      pollRefresh(env, KEY, stateCache, () => loadState(env)),
-      hasVafter
-        ? pollRefresh(env, VOICE_KEY, voiceCache,
-            () => loadVoiceState(env))
-        : Promise.resolve({ seq: 0, chunks: [] }),
-    ]);
+    // no-cloud-voice-v2: voice chunks deleted; echo the
+    // client cursor, never load voice state.
+    const state = await pollRefresh(
+      env, KEY, stateCache, () => loadState(env));
+    const voice = { seq: Number.isFinite(vafter)
+      ? vafter : 0, chunks: [] as FelisVoiceChunk[] };
     // Seq gate before filtering (2026-12-29): a held
     // poll wakes ~83 times; scanning 200 messages on
     // every tick when nothing changed is pure CPU.

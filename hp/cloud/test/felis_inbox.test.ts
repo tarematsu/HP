@@ -781,81 +781,17 @@ describe("felis inbox", () => {
     expect(kept.messages[0]?.text).toBe(long);
   });
 
-  it("streams voice chunks ahead of the final text", async () => {
-    // 2026-12-25: sentence chunks synthesized during
-    // generation ride the inbox long-poll (vafter) and
-    // dedupe by id+idx; the final carries the total so
-    // the phone merges without re-reading.
+  it("drops voice chunks (no-cloud-voice-v2)", async () => {
     const env = makeEnv();
-    const wav = btoa("RIFF-fake-wav");
     const c0 = await (await receiveFelisInbox(post({
-      id: "s1", idx: 0, text: "一文目だよ。",
-      voice_chunk: true, audio_b64: wav,
-    }), env)).json() as { vseq: number };
-    expect(c0.vseq).toBe(1);
-    const dupe = await (await receiveFelisInbox(post({
-      id: "s1", idx: 0, text: "一文目だよ。",
-      voice_chunk: true, audio_b64: wav,
-    }), env)).json() as { deduped?: boolean };
-    expect(dupe.deduped).toBe(true);
-    await receiveFelisInbox(post({
-      id: "s1", idx: 1, text: "二文目だよ。",
-      voice_chunk: true,
-    }), env);
-    const early = await (await readFelisInbox(new Request(
-      "https://example.test/v1/felis-inbox?after=0&vafter=0"),
-      env)).json() as {
-        messages: unknown[];
-        voice: Array<{ idx: number; audio?: boolean }>;
-        voiceSeq: number;
-      };
-    expect(early.messages).toEqual([]);
-    expect(early.voice.map(c => c.idx)).toEqual([0, 1]);
-    expect(early.voice[0]?.audio).toBeUndefined();
-    expect(early.voiceSeq).toBe(2);
-    const audio = await readFelisInboxAudio(new Request(
-      "https://example.test/v1/felis-inbox/audio?voice=1"),
-      env);
-    expect(audio.status).toBe(404);
-    // Old apps (no vafter) never see voice-only wakes.
-    const legacy = await (await readFelisInbox(
-      get(0), env)).json() as { voice: unknown[] };
-    expect(legacy.voice).toEqual([]);
-    await receiveFelisInbox(post({
-      id: "s1", text: "一文目だよ。二文目だよ。",
-      voice_chunks: 2,
-    }), env);
-    const done = await (await readFelisInbox(new Request(
-      "https://example.test/v1/felis-inbox?after=0&vafter=2"),
-      env)).json() as {
-        messages: Array<{ voiceChunks?: number }>;
-        voice: unknown[];
-      };
-    expect(done.messages[0]?.voiceChunks).toBe(2);
-    expect(done.voice).toEqual([]);
-    expect((await receiveFelisInbox(post({
-      id: "s1", idx: -1, text: "x", voice_chunk: true,
-    }), env)).status).toBe(400);
-  });
-
-  it("drops legacy metadata from text-only voice chunks",
-      async () => {
-    const env = makeEnv();
-    const legacyKey = "iro" + "dori";
-    await receiveFelisInbox(post({
-      id: "plain1", idx: 0, text: "一文目だよ。",
-      voice_chunk: true,
-      [legacyKey]: { value: "legacy" },
-    }), env);
+      id: "s1", idx: 0, text: "x", voice_chunk: true,
+    }), env)).json() as { dropped?: boolean };
+    expect(c0.dropped).toBe(true);
     const read = await (await readFelisInbox(new Request(
       "https://example.test/v1/felis-inbox?after=0&vafter=0"),
-      env)).json() as {
-        voice: Array<Record<string, unknown>>;
-      };
-    expect(read.voice).toEqual([{
-      vseq: 1, id: "plain1", idx: 0,
-      text: "一文目だよ。", ts: expect.any(Number),
-    }]);
+      env)).json() as { voice: unknown[]; voiceSeq: number };
+    expect(read.voice).toEqual([]);
+    expect(read.voiceSeq).toBe(0);
   });
 
   it("unions attachment refs across same-id copies",

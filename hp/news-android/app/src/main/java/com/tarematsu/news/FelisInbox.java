@@ -74,7 +74,6 @@ final class FelisInbox {
             "museNotifDiag";
     private static final String KEY_SPOKEN_HASHES =
             "spokenHashes";
-    private static volatile long localNotifSpokenAt;
 
     static void recordReplyStatus(Context context,
             String status) {
@@ -268,7 +267,6 @@ final class FelisInbox {
         if (consumeSpokenHash(context, hash, "local")) {
             return "skip-duplicate";
         }
-        localNotifSpokenAt = System.currentTimeMillis();
         speakFinalText(context, "muse-notif-" + hash
                 + "-" + ts, text, true, ts);
         return "spoken";
@@ -321,10 +319,10 @@ final class FelisInbox {
         while (keepRunning.getAsBoolean()) {
             long waitMs = POLL_MS;
             try {
-                if (Pairing.isPaired(context)
-                        && enabled(context)) {
-                    pollOnce(context);
-                }
+                // no-cloud-voice-v2: no inbox poll. Main
+                // speech is phone-local (Muse notification
+                // listener); chatter deleted. Only the
+                // reply outbox drains here.
                 if (Pairing.isPaired(context)) {
                     drainOutbox(context);
                 }
@@ -353,21 +351,10 @@ final class FelisInbox {
         clearLegacyChatNotifications(context);
         try {
             if (Pairing.isPaired(context)) {
-                if (enabled(context)) {
-                    pollOnce(context, 0);
-                }
                 drainOutbox(context);
             }
         } catch (Exception ignored) {
         }
-    }
-
-    // load-reduction-v1: Wi-Fi holds the long-poll 50s
-    // (~71 wakeups/hour instead of ~138 at 25s+1s sleep);
-    // cellular keeps 25s, since carrier NAT idle drops
-    // would otherwise become 60s-backoff cycles.
-    static int pollWaitSeconds(boolean cellular) {
-        return cellular ? 25 : 50;
     }
 
     // tts-stale-drop-v1: read-aloud is realtime only. A
@@ -400,8 +387,6 @@ final class FelisInbox {
         return age <= VOICE_FRESH_MS && age >= -30_000;
     }
 
-    private static int cloudCheckCounter;
-
     /** Remove Felis chat notices and their old channel; other
      *  app notifications are unaffected. */
     private static void clearLegacyChatNotifications(
@@ -423,278 +408,6 @@ final class FelisInbox {
                 .remove("lastNotifAt")
                 .apply();
     }
-
-    private static void pollOnce(Context context)
-            throws Exception {
-        // Load the chibi model ahead of the first
-        // chunk while speech is allowed here, so the
-        // first sentence does not pay model load inside
-        // its freshness window. Cheap no-op otherwise.
-        if (voiceEnabled(context)) {
-            ChibiTts.maybeWarmUp(context);
-        }
-        pollOnce(context, pollWaitSeconds(
-                TrustedWifi.isActiveCellular(context)));
-    }
-
-    private static void pollOnce(Context context,
-            int waitSeconds) throws Exception {
-        // local-inbox-env-v1 poll: at home (trusted
-        // Wi-Fi) the tablet bridge LAN mailbox is the
-        // route; any LAN failure falls back to the
-        // cloud long-poll in the same cycle. Outside
-        // home Wi-Fi: cloud only, as before.
-        if (LocalDirect.eligible(context)) {
-            try {
-                boolean epochReset = pollOnceRouted(
-                        context, waitSeconds, true);
-                // sync-strict-v1: LAN success must not
-                // strand cloud-only rows forever. On
-                // epoch reset, and every ~10th cycle,
-                // also drain the cloud mailbox (short
-                // wait); delivered-id dedupe makes the
-                // overlap harmless.
-                cloudCheckCounter++;
-                if (epochReset
-                        || cloudCheckCounter % 10 == 0) {
-                    try {
-                        pollOnceRouted(context, 0, false);
-                    } catch (Exception ignored) {
-                    }
-                }
-                return;
-            } catch (Exception e) {
-                LocalDirect.markDown();
-            }
-        }
-        pollOnceRouted(context, waitSeconds, false);
-    }
-
-    private static boolean pollOnceRouted(Context context,
-            int waitSeconds, boolean local)
-            throws Exception {
-        String seqKey = local ? KEY_LAST_SEQ_LOCAL
-                : KEY_LAST_SEQ;
-        String voiceSeqKey = local
-                ? KEY_LAST_VOICE_SEQ_LOCAL
-                : KEY_LAST_VOICE_SEQ;
-        long lastSeq = prefs(context).getLong(seqKey, -1);
-        long lastVoiceSeq = prefs(context).getLong(
-                voiceSeqKey, -1);
-        String query = "?after=" + Math.max(0, lastSeq)
-                + "&vafter=" + Math.max(0, lastVoiceSeq)
-                + "&wait=" + waitSeconds;
-        JSONObject result;
-        if (local) {
-            byte[] bytes = LocalDirect.request(context,
-                    "GET", "/v1/felis-inbox" + query, null,
-                    2 * 1024 * 1024,
-                    (waitSeconds + 15) * 1000);
-            result = new JSONObject(new String(bytes,
-                    StandardCharsets.UTF_8));
-        } else {
-            HttpURLConnection conn = (HttpURLConnection)
-                    new URL(Routes.felisInboxUrl() + query)
-                            .openConnection();
-            try {
-                conn.setInstanceFollowRedirects(false);
-                conn.setRequestProperty("User-Agent",
-                        NewsStore.UA);
-                conn.setRequestProperty("Authorization",
-                        "Bearer "
-                                + Pairing.bearer(context));
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(
-                        (waitSeconds + 15) * 1000);
-                if (conn.getResponseCode() != 200) {
-                    throw new IllegalStateException(
-                            "inbox HTTP "
-                                    + conn.getResponseCode());
-                }
-                String json;
-                try (InputStream in =
-                             conn.getInputStream()) {
-                    json = new String(
-                            NewsStore.readAll(in,
-                                    2 * 1024 * 1024),
-                            StandardCharsets.UTF_8);
-                }
-                result = new JSONObject(json);
-            } finally {
-                conn.disconnect();
-            }
-        }
-        long seq = result.optLong("seq", 0);
-        long voiceSeq = result.optLong("voiceSeq", 0);
-        if (local) {
-            // Bridge mailbox wiped/rebuilt: reset to the
-            // tip instead of replaying or wedging on a
-            // cursor past the end. The cloud cursor is
-            // untouched, so anything missed still lands
-            // via the cloud route.
-            String epoch = result.optString("epoch", "");
-            String known = prefs(context).getString(
-                    KEY_LOCAL_EPOCH, "");
-            if (!epoch.isEmpty() && !epoch.equals(known)) {
-                prefs(context).edit()
-                        .putString(KEY_LOCAL_EPOCH, epoch)
-                        .putLong(seqKey, seq)
-                        .putLong(voiceSeqKey, voiceSeq)
-                        .apply();
-                return true;
-            }
-        }
-        if (lastSeq < 0) {
-            // First run: do not replay history.
-            prefs(context).edit()
-                    .putLong(seqKey, seq)
-                    .putLong(voiceSeqKey, voiceSeq)
-                    .apply();
-            return false;
-        }
-        if (lastVoiceSeq < 0 && result.has("voiceSeq")) {
-            prefs(context).edit().putLong(
-                    voiceSeqKey, voiceSeq).apply();
-            lastVoiceSeq = voiceSeq;
-        }
-        // Streaming voice chunks first: sentences
-        // synthesized during generation start playing
-        // before the final text lands; the final then
-        // merges via its chunk total.
-        JSONArray voice = result.optJSONArray("voice");
-        long maxVoiceSeq = lastVoiceSeq;
-        if (voice != null) {
-            // tts-stale-drop-v1: a recovered poll can carry
-            // chunks for several replies; latest wins, the
-            // rest are discarded without downloading.
-            long now = System.currentTimeMillis();
-            String liveStreamId;
-            synchronized (FelisInbox.class) {
-                liveStreamId = streamId;
-            }
-            String lastChunkId = "";
-            for (int i = 0; i < voice.length(); i++) {
-                JSONObject chunk = voice.optJSONObject(i);
-                if (chunk != null && voiceFresh(
-                        chunk.optLong("ts", 0), now)
-                        && (!seenDelivered(context,
-                                chunk.optString("id", ""))
-                            || chunk.optString("id", "")
-                                    .equals(liveStreamId))) {
-                    lastChunkId = chunk.optString("id", "");
-                }
-            }
-            for (int i = 0; i < voice.length(); i++) {
-                JSONObject chunk = voice.optJSONObject(i);
-                if (chunk == null) continue;
-                maxVoiceSeq = Math.max(maxVoiceSeq,
-                        chunk.optLong("vseq", 0));
-                boolean speak = voiceFresh(
-                        chunk.optLong("ts", 0), now)
-                        && lastChunkId.equals(
-                                chunk.optString("id", ""));
-                handleVoiceChunk(context, chunk, local,
-                        speak);
-            }
-        }
-        if (maxVoiceSeq != lastVoiceSeq) {
-            prefs(context).edit().putLong(
-                    voiceSeqKey, maxVoiceSeq).apply();
-        }
-        JSONArray messages = result.optJSONArray("messages");
-        long maxSeq = lastSeq;
-        // tts-stale-drop-v1: in a recovered batch only the
-        // last fresh speakable message reads aloud; older
-        // earlier rows skip speech instead of each
-        // interrupting the previous clip in turn.
-        int lastSpeakable = -1;
-        if (messages != null) {
-            long now = System.currentTimeMillis();
-            for (int i = 0; i < messages.length(); i++) {
-                JSONObject m = messages.optJSONObject(i);
-                if (m == null) continue;
-                if (m.optInt("voiceChunks", 0) > 0
-                        && !m.optString("text", "").isEmpty()
-                        && !seenDelivered(context,
-                                m.optString("id", ""))
-                        && !m.optBoolean("renotify", false)
-                        && voiceFresh(m.optLong("ts", 0), now)
-                        && !"sakura".equals(
-                                m.optString("speaker"))
-                        && !"alt-sakura".equals(
-                                m.optString("speaker"))) {
-                    lastSpeakable = i;
-                }
-            }
-        }
-        if (messages != null) {
-            for (int i = 0; i < messages.length(); i++) {
-                JSONObject message =
-                        messages.optJSONObject(i);
-                if (message == null) continue;
-                maxSeq = Math.max(maxSeq,
-                        message.optLong("seq", 0));
-                String text = message.optString("text", "");
-                if (!text.isEmpty()
-                        && !notificationFresh(
-                                message.optLong("ts", 0),
-                                System.currentTimeMillis())) {
-                    // notif-fresh-drop-v1: abandoned.
-                    // Mark delivered so the other route
-                    // (LAN/cloud) cannot resurrect it;
-                    // maxSeq above advances the cursor.
-                    markDelivered(context,
-                            message.optString("id", ""));
-                } else if (!text.isEmpty()) {
-                    if (!"sakura".equals(message
-                                    .optString("speaker"))
-                            && !"alt-sakura".equals(message
-                                    .optString("speaker"))) {
-                        String mid = message.optString(
-                                "id", "");
-                        boolean renotify = message
-                                .optBoolean("renotify",
-                                        false);
-                        if (renotify
-                                && seenDelivered(
-                                        context, mid)) {
-                            // The row was already read;
-                            // advance the cursor silently.
-                        } else if (!renotify
-                                && !mid.isEmpty()
-                                && seenDelivered(
-                                        context, mid)) {
-                            // Same message already
-                            // delivered via the other
-                            // route (LAN/cloud): advance
-                            // the cursor only.
-                        } else {
-                            boolean speak = voiceFresh(
-                                    message.optLong("ts", 0),
-                                    System.currentTimeMillis())
-                                    && i >= lastSpeakable;
-                            deliver(context, mid, text,
-                                    message.optInt(
-                                            "voiceChunks", 0),
-                                    routeForSpeaker(
-                                            message.optString(
-                                                    "speaker")),
-                                    local, speak,
-                                    message.optLong("ts", 0));
-                            markDelivered(context, mid);
-                        }
-                    }
-                }
-            }
-        }
-        if (maxSeq != lastSeq) {
-            prefs(context).edit()
-                    .putLong(seqKey, maxSeq).apply();
-        }
-        return false;
-    }
-
-
 
     /** Reply destination for queued replies: Workers AI
      *  messages (irregular chatter) reply to Workers AI,
@@ -737,54 +450,6 @@ final class FelisInbox {
         prefs(context).edit()
                 .putString(KEY_DELIVERED_IDS, out.toString())
                 .commit();
-    }
-
-    private static void deliver(Context context, String id,
-            String rawText, int voiceChunks) {
-        deliver(context, id, rawText, voiceChunks,
-                "main", false);
-    }
-
-    private static void deliver(Context context, String id,
-            String rawText, int voiceChunks,
-            String route) {
-        deliver(context, id, rawText, voiceChunks,
-                route, false);
-    }
-
-    private static void deliver(Context context, String id,
-            String rawText, int voiceChunks,
-            String route, boolean localAudio) {
-        deliver(context, id, rawText, voiceChunks,
-                route, localAudio, true, 0);
-    }
-
-    private static void deliver(Context context, String id,
-            String rawText, int voiceChunks,
-            String route, boolean localAudio, boolean speak,
-            long ts) {
-        if (isAudioOnly(rawText)) return;
-        String text = displayText(rawText);
-        // A stream that started fresh keeps playing even
-        // if its final lands late; merge before the stale
-        // gate. Stale/superseded rows never interrupt a
-        // fresh clip.
-        if (voiceChunks > 0 && mergeStreamedVoice(
-                id, voiceChunks)) {
-            return;
-        }
-        if (!speak || !voiceEnabled(context)) return;
-        // muse-notif-local-v1: already read aloud from the
-        // Muse app notification on this phone.
-        if (consumeSpokenHash(context, textHash(text),
-                "cloud")) {
-            return;
-        }
-        // chibi voice: chunks missed entirely (app
-        // off / route switch) still read aloud: split
-        // the final text here and synthesize each piece
-        // on device, same stream queue as bridge chunks.
-        speakFinalText(context, id, text, localAudio, ts);
     }
 
     /** Final-text read-aloud when no bridge chunk
@@ -978,16 +643,6 @@ final class FelisInbox {
             skipStreamChunk(id, idx);
             return;
         }
-        // muse-notif-local-v1: bridge chunks for the same
-        // reply landing right after a phone-local read must
-        // not restart it. 15s window; the final text still
-        // arrives via deliver() and dedupes by hash.
-        if (!id.startsWith("muse-notif-")
-                && System.currentTimeMillis()
-                        - localNotifSpokenAt < 15_000L) {
-            skipStreamChunk(id, idx);
-            return;
-        }
         if (!voiceEnabled(context)) {
             // Voice off / XXX / off Wi-Fi mid-stream: clear
             // the stream instead of leaving an idx gap that
@@ -1142,22 +797,6 @@ final class FelisInbox {
         }
         for (Runnable runnable : ready) {
             enqueueStreamVoice(runnable, gen);
-        }
-    }
-
-    /** Final text arrived: if its chunks are the stream
-     *  we are playing, record the total and merge (no
-     *  re-read). False = chunks were missed entirely
-     *  (app off / voice toggled), caller uses the
-     *  whole-clip path instead. */
-    private static boolean mergeStreamedVoice(
-            String id, int voiceChunks) {
-        synchronized (FelisInbox.class) {
-            if (!id.isEmpty() && id.equals(streamId)) {
-                streamTotal = voiceChunks;
-                return true;
-            }
-            return false;
         }
     }
 

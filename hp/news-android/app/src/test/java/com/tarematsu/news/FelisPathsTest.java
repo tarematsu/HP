@@ -124,22 +124,17 @@ public class FelisPathsTest {
     }
 
     @Test
-    public void deliveryKeepsVoicePathAndPostsNoChatNotice()
+    public void localSpeechPathKeptNoChatNotice()
             throws Exception {
-        FelisInbox.setVoiceEnabled(context(), false);
-        callPrivate("deliver",
-                new Class<?>[] {Context.class, String.class,
-                        String.class, int.class},
-                context(), "m1", "聞いてね", 0);
+        // no-cloud-voice-v2: cloud deliver deleted;
+        // local split/freshness path remains.
         assertNull(notifications().getNotification(
                 FelisInbox.NOTIFICATION_ID));
-        assertNull(notifications().getNotification(
-                FelisInbox.SUMMARY_ID));
         assertTrue(FelisInbox.voiceFresh(
                 System.currentTimeMillis(),
                 System.currentTimeMillis()));
         assertEquals(2, FelisInbox.splitSpoken(
-                "こんにちは。元気？").size());
+                "x。y？").size());
     }
 
     @Test
@@ -226,27 +221,12 @@ public class FelisPathsTest {
     }
 
     @Test
-    public void finalMergesIntoStreamedVoice()
-            throws Exception {
-        // The final text merges when its chunks are the
-        // stream already playing; a different id (chunks
-        // missed) uses the whole-clip path instead.
-        setPrivate("streamId", "m-stream");
-        setPrivate("streamNextIdx", 2);
-        Boolean merged = (Boolean) callPrivate(
-                "mergeStreamedVoice",
-                new Class<?>[] {String.class, int.class},
-                "m-stream", 3);
-        assertTrue(merged);
-        assertEquals(3, getPrivate("streamTotal"));
-        Boolean missed = (Boolean) callPrivate(
-                "mergeStreamedVoice",
-                new Class<?>[] {String.class, int.class},
-                "m-other", 3);
-        assertFalse(missed);
-        setPrivate("streamId", "");
-        setPrivate("streamNextIdx", 0);
-        setPrivate("streamTotal", -1);
+    public void streamedMergeDeleted() {
+        for (java.lang.reflect.Method m :
+                FelisInbox.class.getDeclaredMethods()) {
+            assertFalse("mergeStreamedVoice".equals(m.getName()));
+            assertFalse("deliver".equals(m.getName()));
+        }
     }
 
     @Test
@@ -283,10 +263,14 @@ public class FelisPathsTest {
     }
 
     @Test
-    public void pollWaitSecondsHalvesWifiWakeups() {
-        // load-reduction-v1: Wi-Fi 50s hold, cellular 25s.
-        assertEquals(50, FelisInbox.pollWaitSeconds(false));
-        assertEquals(25, FelisInbox.pollWaitSeconds(true));
+    public void inboxPollDeleted() throws Exception {
+        // no-cloud-voice-v2: no cloud/LAN inbox poll;
+        // speech is phone-local notification only.
+        for (java.lang.reflect.Method m :
+                FelisInbox.class.getDeclaredMethods()) {
+            assertFalse(m.getName().startsWith("pollOnce"));
+            assertFalse("pollWaitSeconds".equals(m.getName()));
+        }
     }
 
     @Test
