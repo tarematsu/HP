@@ -215,9 +215,16 @@ export class VideoFeedCoordinator {
 
     if (path === '/video-liveness-run') {
       const result = await runLivenessMonitor(this.env);
-      if (Number(result.deadCount || 0) > 0 || Number(result.revivedCount || 0) > 0) {
-        await refreshFeedSnapshot(this.env);
-      }
+      // Ensure a missing or stale snapshot is published even when liveness
+      // has no transitions. Existing refresh gates make a fresh snapshot
+      // cheap to check (head plus one dirty-version row); the 5-minute
+      // throttle and dirty-version/day gate keep the ~42k-row full scan from
+      // repeating hourly when the feed has not changed.
+      await refreshFeedSnapshot(this.env).catch((error) => {
+        console.error('video-liveness-feed-snapshot-refresh-failed', {
+          error: String(error?.message || error)
+        });
+      });
       return Response.json(result);
     }
     if (path === '/video-feed-stage') {
